@@ -1,6 +1,10 @@
 import { sqrt, abs, min, max, clamp, atan, sin, cos, smoothstep } from '../dmath.js';
 import { tmpA, tmpB, tmpC, tmpD } from './scratch.js';
 
+export function lowSpeedDampingWeight(vx, vy) {
+  return 1 - smoothstep(0.5, 4, sqrt(vx * vx + vy * vy));
+}
+
 export function updateContact(dt) {
     const sp = this.spec, W = this.wheels;
     // body roll for camber
@@ -78,7 +82,9 @@ export function updateContact(dt) {
       const out = tm.forces(w.kappa, tanA, Fz, surf.mu, w.camber, this._tireOut, mx, my, w.therm.stiffFactor());
       let fx = out.fx, fy = out.fy;
       // low-speed damping (prevents jitter when stationary)
-      const lowF = 1 - smoothstep(0.5, 4, aVx);
+      // Near-rest stabilization must not activate during a high-speed lateral slide.
+      // Use the local contact-plane translation speed, not just its forward component.
+      const lowF = lowSpeedDampingWeight(Vx, Vy);
       if (lowF > 0 && Fz > 0) {
         const cdamp = 1.6 * Fz * lowF;
         fx += -(Vx - w.omega * Rl) * cdamp * 0.15;
