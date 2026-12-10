@@ -1,4 +1,4 @@
-import { sqrt, abs, min, max, clamp, atan } from '../dmath.js';
+import { sqrt, abs, min, max, clamp, atan, atan2, smoothstep, PI } from '../dmath.js';
 
 export function tractionControl(dt, throttle) {
     const sp = this.spec, W = this.wheels;
@@ -25,6 +25,11 @@ export function tractionControl(dt, throttle) {
       // A moderate slide is allowed; only one heading for a
       // spin (deep angle, or the angle still growing fast) is trimmed
       const sport = this.tcSport;
+      // DRIFT: continuous rear slip allowance, including near-sideways motion.
+      // Keep the old high-angle target and normal/SPORT algorithms unchanged.
+      const vx = this.vLocal.x;
+      const driftBlend = this.tcDrift ? smoothstep(2*PI/180, 8*PI/180, atan2(abs(vx), abs(vz)))
+        * smoothstep(1, 4, sqrt(vx*vx + vz*vz)) : 0;
       const bRate = abs(beta) - (this._bPrevTC ?? abs(beta)); this._bPrevTC = abs(beta);
       // DRIFT retains SPORT slip targets but never shrinks them for a growing or deep slide.
       const over = this.tcDrift || beta * yr >= 0 ? 0 : sport ? clamp(max((abs(beta) - 0.44) / 0.12, (bRate / dt - 1.6) / 1.5 * (abs(beta) > 0.25 ? 1 : 0)), 0, 1)
@@ -39,7 +44,9 @@ export function tractionControl(dt, throttle) {
           const latUse = min(1, abs(w.v / sp.relaxLat) / tm.aPeak);
           // combined-slip budget: drive slip allowed shrinks with lateral use but never to zero, so the car
           // can still hold speed through a corner (only an actual slide pulls it further down)
-          let kT = (sport && abs(beta) > 0.1) && !w.front ? tm.kPeak * 5 : tm.kPeak * (0.45 + 0.45 * sqrt(max(0, 1 - latUse * latUse)));
+          const gripTarget = tm.kPeak * (0.45 + 0.45 * sqrt(max(0, 1 - latUse * latUse)));
+          let kT = !w.front && this.tcDrift ? gripTarget + (tm.kPeak * 5 - gripTarget) * driftBlend
+            : (sport && abs(beta) > 0.1) && !w.front ? tm.kPeak * 5 : gripTarget;
           if (!w.front) kT *= max(0.15, 1 - 0.85 * min(1, over));
           w._kT = kT; kTs += kT; n++;
           kL = n === 1 ? w.kappa : min(kL, w.kappa); kH = max(kH, w.kappa);

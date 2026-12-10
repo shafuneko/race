@@ -94,9 +94,10 @@ export class Car {
     this._bPrevTC = undefined;
     this._atCool = this._slideHold = this._limT = this._revTimer = 0;
     this._thrAT = undefined;
+    this._clutchLocked = false;
     for (const w of this.wheels) {
       w.absI = w.tcI = w.tcB = 0; w.absP = 1;
-      w._kPrev = w._kT = undefined;
+      w._kPrev = w._absDir = w._kT = undefined;
     }
     this.controlEpoch = (this.controlEpoch || 0) + 1;
   }

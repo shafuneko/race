@@ -27,7 +27,7 @@ export function updateBrakes(dt, throttle, brake, rollT) {
       // ABS: per-wheel slip control against a combined-slip budget (braking slip allowed = what the tyre isn't
       // using sideways), smooth pressure modulation; rear runs a tighter target and backs off further if the
       // car starts to oversteer on the brakes (keeps trail-braking stable)
-      if (this.abs && brake > 0.05 && abs(w.Vx) > 2) {
+      if (this.abs && brake > 0.05 && w.contact && abs(w.Vx) > 2) {
         const tm = w.front ? this.tireF : this.tireR;
         const latUse = min(1, abs(w.v / sp.relaxLat) / tm.aPeak);
         let kT = tm.kPeak * (w.front ? 0.95 : 0.8) * sqrt(max(0.06, 1 - latUse * latUse));
@@ -35,11 +35,13 @@ export function updateBrakes(dt, throttle, brake, rollT) {
         // wheel-deceleration prediction (real ABS watches the wheel decelerate faster than the car can): a slip
         // that is running away is released before it passes the target, so a low-grip tyre never locks on the
         // first stab of the pedal
-        const dK = (w.kappa - (w._kPrev ?? w.kappa)) / dt; w._kPrev = w.kappa;
-        const e = (-w.kappa - kT) / tm.kPeak + max(0, -dK - 2) * 0.03;   // >0: too much braking slip
+        const dir = sign(w.Vx), k = dir * w.kappa;
+        const prev = w._absDir === dir ? (w._kPrev ?? k) : k;
+        const dK = (k - prev) / dt; w._kPrev = k; w._absDir = dir;
+        const e = (-k - kT) / tm.kPeak + max(0, -dK - 2) * 0.03;   // >0: too much braking slip
         w.absI = clamp((w.absI || 0) + e * dt * 30, 0, 0.85);
         w.absP = clamp(1 - (e * 1.6 + w.absI), 0.1, 1);
-      } else { w.absP = 1; w.absI = max(0, (w.absI || 0) - dt * 8); }
+      } else { w.absP = 1; w.absI = max(0, (w.absI || 0) - dt * 8); w._kPrev = w._absDir = undefined; }
       w.brakeT = (t * w.absP + (w.front ? 0 : hb * 0.5) + (w.tcB || 0)) * w.brk.factor();
       w.brk.update(dt, w.brakeT * abs(w.omega), this.speed);
       // load torque on the wheel (tyre + rolling + brake as load)

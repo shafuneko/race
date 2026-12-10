@@ -1,4 +1,4 @@
-import { abs, min, max } from '../dmath.js';
+import { abs, min, max, sqrt } from '../dmath.js';
 
 export function autoGearbox(dt) {
     this._atCool = max(0, (this._atCool || 0) - dt);
@@ -6,6 +6,9 @@ export function autoGearbox(dt) {
     const inp = this.input;
     const rw = this.inputShaft();
     const vfw = this.vLocal.z;
+    const vl = this.vLocal.x;
+    const nearStop = sqrt(vfw*vfw + vl*vl) < 0.6 && this.speed < 0.6;
+    if (!nearStop) this._revTimer = 0;
     if (this.gear >= 1) {
       // decide on the engine speed the wheels impose in each gear (engine rpm lags right after a shift while the
       // clutch re-engages, which made the box cascade through every gear), plus a minimum interval between shifts
@@ -44,12 +47,12 @@ export function autoGearbox(dt) {
         }
       }
       // reverse request
-      if (abs(vfw) < 0.6 && inp.brake > 0.5 && inp.throttle < 0.05 && !this.noReverse) {
+      if (nearStop && inp.brake > 0.5 && inp.throttle < 0.05 && !this.noReverse) {
         this._revTimer = (this._revTimer || 0) + dt;
         if (this._revTimer > 0.45) { this.gear = -1; this._revTimer = 0; }
       } else this._revTimer = 0;
     } else if (this.gear === -1) {
-      if (abs(vfw) < 0.6 && inp.throttle > 0.5 && inp.brake < 0.05) {
+      if (nearStop && inp.throttle > 0.5 && inp.brake < 0.05) {
         this._revTimer = (this._revTimer || 0) + dt;
         if (this._revTimer > 0.2) { this.gear = 1; this._revTimer = 0; }
       } else this._revTimer = 0;
