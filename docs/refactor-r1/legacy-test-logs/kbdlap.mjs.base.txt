@@ -1,0 +1,2 @@
+std keyboard lap 80.63 
+std I6_NA TC new off 0 dev 1.1m slide>6° 0.0s maxβ 2.6 spin 0  {"thr":0,"brk":0,"coast":0,"downshift":0}

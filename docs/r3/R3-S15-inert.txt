@@ -1,0 +1,4 @@
+NIS_S15   TC ON  assist OFF | 10-45°連続 0.0s 合計 0.0s maxβ 9°      v 78 TC介入 0.0s 変速 1 rpm平均/最低 3795 3243
+NIS_S15   TC ON  assist ON  | 10-45°連続 0.0s 合計 0.0s maxβ 9°      v 78 TC介入 0.0s 変速 1 rpm平均/最低 3817 3243
+NIS_S15   TC OFF assist OFF | 10-45°連続 0.0s 合計 0.0s maxβ 8°      v 78 TC介入 0.4s 変速 1 rpm平均/最低 3792 3273
+NIS_S15   TC OFF assist ON  | 10-45°連続 0.0s 合計 0.0s maxβ 8°      v 78 TC介入 0.4s 変速 1 rpm平均/最低 3800 3274

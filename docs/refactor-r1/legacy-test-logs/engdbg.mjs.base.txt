@@ -1,0 +1,4 @@
+I6_NA 1200 thr 0.02 cylPeak 9.2 bar  runnerPeak 1.07 bar  Tmax 1073 K  mTrap 0.174 g  rms 0.0245 man 0.32
+I6_NA 4000 thr 1 cylPeak 62.0 bar  runnerPeak 1.32 bar  Tmax 1972 K  mTrap 0.652 g  rms 0.0423 man 0.99
+I6_NA 8000 thr 1 cylPeak 65.0 bar  runnerPeak 1.63 bar  Tmax 2020 K  mTrap 0.671 g  rms 0.0477 man 0.99
+I6_NA 8000 thr 0 cylPeak 8.8 bar  runnerPeak 1.25 bar  Tmax 1016 K  mTrap 0.174 g  rms 0.0266 man 0.28

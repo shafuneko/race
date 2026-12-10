@@ -1,0 +1,3 @@
+KAZE_GT   grip 1 oversteer>6° [s] {"power":0.5,"lift":0,"brake":0,"steady":1.5} maxβ 22.7° recover 1
+MCL_720S  grip 1 oversteer>6° [s] {"power":0.7,"lift":0,"brake":0,"steady":0.1} maxβ 23.3° recover 1
+NIS_S15   grip 1 oversteer>6° [s] {"power":0,"lift":0,"brake":0,"steady":0} maxβ 5.1° recover 0

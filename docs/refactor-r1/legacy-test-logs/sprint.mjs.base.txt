@@ -1,0 +1,1 @@
+haruna TOY_86 grip 0.9 time 6:07.81 off 0.0s wall 0.1s recover 0 vmax 164 done true

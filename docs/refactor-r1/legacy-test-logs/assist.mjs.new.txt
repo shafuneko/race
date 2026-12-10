@@ -1,0 +1,4 @@
+assist=true after 1.2s full-left @108kmh: steer=0.17 v=112 latG=-0.88 beta=4.7 maxSlipF=8.6 maxSlipR=5.8
+   release 2s: yawRate=0.0deg/s beta=-0.0 d=10.6
+assist=false after 1.2s full-left @108kmh: steer=0.30 v=111 latG=-0.84 beta=4.4 maxSlipF=11.9 maxSlipR=5.8
+   release 2s: yawRate=-0.1deg/s beta=-0.1 d=10.6

@@ -1,0 +1,6 @@
+I6_NA     TC OFF | launch 0-100 3.41s slip max 0.47 avg 0.41 (×peak) | 立ち上がり全開 max横滑り 180.0° SPIN exit 19km/h
+I6_NA     TC ON  | launch 0-100 3.41s slip max 0.47 avg 0.41 (×peak) | 立ち上がり全開 max横滑り 180.0° SPIN exit -77km/h
+V12       TC OFF | launch 0-100 3.68s slip max 17.96 avg 10.89 (×peak) | 立ち上がり全開 max横滑り 179.9° SPIN exit 40km/h
+V12       TC ON  | launch 0-100 2.86s slip max 1.15 avg 0.76 (×peak) | 立ち上がり全開 max横滑り NaN° SPIN exit NaNkm/h
+V8_CROSS  TC OFF | launch 0-100 3.04s slip max 0.63 avg 0.53 (×peak) | 立ち上がり全開 max横滑り 180.0° SPIN exit 63km/h
+V8_CROSS  TC ON  | launch 0-100 3.04s slip max 0.63 avg 0.53 (×peak) | 立ち上がり全開 max横滑り 180.0° SPIN exit 133km/h

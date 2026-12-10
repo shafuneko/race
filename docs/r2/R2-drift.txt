@@ -1,0 +1,8 @@
+TOY_86    TC ON  assist OFF | 10-45°連続 2.3s 合計 2.3s maxβ 25°      v 72 TC介入 3.0s 変速 0 rpm平均/最低 3925 3728
+TOY_86    TC ON  assist ON  | 10-45°連続 2.1s 合計 2.1s maxβ 23°      v 73 TC介入 2.3s 変速 0 rpm平均/最低 3994 3830
+TOY_86    TC OFF assist OFF | 10-45°連続 3.2s 合計 3.2s maxβ 24°      v 69 TC介入 0.4s 変速 0 rpm平均/最低 3899 3530
+TOY_86    TC OFF assist ON  | 10-45°連続 3.2s 合計 3.2s maxβ 22°      v 70 TC介入 0.4s 変速 0 rpm平均/最低 3944 3643
+NIS_S15   TC ON  assist OFF | 10-45°連続 0.0s 合計 0.0s maxβ 7°      v 87 TC介入 1.1s 変速 1 rpm平均/最低 3856 3533
+NIS_S15   TC ON  assist ON  | 10-45°連続 0.0s 合計 0.0s maxβ 8°      v 86 TC介入 1.1s 変速 1 rpm平均/最低 3832 3512
+NIS_S15   TC OFF assist OFF | 10-45°連続 0.0s 合計 0.0s maxβ 8°      v 86 TC介入 0.4s 変速 1 rpm平均/最低 3842 3495
+NIS_S15   TC OFF assist ON  | 10-45°連続 0.0s 合計 0.0s maxβ 8°      v 86 TC介入 0.4s 変速 1 rpm平均/最低 3816 3479

@@ -1,0 +1,27 @@
+import asyncio, sys
+from playwright.async_api import async_playwright
+PIN_JS = __import__('os').environ.get('PIN','null')
+async def main():
+    async with async_playwright() as p:
+        b = await p.chromium.launch(executable_path='/usr/bin/google-chrome', args=['--use-gl=angle','--use-angle=swiftshader','--enable-unsafe-swiftshader','--autoplay-policy=no-user-gesture-required'])
+        pg = await b.new_page(viewport={'width':1280,'height':720})
+        logs=[]; pg.on('console', lambda m: logs.append(m.type+': '+m.text)); pg.on('pageerror', lambda e: logs.append('ERR '+str(e)))
+        await pg.goto('http://localhost:8765/index.html?q=mid'); await pg.wait_for_timeout(1500)
+        await pg.evaluate("() => { const PIN = " + ("{cityPin:" + PIN_JS + "}" if PIN_JS != 'null' else '{}') + "; const st = JSON.parse(localStorage.getItem('kirishima_v2')||'{}'); st.settings = Object.assign(st.settings||{}, Object.assign({course:'city', camera:0, camVer:2}, PIN)); localStorage.setItem('kirishima_v2', JSON.stringify(st)); }")
+        await pg.reload(); await pg.wait_for_timeout(9000)
+        await pg.screenshot(path='/tmp/shots/'+(__import__('os').environ.get('TAG','c'))+'0_title.png')
+        print('pending/state', await pg.evaluate("() => { const g = window.__game; return [g.car.pos.x|0, g.car.pos.y.toFixed(1), g.car.pos.z|0, document.getElementById('tiLoad').textContent] }"))
+        await pg.click('.city-only[data-go=drive]'); await pg.wait_for_timeout(1500)
+        await pg.keyboard.down('ArrowUp'); await pg.wait_for_timeout(6000)
+        await pg.screenshot(path='/tmp/shots/'+(__import__('os').environ.get('TAG','c'))+'1_drive.png')
+        await pg.keyboard.up('ArrowUp')
+        print('car', await pg.evaluate("() => { const g = window.__game; return [g.car.pos.x|0, g.car.pos.y.toFixed(1), g.car.pos.z|0, (g.car.speed*3.6)|0] }"))
+        await pg.evaluate("() => { window.__AX=15; window.__AY=22; window.__AZ=30; window.__AL=20 }")
+        await pg.evaluate("""() => { const g = window.__game, c = g.car; window.__camOverride = (cam) => { cam.position.set(c.pos.x + (window.__AX||120), c.pos.y + (window.__AY||140), c.pos.z + (window.__AZ||220)); cam.lookAt(c.pos.x, c.pos.y, c.pos.z - (window.__AL||100)); cam.fov = 55; cam.updateProjectionMatrix(); }; }""")
+        await pg.wait_for_timeout(2500)
+        await pg.screenshot(path='/tmp/shots/'+(__import__('os').environ.get('TAG','c'))+'2_air.png')
+        await pg.evaluate("() => { window.__camOverride = null; window.__game.ui.show('map') }"); await pg.wait_for_timeout(2500)
+        await pg.screenshot(path='/tmp/shots/'+(__import__('os').environ.get('TAG','c'))+'3_map.png')
+        print([l for l in logs if 'error' in l.lower() or 'ERR' in l or 'warn' in l.lower()][:10])
+        await b.close()
+asyncio.run(main())

@@ -1,0 +1,13 @@
+I4_NA       crackle  afterfire   9 (crack 8 bang 0 soft 1) first 0.04s overrun/WOT rms 0.57 peak 1.33 flames 2
+I6_NA       crackle  afterfire  19 (crack 12 bang 5 soft 2) first 0.05s overrun/WOT rms 0.75 peak 2.07 flames 3
+I6_TURBO    cut      afterfire   5 (crack 0 bang 3 soft 2) first 0.02s overrun/WOT rms 0.80 peak 2.25 flames 2
+V6_60       crackle  afterfire   7 (crack 4 bang 1 soft 2) first 0.06s overrun/WOT rms 0.57 peak 1.95 flames 2
+V8_CROSS    burble   afterfire  40 (crack 8 bang 9 soft 23) first 0.04s overrun/WOT rms 0.90 peak 3.17 flames 9
+V8_FLAT     crackle  afterfire  27 (crack 25 bang 2 soft 0) first 0.04s overrun/WOT rms 0.65 peak 1.89 flames 3
+V10         crackle  afterfire  49 (crack 31 bang 8 soft 10) first 0.02s overrun/WOT rms 0.83 peak 2.32 flames 8
+V12         cut      afterfire   5 (crack 5 bang 0 soft 0) first 0.06s overrun/WOT rms 0.45 peak 1.98 flames 0
+F6_NA       crackle  afterfire  16 (crack 13 bang 3 soft 0) first 0.03s overrun/WOT rms 0.56 peak 1.63 flames 3
+R2_ROTARY   burble   afterfire  37 (crack 12 bang 16 soft 9) first 0.04s overrun/WOT rms 1.33 peak 1.43 flames 11
+V8_FLAT_TT  crackle  afterfire  18 (crack 4 bang 12 soft 2) first 0.02s overrun/WOT rms 0.93 peak 2.17 flames 6
+F4_NA       crackle  afterfire   1 (crack 1 bang 0 soft 0) first 0.10s overrun/WOT rms 0.62 peak 0.83 flames 0
+I4_TURBO    burble   afterfire  17 (crack 7 bang 8 soft 2) first 0.04s overrun/WOT rms 0.95 peak 1.50 flames 7

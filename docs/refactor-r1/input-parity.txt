@@ -1,0 +1,1 @@
+PASS: 13 input polls, keyboard / gamepad / touch / tilt / binding capture identical.

@@ -1,0 +1,9 @@
+FF  m=1225 wF=0.61 ARB=50000,51000 bias=0.72 | 0-100 4.28s | US@0.7g 0.33deg latMax 1.59 spinRamp=false powerSpin=false | AI lap 96.03s dev2.7
+FR  m=1250 wF=0.53 ARB=49000,56000 bias=0.65 | 0-100 3.41s | US@0.7g 0.26deg latMax 1.64 spinRamp=false powerSpin=true | AI lap 96.13s dev2.9
+F4  m=1310 wF=0.56 ARB=55000,46000 bias=0.68 | 0-100 3.66s | US@0.7g 0.26deg latMax 1.57 spinRamp=false powerSpin=false | AI lap 96.81s dev2.7
+MF  m=1235 wF=0.4699999999999999 ARB=45000,62000 bias=0.59 | 0-100 5.38s | US@0.7g 0.25deg latMax 1.62 spinRamp=false powerSpin=false | AI lap 96.84s dev2.5
+MR  m=1260 wF=0.42999999999999994 ARB=47000,60000 bias=0.55 | 0-100 3.41s | US@0.7g 0.19deg latMax 1.54 spinRamp=false powerSpin=true | AI lap 96.11s dev2.8
+M4  m=1320 wF=0.45 ARB=53000,52000 bias=0.57 | 0-100 3.68s | US@0.7g 0.18deg latMax 1.57 spinRamp=false powerSpin=false | AI lap 96.90s dev2.5
+RF  m=1235 wF=0.42999999999999994 ARB=45000,62000 bias=0.55 | 0-100 5.85s | US@0.7g 0.28deg latMax 1.64 spinRamp=false powerSpin=false | AI lap 97.27s dev2.5
+RR  m=1260 wF=0.39 ARB=46000,60000 bias=0.51 | 0-100 3.40s | US@0.7g 0.20deg latMax 1.52 spinRamp=false powerSpin=false | AI lap 96.15s dev2.8
+R4  m=1320 wF=0.41 ARB=52000,52000 bias=0.53 | 0-100 3.68s | US@0.7g 0.19deg latMax 1.54 spinRamp=false powerSpin=false | AI lap 96.93s dev2.6

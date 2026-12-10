@@ -1,0 +1,5 @@
+PASS 105 DRIFT TCS mode/state/angle/slip/HUD checks
+PASS 49 TCS state tests (RWD/FWD/AWD, normal/SPORT)
+PASS 41 HUD speed and TCS indication cases
+PASS 216 powered-slide steering cases (4 cars, 3 devices, both directions)
+PASS 192 control cases (4 cars, 3 devices): independent trim, mode separation, low speed/reverse, rack limit, reset

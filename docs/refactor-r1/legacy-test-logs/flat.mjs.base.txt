@@ -1,0 +1,35 @@
+dmath err sin 6.62e-10 atan 1.65e-10 exp(rel) 7.03e-9
+tire kPeak 0.084 aPeak(deg) 6.36
+ long k 0.05 0.932
+ long k 0.1 0.993
+ long k 0.2 0.897
+ long k 0.5 0.768
+ long k 1 0.712
+ lat deg 2 0.701
+ lat deg 4 0.953
+ lat deg 6 0.999
+ lat deg 8 0.991
+ lat deg 12 0.951
+ lat deg 20 0.890
+ lat deg 40 0.822
+ cornering stiffness N/deg @Fz0: 2768
+static drift 3.21e-6 cg y 0.460 Fz 3213,3213,2918,2918 pitch -0.00
+  t=0.0 v=0.0 gear=1 rpm=1291 kRL=0.000 FzR=2918
+  t=10.0 v=209.8 gear=4 rpm=8347 kRL=0.011 FzR=5265
+  t=20.0 v=272.8 gear=6 rpm=8019 kRL=0.008 FzR=6436
+0-60 2.17s 0-100 3.41s 0-200 9.12s 1/4mi 10.97s vmax 306.7km/h
+brake 100-0 abs=true: 22.6m 1.64s  yaw drift 0.00deg
+brake 100-0 abs=false: 25.7m 1.83s  yaw drift 0.00deg
+  skid t=0 v=0.0 r=50.0 latG=-0.00 steer=0.09 slipF=-0.0 slipR=0.0 Fz=3213/3213/2918/2918
+  skid t=10 v=42.1 r=50.1 latG=-0.28 steer=0.12 slipF=0.5 slipR=0.1 Fz=2779/3676/2561/3506
+  skid t=20 v=54.6 r=50.3 latG=-0.47 steer=0.13 slipF=0.8 slipR=0.3 Fz=2515/4011/2298/3875
+  skid t=30 v=67.0 r=50.5 latG=-0.70 steer=0.14 slipF=1.1 slipR=0.6 Fz=2190/4420/1980/4330
+  skid t=40 v=79.4 r=50.8 latG=-0.98 steer=0.15 slipF=1.7 slipR=0.9 Fz=1797/4906/1606/4877
+  skid t=50 v=91.4 r=51.2 latG=-1.28 steer=0.17 slipF=2.6 slipR=1.5 Fz=1357/5436/1206/5488
+  skid t=60 v=103.4 r=52.0 latG=-1.61 steer=0.20 slipF=4.5 slipR=2.8 Fz=869/5972/818/6171
+  skid t=70 v=114.3 r=77.7 latG=-1.33 steer=0.71 slipF=20.1 slipR=1.6 Fz=1392/5580/1401/5803
+  skid t=80 v=127.1 r=107.9 latG=-1.14 steer=0.72 slipF=20.5 slipR=1.0 Fz=1792/5367/1864/5607
+  skid t=90 v=139.7 r=150.7 latG=-1.06 steer=0.72 slipF=20.9 slipR=0.8 Fz=2008/5339/2154/5620
+  skid t=100 v=141.9 r=160.6 latG=-1.04 steer=0.71 slipF=20.5 slipR=0.8 Fz=2081/5378/2173/5581
+  skid t=110 v=141.3 r=137.1 latG=-1.03 steer=0.72 slipF=20.9 slipR=0.8 Fz=2099/5352/2195/5540
+skidpad max on-line v=105.7km/h latG ~-1.66

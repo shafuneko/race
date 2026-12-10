@@ -1,0 +1,3 @@
+lap 85.83 
+on-track steps 99817 off 0 | heave RMS 0.52 m/s² pitchRate RMS 1.7°/s | Fz sd 30.0% airborne 0.00% bumpstop 0.00% fullDroop 0.00% | maxLat 1.18G
+temps 67/65/63 grip 0.974 p 189 | 64/63/61 grip 0.965 p 188 | 75/72/69 grip 0.992 p 191 | 73/71/68 grip 0.988 p 190

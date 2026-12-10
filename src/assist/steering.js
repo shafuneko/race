@@ -1,0 +1,54 @@
+import { clamp } from '../sim/dmath.js';
+import { gripSteering } from './grip-steering.js';
+import { driftSteering } from './drift-steering.js';
+import { directSteering } from './direct-steering.js';
+import { limitSteering } from './steering-limits.js';
+import { steeringState } from './steering-state.js';
+
+const rad = Math.PI / 180;
+// Custom level changes input authority, not the drift alignment reference.
+export const ASSIST = {
+  strong: { alim: 0.92, trim: 10 * rad },
+  std: { alim: 0.98, trim: 12 * rad },
+  light: { alim: 1.08, trim: 15 * rad },
+  off: { alim: 1.2, trim: 12 * rad },
+};
+export function steeringMode(S, car) {
+  if (S.wheelMode) return 'wheel';
+  if (S.steerAssist === false || S.assistLevel === 'off') return 'off';
+  if (S.style === 'sim') return 'sim';
+  if (S.style === 'grip' || S.style === 'drift') return S.style;
+  // Custom and older test harnesses without a style retain the drift toggle.
+  return (S.driftAssist ?? car.driftAssist) ? 'drift' : 'grip';
+}
+export function applySteering(car, dt) {
+  const f = this.f, S = this.settings, inp = car.input;
+  const max = car.spec.maxSteer, sens = S.steerSens ?? 1;
+  const P = ASSIST[S.assistLevel] || ASSIST.std;
+  const previous = steeringState(this, car), mode = steeringMode(S, car);
+  inp.steerIntent = f.steer;
+  let base = 0, trim = 0, weight = 0, align = 0, beta = 0, bias = 0, betaRate = 0, target;
+  if (mode === 'wheel') {
+    const k = ((S.wheelRotation ?? 540) / 2) / (max * (car.spec.steerRatio || 11) * 57.3);
+    target = directSteering(car, f.steer, k);
+    trim = target;
+  } else if (mode === 'off' || mode === 'sim') {
+    target = directSteering(car, f.steer, sens);
+    trim = target;
+  } else if (mode === 'drift') {
+    ({ base, trim, weight, align, beta, bias, betaRate, target } = driftSteering(car, f.steer, sens, P));
+  } else {
+    target = trim = gripSteering(car, f.steer, sens, P);
+  }
+  // Explicit OFF and legacy wheel compatibility retain direct input; all named
+  // driving modes use the final rack limiter, including transitions between them.
+  const cmd = mode === 'off' || mode === 'wheel' ? clamp(target, -max, max) : limitSteering(target, previous, max, dt);
+  this._steerCmd = cmd;
+  inp.steer = cmd / max;
+  // Preserve exact normalized direct-input compatibility (avoid rad round trip).
+  if (mode === 'off') inp.steer = clamp(f.steer * sens, -1, 1);
+  this.driftActive = mode === 'drift' && weight > 0.1 && Math.abs(base) > 0.015;
+  // Debug snapshot, not a physics input. Radians, except weight and mode.
+  const d = this.steeringDebug ||= {};
+  Object.assign(d, { mode, base, trim, weight, align, beta, bias, betaRate, target, cmd, limited: clamp(target, -max, max) !== target });
+}

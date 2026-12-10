@@ -1,0 +1,60 @@
+import { clamp, abs, sign } from '../sim/dmath.js';
+
+export function pads() { return (typeof navigator !== 'undefined' && navigator.getGamepads ? [...navigator.getGamepads()] : []).filter((p) => p && p.connected); }
+
+export function padVal(p, b) {
+    if (!b) return 0;
+    if (b.t === 'b') { const x = p.buttons[b.i]; return x ? (x.value || (x.pressed ? 1 : 0)) : 0; }
+    const v = p.axes[b.i]; if (v == null) return 0;
+    const rest = b.rest ?? -1, full = b.full ?? 1;
+    return clamp((v - rest) / (full - rest || 1), 0, 1);
+}
+
+export function readGamepads(state, S, B) {
+    let { steer, thr, brk, hb, clutch, analog, look } = state;
+    const dz = S.padDeadzone ?? 0.06, lin = S.padLinearity ?? 1.15, pedalDz = 0.04;
+    for (const p of this.pads()) {
+      // binding capture: next button press or axis swing on any pad
+      if (this.capture && this.capture.kind !== 'key') {
+        const c = this.capture; c.base ||= {};
+        if (!c.base[p.index]) c.base[p.index] = { axes: [...p.axes] };
+        const base = c.base[p.index].axes;
+        for (let i = 0; i < p.buttons.length; i++) if (p.buttons[i].pressed && !(this._padPrev[p.index] || [])[i]) { c.done({ kind: 'pad', b: { t: 'b', i } }); break; }
+        if (this.capture) for (let i = 0; i < p.axes.length; i++) {
+          const d = p.axes[i] - base[i];
+          if (abs(d) > 0.6) { c.done({ kind: 'pad', b: { t: 'a', i, rest: base[i], full: p.axes[i] > base[i] ? 1 : -1, inv: d > 0 } }); break; }
+        }
+        this._padPrev[p.index] = p.buttons.map((b) => b.pressed);
+        continue;
+      }
+      const sb = B.pad.steer;
+      let ax = sb ? (p.axes[sb.i] || 0) : 0; if (sb && sb.inv) ax = -ax;
+      // stick on a round gate: pushing up-and-across only gives x≈0.7 at the rim, so map the circle to a square
+      // (full steer whenever the stick sits on the rim past ~45°) and add a small outer deadzone
+      if (sb && !S.wheelMode && (sb.i === 0 || sb.i === 2) && p.axes.length > sb.i + 1) {
+        const ay = p.axes[sb.i + 1] || 0, m = Math.hypot(ax, ay), big = Math.max(abs(ax), abs(ay));
+        if (m > dz && big > 1e-3) ax = ax * Math.min(m, 1) / big;
+      }
+      ax = clamp(ax / 0.94, -1, 1);
+      const sx = abs(ax) < dz ? 0 : sign(ax) * (abs(ax) - dz) / (1 - dz);
+      const pt = this._padVal(p, B.pad.throttle), pb = this._padVal(p, B.pad.brake);
+      if (abs(sx) > 0.03 || pt > 0.08 || pb > 0.08) this.device = 'gamepad';
+      if (this.device === 'gamepad') {
+        steer = -sign(sx) * Math.pow(abs(sx), S.wheelMode ? 1 : lin);
+        thr = pt > pedalDz ? (pt - pedalDz) / (1 - pedalDz) : 0;
+        brk = pb > pedalDz ? (pb - pedalDz) / (1 - pedalDz) : 0;
+        hb = this._padVal(p, B.pad.handbrake) > 0.5 ? 1 : 0;
+        clutch = this._padVal(p, B.pad.clutch);
+        analog = true;
+      }
+      for (const b of [].concat(B.pad.look || [])) if (b && b.t === 'b' && p.buttons[b.i] && p.buttons[b.i].pressed) look = true;
+      const prev = this._padPrev[p.index] || [];
+      const pressed = (b) => b && b.t === 'b' && p.buttons[b.i] && p.buttons[b.i].pressed && !prev[b.i];
+      for (const act of ['shiftUp', 'shiftDown', 'camera', 'quick', 'reset', 'pause', 'restart']) {
+        const list = B.pad[act]; if (!list) continue;
+        for (const b of (Array.isArray(list) ? list : [list])) if (pressed(b)) { this.actions.push(act); this.device = 'gamepad'; break; }
+      }
+      this._padPrev[p.index] = p.buttons.map((b) => b.pressed);
+    }
+    return { steer, thr, brk, hb, clutch, analog, look };
+}

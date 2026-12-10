@@ -1,0 +1,4 @@
+I4_NA     thr1: rms 0.047 gain 2.15  |  thr0: rms 0.027 gain 3.71
+I6_NA     thr1: rms 0.049 gain 2.01  |  thr0: rms 0.029 gain 3.45
+V8_CROSS  thr1: rms 0.050 gain 2.02  |  thr0: rms 0.026 gain 3.91
+V12       thr1: rms 0.049 gain 2.04  |  thr0: rms 0.025 gain 4.04

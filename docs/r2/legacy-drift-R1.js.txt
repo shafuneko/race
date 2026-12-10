@@ -1,0 +1,54 @@
+// LEGACY ONLY: deliberately preserves the old grip and yaw-torque overrides for parity.
+// This is not an approved physical model. Replace in the later physics/assist revision, not during R1.
+import { abs, min, max, clamp } from '../dmath.js';
+
+export function legacyDrift(dt) {
+    // --- drift assist (player option): a slide is held at the angle the driver asks for instead of spinning ---
+    //   enters past ~9° of oversteer; angle target from throttle (more = deeper) and steering (into the corner =
+    //   deeper, counter-steer = shallower); too much angle is rotated back (hard near a spin), too little only
+    //   gently topped up so the driver can always straighten out; a little drive along the path keeps the speed
+    if (this.driftAssist && this.vLocal.z > 5) {
+      const vz = this.vLocal.z, beta = Math.atan2(this.vLocal.x, vz), ab = abs(beta);
+      const yr = this._angVelLocalY();
+      const over = beta * yr < 0 || ab > 0.45;
+      // engages only for a big, held slide (>15° with the power on) - a twitch at the grip limit is left to the
+      // tyres and TC so grip driving keeps its full grip
+      // inertia-drift cars (MF Ghost style): a slide started by trail braking or a lift into the corner is caught too
+      // braking-drift initiation (MF Ghost style): trailing the brake and turning in harder than the fronts can
+      // follow lets the rear tyres go light for a moment (rear lateral grip only), so the tail swings out and the
+      // assist catches it - instead of the car just scrubbing speed in a straight-ish line
+      const stI = this.input.steerIntent != null ? this.input.steerIntent : this.input.steer;
+      if (!this.drifting && this.input.brake > 0.12 && abs(stI) > 0.4 && vz > 7 && ab < 0.2) {
+        let aF = 0; for (const w of this.wheels) if (w.front) aF += abs(w.v / this.spec.relaxLat) * 0.5;
+        if (aF > this.tireF.aPeak * 0.45) this._initT = 0.6;
+      }
+      if (this._initT > 0) { this._initT -= dt; if (!this.drifting) this._rgInit = 0.5; } else this._rgInit = 1;
+      const inert = (this.spec.inertiaDrift || this._initT > 0) && over && ab > 0.2 && (this.input.brake > 0.08 || this.input.throttle < 0.35);
+      if (!this.drifting && over && ((ab > 0.26 && this.input.throttle > 0.4) || inert)) { this.drifting = true; this._inert = inert && this.input.throttle <= 0.4; }
+      else if (this.drifting && (ab < 0.12 || (!over && ab < 0.2))) { this.drifting = false; this._inert = false; }
+      if (this.drifting) {
+        const dir = beta < 0 ? 1 : -1;                     // rotation into the corner (+ = left)
+        const st = this.input.steerIntent != null ? this.input.steerIntent : this.input.steer;
+        const sIn = clamp(st * dir, -1, 1), thr = this.input.throttle;
+        this._thrS = (this._thrS ?? thr) + (thr - (this._thrS ?? thr)) * min(1, dt * 2.5); // a short lift keeps the slide
+        let At = clamp(0.3 + 0.45 * this._thrS + 0.12 * sIn, 0.25, 0.85);   // the angle it will not let you pass
+        if (this.spec.inertiaDrift) At = max(At, clamp(0.42 + 0.15 * sIn, 0.3, 0.6));   // off-throttle slides keep ~25°
+        const dB = (ab - (this._abPrev != null ? this._abPrev : ab)) / dt;
+        this._dB = (this._dB || 0) + (dB - (this._dB || 0)) * min(1, dt * 30);
+        const e = ab - At;
+        // the assist works only through the rear tyres' lateral grip (no invisible forces on the body), so every
+        // G the car pulls comes from a contact patch: past the target angle the rears bite harder and catch the
+        // slide; below it with the power on they let go a little more and the car rotates on the throttle
+        // proportional on the angle error + damping on its rate (both ways: a snap back toward straight is
+        // softened too, which is what keeps the slide from turning into a tank-slapper)
+        let g = 1 + 2.6 * max(0, e) + 0.7 * this._dB;
+        if (e < 0 && thr > 0.5) g -= 0.3 * (thr - 0.5) * min(1, -e / 0.12);
+        g = clamp(g, 0.85, 1.8);
+        this._rg = (this._rg || 1) + (g - (this._rg || 1)) * min(1, dt * 25);
+        // last resort near a spin only
+        if (ab > 0.85) this.torque.addScaled(this.up, this.I.y * -dir * clamp(16 * (ab - 0.85) + 2.5 * max(0, this._dB), 0, 25) * min(1, (vz - 5) / 6));
+      } else this._rg = (this._rg || 1) + ((this._rgInit ?? 1) - (this._rg || 1)) * min(1, dt * 12);
+      this._abPrev = ab;
+      if (!this.drifting) this._thrS = this.input.throttle;
+    } else { this.drifting = false; this._rg = 1; this._initT = 0; }
+}

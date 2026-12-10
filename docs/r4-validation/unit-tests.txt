@@ -1,0 +1,15 @@
+PASS 49 TCS state tests (RWD/FWD/AWD, normal/SPORT)
+PASS 216 powered-slide steering cases (4 cars, 3 devices, both directions)
+PASS 192 control cases (4 cars, 3 devices): independent trim, mode separation, low speed/reverse, rack limit, reset
+PASS gauge pressure at 24/85 C 261.857
+PASS camber thrust at zero slip 26.999999999999996
+PASS 86 default bias and custom setup preservation
+PASS OFF no automatic steering at speed/slip
+PASS ABS service brake modulation with handbrake
+PASS flag invariance TOY_86/RWD 6000 steps
+PASS flag invariance NIS_S15/RWD 6000 steps
+PASS flag invariance MCL_720S/RWD 6000 steps
+PASS flag invariance KAZE_GT/RWD 6000 steps
+PASS flag invariance KAZE_GT/AWD 6000 steps
+PASS flag invariance KAZE_GT/FWD 6000 steps
+PASS total 36000 physics steps

@@ -1,0 +1,21 @@
+export function bindKeyboard() {
+    addEventListener('keydown', (e) => {
+      if (this.capture) { e.preventDefault(); if (e.code !== 'Escape') this.capture.done({ kind: 'key', code: e.code }); else this.capture.done(null); return; }
+      if (e.repeat) return;
+      if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
+      this.keys.add(e.code);
+      this.device = 'keyboard';
+      for (const [act, codes] of Object.entries(this.B.key)) if (codes && codes.includes(e.code) && !['steerL', 'steerR', 'throttle', 'brake', 'handbrake', 'clutch', 'look'].includes(act)) this.actions.push(act);
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Backspace', 'Enter'].includes(e.code)) e.preventDefault();
+    });
+    addEventListener('keyup', (e) => { this.keys.delete(e.code); });
+    addEventListener('blur', () => this.keys.clear());
+}
+
+export function readKeyboard(k, B) {
+    const kd = (act) => (B.key[act] || []).some((c) => k.has(c));
+    let steer = (kd('steerL') ? 1 : 0) - (kd('steerR') ? 1 : 0);
+    let thr = kd('throttle') ? 1 : 0, brk = kd('brake') ? 1 : 0, hb = kd('handbrake') ? 1 : 0, clutch = kd('clutch') ? 1 : 0;
+    let analog = false, look = kd('look');
+    return { steer, thr, brk, hb, clutch, analog, look };
+}

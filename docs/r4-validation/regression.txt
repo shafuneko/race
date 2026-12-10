@@ -1,0 +1,1 @@
+PASS 216000 exact R3/R4 GRIP+SIM steps with TCS OFF; 144000 finite TCS ON steps (6 configurations, 3 devices)

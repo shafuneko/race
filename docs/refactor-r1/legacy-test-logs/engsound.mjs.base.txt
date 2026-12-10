@@ -1,0 +1,12 @@
+I4_NA      peak 0.74 rms WOT 0.042 idle 0.026 
+I6_NA      peak 0.71 rms WOT 0.056 idle 0.026 
+I6_TURBO   peak 0.74 rms WOT 0.052 idle 0.030 
+V6_60      peak 0.70 rms WOT 0.054 idle 0.026 
+V8_CROSS   peak 0.74 rms WOT 0.052 idle 0.029 
+V8_FLAT    peak 0.73 rms WOT 0.053 idle 0.026 
+V10        peak 0.92 rms WOT 0.050 idle 0.027 
+V12        peak 0.71 rms WOT 0.053 idle 0.029 
+F6_NA      peak 0.70 rms WOT 0.054 idle 0.026 
+R2_ROTARY  peak 0.74 rms WOT 0.047 idle 0.024 
+V8_FLAT_TT peak 0.62 rms WOT 0.057 idle 0.027 
+F4_NA      peak 0.65 rms WOT 0.046 idle 0.030 

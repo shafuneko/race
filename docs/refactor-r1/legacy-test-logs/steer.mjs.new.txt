@@ -1,0 +1,4 @@
+strong 50km/h R 10m 1.58G | 80km/h R 30m 1.62G | 140km/h R 85m 1.75G
+std    50km/h R 10m 1.58G | 80km/h R 32m 1.63G | 140km/h R 88m 1.76G
+light  50km/h R 9m 1.57G | 80km/h R 32m 1.63G | 140km/h R 88m 1.74G
+off    50km/h R 9m 1.51G | 80km/h R 32m 1.64G | 140km/h R 78m 1.72G

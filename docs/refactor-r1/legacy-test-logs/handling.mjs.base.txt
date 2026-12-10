@@ -1,0 +1,1 @@
+FR {"ss":"lat 1.63 aF 6.3 aR 4.2 @st 0.32","lift":"yaw 29->32 deg/s, beta max 0.3","drift":"held 1.7s of 6s, spun=false, meanBeta 23, minV 28"}

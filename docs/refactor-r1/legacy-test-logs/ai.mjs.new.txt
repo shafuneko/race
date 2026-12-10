@@ -1,0 +1,7 @@
+{"code":"FF","times":[79.31,79.31],"offTrackMax":0,"at":0}
+{"code":"FR","times":[79.39,79.4],"offTrackMax":0,"at":0}
+{"code":"F4","times":[79.9,79.9],"offTrackMax":0,"at":0}
+{"code":"MF","times":[79.93,79.94],"offTrackMax":0,"at":0}
+{"code":"MR","times":[79.33,79.34],"offTrackMax":0,"at":0}
+{"code":"M4","times":[79.99,79.99],"offTrackMax":0,"at":0}
+{"code":"RF","times":[80.27,80.28],"offTrackMax":0,"at":0}

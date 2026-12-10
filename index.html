@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<title>REAL RACING</title>
+<meta name="claude:search" content="A browser racing game with realistic car physics: time attack and CPU races on fictional circuits (mountain track, seaside track, expressway loop), plus free driving through a real-city model of central Tokyo built from open 3D city data, starting wherever you drop a pin on the map. Drive with keyboard, gamepad or touch; ghost laps, live delta, drift assist, chase and wide cameras. Sim racing, street driving, open world.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@300;400;500;600;700&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap">
+<style>
+/*
+  VOICE   : trackside timing gear of a Japanese mountain circuit — terse, precise, confident.
+  IDEA    : the HUD is the car's own instrument cluster + the circuit's timing board, not web panels.
+  PICTURE : one hero element — the shift-light arc around a signal-yellow gear digit (bottom centre).
+  COLOUR  : night-navy glass (car livery), signal yellow (marshal flag), white type; red/green/purple only as timing semantics.
+  TYPE    : Barlow Semi Condensed for every number (tabular), Zen Kaku Gothic New for Japanese words.
+*/
+:root {
+  --ink: #0c1828; --glass: rgba(12, 24, 40, .58); --glass-2: rgba(12, 24, 40, .82);
+  --paper: #f4f6f8; --mute: #93a5bb; --line: rgba(242, 245, 249, .14);
+  --signal: #ffd23f; --red: #ff4b3e; --green: #2bd27e; --purple: #a35cff; --blue: #4aa8ff;
+  --num: 'Barlow Semi Condensed', 'Arial Narrow', sans-serif;
+  --jp: 'Zen Kaku Gothic New', 'Hiragino Kaku Gothic ProN', 'Noto Sans JP', sans-serif;
+  --sl: env(safe-area-inset-left); --sr: env(safe-area-inset-right); --sb: env(safe-area-inset-bottom);
+}
+* { box-sizing: border-box; margin: 0; padding: 0; min-width: 0; }
+html, body { width: 100%; height: 100%; overflow: hidden; background: var(--ink); color: var(--paper); font-family: var(--jp); -webkit-user-select: none; user-select: none; touch-action: none; -webkit-tap-highlight-color: transparent; }
+#app canvas { display: block; }
+.n { font-family: var(--num); font-variant-numeric: tabular-nums; }
+button { font: inherit; color: inherit; background: none; border: 0; cursor: pointer; }
+:focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+</style>
+</head>
+<body>
+<div id="app"></div>
+
+<!-- ======================= HUD ======================= -->
+<style>
+/*
+  HUD IDEA : race-car display, GT style. One hero at the bottom centre: a smoked-glass cluster with a
+  segmented rev bar (flashes blue at the shift point), the speed big and the gear boxed beside it.
+  Timing (top-left), tyres (bottom-left) and the map (top-right) sit on matching glass plates.
+  The whole overlay sways a few pixels against g-forces so it feels mounted in the car, not on the page.
+*/
+#hud { position: fixed; inset: 0; pointer-events: none; z-index: 2; opacity: 0; transition: opacity .4s; }
+body.driving #hud { opacity: 1; }
+.scrim { position: absolute; pointer-events: none; }
+.scrim { display: none; }
+.glass { background: linear-gradient(135deg, rgba(4,9,16,.62), rgba(4,9,16,.36)); -webkit-backdrop-filter: blur(7px) saturate(1.15); backdrop-filter: blur(7px) saturate(1.15); }
+#sway { position: absolute; inset: 0; will-change: transform; }
+.hs { text-shadow: 0 1px 2px rgba(0,0,0,.55), 0 0 14px rgba(0,0,0,.25); }
+/* timing (top-left) */
+#tb { position: absolute; left: calc(22px + var(--sl)); top: 18px; width: 340px; padding: 12px 18px 14px 16px; border-left: 3px solid var(--signal);
+  background: linear-gradient(135deg, rgba(4,9,16,.62), rgba(4,9,16,.3)); -webkit-backdrop-filter: blur(7px) saturate(1.15); backdrop-filter: blur(7px) saturate(1.15);
+  clip-path: polygon(0 0, 100% 0, 100% calc(100% - 14px), calc(100% - 14px) 100%, 0 100%); }
+#lapTime { font: 300 52px/1 var(--num); letter-spacing: .01em; }
+#lapTime.out { font: 500 22px/1.2 var(--jp); color: rgba(244,246,248,.8); padding: 10px 0 12px; letter-spacing: .08em; }
+#lapTime.invalid { color: #ff7a6e; text-decoration: line-through 2px; }
+#dRow { display: flex; align-items: center; gap: 12px; height: 24px; margin: 6px 0 10px; }
+#delta { font: 600 22px/1 var(--num); min-width: 80px; }
+#delta.neg { color: var(--green); } #delta.pos { color: #ff6b5e; }
+#dTrack { position: relative; flex: 1; height: 2px; background: rgba(244,246,248,.22); }
+#dTrack::after { content: ''; position: absolute; left: 50%; top: -5px; bottom: -5px; width: 1px; background: rgba(244,246,248,.8); }
+#dBar { position: absolute; top: -1px; bottom: -1px; left: 50%; width: 0; }
+#secs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; margin-bottom: 12px; }
+.sec { position: relative; height: 3px; background: rgba(244,246,248,.2); }
+.sec span { position: absolute; left: 0; bottom: 6px; font: 500 14px/1 var(--num); color: rgba(244,246,248,.9); }
+.sec.g { background: var(--green); } .sec.y { background: var(--signal); } .sec.p { background: var(--purple); }
+.sec.g span { color: #8ff0bb; } .sec.y span { color: #ffe07a; } .sec.p span { color: #cfa6ff; }
+#secs { padding-top: 18px; }
+.kv { display: flex; gap: 18px; font-size: 12px; color: rgba(244,246,248,.62); align-items: baseline; }
+.kv div { display: flex; flex-direction: column; gap: 2px; }
+.kv b { font: 500 18px/1 var(--num); color: var(--paper); }
+.kv b.pb { color: #c7a2ff; } .kv b.tg { color: #ffe07a; }
+/* race: position / lap / gaps (replaces delta & sectors), standings tower, start lights */
+#rp { display: none; align-items: flex-end; gap: 18px; margin-bottom: 8px; }
+body.racing #rp { display: flex; }
+body.racing #dRow, body.racing #secs, body.racing .kv > div:nth-child(3) { display: none; }
+#rpPos { font: 600 64px/0.9 var(--num); letter-spacing: -.01em; }
+#rpPos small { font: 500 24px var(--num); color: rgba(244,246,248,.6); margin-left: 2px; }
+#rpLap { font: 500 14px/1.3 var(--jp); color: rgba(244,246,248,.7); padding-bottom: 4px; }
+#rpLap b { display: block; font: 600 26px/1 var(--num); color: var(--paper); }
+#rpGaps { display: none; gap: 16px; margin: 2px 0 10px; font: 500 12px var(--jp); color: rgba(244,246,248,.62); }
+body.racing #rpGaps { display: flex; }
+#rpGaps b { font: 600 18px/1 var(--num); color: var(--paper); margin-left: 6px; }
+#rpGaps .ahead b { color: #ff9a8f; } #rpGaps .behind b { color: #8ff0bb; }
+#draft { display: none; align-items: center; gap: 8px; margin: -4px 0 10px; font: 600 12px var(--jp); color: #7fd8ff; }
+#draft.on { display: flex; }
+#draft i { width: 90px; height: 4px; background: rgba(127,216,255,.2); } #draft b { display: block; height: 100%; width: 0; background: #7fd8ff; }
+#tower { display: none; position: absolute; left: calc(30px + var(--sl)); top: 250px; width: 236px; font: 500 14px/1 var(--num); }
+body.racing #tower { display: block; }
+#tower li { display: grid; grid-template-columns: 22px 8px 1fr auto; gap: 8px; align-items: center; height: 24px; padding: 0 8px 0 4px; background: rgba(3,7,12,.42); margin-bottom: 2px; }
+#tower li .c { width: 4px; height: 14px; }
+#tower li .nm { font: 600 13px var(--num); letter-spacing: .04em; overflow: hidden; white-space: nowrap; }
+#tower li .g { color: rgba(244,246,248,.7); font-size: 13px; }
+#tower li.me { background: rgba(255,210,63,.9); color: var(--ink); } #tower li.me .g { color: rgba(3,7,12,.7); }
+#tower li.fin .g { color: var(--green); }
+#tower li.me.fin .g { color: var(--ink); }
+#lights { display: none; position: absolute; left: 50%; top: 70px; transform: translateX(-50%); gap: 14px; padding: 14px 20px; background: rgba(3,7,12,.72); border-radius: 4px; }
+#lights.show { display: flex; }
+#lights i { width: 34px; height: 34px; border-radius: 50%; background: #2a0a0a; box-shadow: inset 0 0 0 2px rgba(0,0,0,.6); }
+#lights i.on { background: radial-gradient(circle at 40% 35%, #ff9a8a, #ff1a0a 55%, #a00 100%); box-shadow: 0 0 18px #ff2a1a, inset 0 0 0 2px rgba(0,0,0,.3); }
+#lights.go i { background: radial-gradient(circle at 40% 35%, #b6ffcf, #1bd36b 55%, #087a35 100%); box-shadow: 0 0 18px #1bd36b; }
+@media (max-width: 820px), (max-height: 500px) { #tower { display: none !important; } #rpPos { font-size: 46px; } }
+/* minimap (top-right) */
+body.racing .ta-only, body:not(.racing) .race-only { display: none !important; }
+body.free .ta-only, body:not(.free) .city-only { display: none !important; }
+body.free #tb { display: none; }
+body.free #pauseGrid > div:nth-child(2) { display: none; }
+#mapView { position: relative; flex: 1; min-height: 260px; overflow: hidden; border: 1px solid var(--line); background: #cfd3d6; touch-action: none; cursor: crosshair; margin: 4px 0 12px; }
+#mapInner { position: absolute; left: 0; top: 0; transform-origin: 0 0; }
+#mapInner img, #mapInner .cov { position: absolute; left: 0; top: 0; display: block; user-select: none; -webkit-user-drag: none; pointer-events: none; }
+#mapInner .cov { image-rendering: pixelated; }
+#mapPin, #mapCar { position: absolute; left: 0; top: 0; pointer-events: none; }
+#mapPin::before { content: ''; position: absolute; left: -11px; top: -30px; width: 22px; height: 22px; border-radius: 50% 50% 50% 0; transform: rotate(-45deg); background: var(--signal); border: 3px solid #fff; box-shadow: 0 2px 6px rgba(0,0,0,.5); }
+#mapCar::before { content: ''; position: absolute; left: -7px; top: -7px; width: 14px; height: 14px; border-radius: 50%; background: #2b8cff; border: 3px solid #fff; box-shadow: 0 1px 4px rgba(0,0,0,.5); }
+#mapZ { position: absolute; right: 10px; top: 10px; display: grid; gap: 6px; }
+#mapZ button { width: 44px; height: 44px; font: 700 22px var(--num); background: rgba(8,14,24,.82); color: #fff; border: 1px solid var(--line); }
+#mapAttr { position: absolute; left: 6px; bottom: 4px; font: 500 11px var(--jp); color: #222; background: rgba(255,255,255,.75); padding: 1px 6px; }
+#mapGo:disabled { opacity: .45; }
+#courses { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 14px; max-width: 900px; }
+.crs { display: grid; grid-template-rows: auto auto; text-align: left; border: 1px solid var(--line); background: rgba(12,24,40,.45); padding: 12px 14px 14px; }
+.crs.on { border-color: var(--signal); box-shadow: inset 0 0 0 1px var(--signal); }
+.crs canvas { width: 100%; height: 150px; }
+.crs b { font: 700 20px var(--num); letter-spacing: .04em; margin-top: 6px; } .crs span { font: 500 13px/1.5 var(--jp); color: var(--mute); }
+#resTable { border-collapse: collapse; min-width: min(680px, 100%); font: 500 16px var(--num); }
+#resTable th { font: 500 12px var(--jp); color: var(--mute); text-align: left; padding: 0 14px 8px 0; }
+#resTable td { padding: 9px 14px 9px 0; border-bottom: 1px solid var(--line); white-space: nowrap; }
+#resTable td.p { font: 700 22px var(--num); width: 46px; }
+#resTable tr.me td { color: var(--signal); }
+#resTable td .sw { display: inline-block; width: 4px; height: 16px; margin-right: 10px; vertical-align: -2px; }
+#minimap { position: absolute; right: calc(22px + var(--sr)); top: 18px; width: 176px; height: 176px; border-radius: 10px;
+  background: radial-gradient(circle at 50% 50%, rgba(4,9,16,.5), rgba(4,9,16,.22) 70%, transparent); filter: drop-shadow(0 1px 3px rgba(0,0,0,.5)); }
+#fps { position: absolute; right: calc(24px + var(--sr)); top: 198px; font: 400 11px var(--num); color: rgba(244,246,248,.4); }
+/* hero instrument (bottom centre): a smoked-glass plate, wider at the bottom */
+#dash { position: absolute; left: 50%; bottom: calc(2px + var(--sb)); width: 560px; height: 150px; transform: translateX(-50%);
+  background: linear-gradient(to top, rgba(4,9,16,.66), rgba(4,9,16,.34) 65%, rgba(4,9,16,.06));
+  clip-path: polygon(7% 0, 93% 0, 100% 100%, 0 100%); -webkit-backdrop-filter: blur(7px) saturate(1.15); backdrop-filter: blur(7px) saturate(1.15); }
+#dash::after { content: none; }
+/* telemetry (bottom-left) */
+#tele { position: absolute; left: calc(22px + var(--sl)); bottom: calc(12px + var(--sb)); width: 230px; height: 128px; border-radius: 6px;
+  background: linear-gradient(135deg, rgba(4,9,16,.6), rgba(4,9,16,.32)); -webkit-backdrop-filter: blur(7px); backdrop-filter: blur(7px); }
+/* messages: a thin broadcast band across the screen, not a box */
+#toast { position: absolute; left: 0; right: 0; top: 24%; padding: 10px 0; text-align: center; font: 500 19px/1.3 var(--jp); letter-spacing: .06em; background: linear-gradient(90deg, transparent, rgba(3,7,12,.55) 30%, rgba(3,7,12,.55) 70%, transparent); opacity: 0; transform: scaleY(.6); transition: opacity .2s, transform .25s; }
+#toast.show { opacity: 1; transform: none; }
+#toast::before, #toast::after { content: ''; position: absolute; left: 30%; right: 30%; height: 1px; background: rgba(244,246,248,.35); }
+#toast::before { top: 0; } #toast::after { bottom: 0; }
+#toast.bad::before, #toast.bad::after { background: #ff6b5e; left: 20%; right: 20%; } #toast.best::before, #toast.best::after { background: var(--purple); left: 20%; right: 20%; } #toast.good::before, #toast.good::after { background: var(--green); }
+#lapCard { position: absolute; left: 50%; top: 22px; transform: translate(-50%, -12px); opacity: 0; visibility: hidden; transition: opacity .3s, transform .4s cubic-bezier(.2,.9,.2,1), visibility 0s .4s; text-align: center; min-width: 340px; padding: 6px 40px 12px; background: radial-gradient(60% 100% at 50% 0, rgba(3,7,12,.6), transparent 80%); }
+#lapCard.show { opacity: 1; visibility: visible; transform: translate(-50%, 0); transition: opacity .3s, transform .4s cubic-bezier(.2,.9,.2,1); }
+#lcTime { font: 300 56px/1 var(--num); }
+#lcSub { font-size: 14px; margin-top: 6px; color: rgba(244,246,248,.75); }
+#lcSub b { font: 600 19px var(--num); }
+#lcSub .neg { color: var(--green); } #lcSub .pos { color: #ff6b5e; }
+.medal { display: inline-block; font: 600 13px/19px var(--num); letter-spacing: .08em; padding: 0 9px; margin-left: 10px; color: #10131a; vertical-align: 2px; border-radius: 2px; }
+.medal.platinum { background: #d9f3fb; } .medal.gold { background: #ffcf3f; } .medal.silver { background: #d3d9e0; } .medal.bronze { background: #d0874f; }
+#hudBtns { position: absolute; right: calc(14px + var(--sr)); top: 212px; display: none; gap: 8px; pointer-events: auto; }
+.ib { width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: rgba(3,7,12,.35); border: 1px solid rgba(244,246,248,.25); }
+.ib svg { width: 20px; height: 20px; stroke: var(--paper); fill: none; stroke-width: 1.8; }
+</style>
+<div id="hud">
+  <div class="scrim tl"></div><div class="scrim br"></div><div class="scrim bl" id="scrimBl"></div>
+  <div id="sway">
+    <div id="tb" class="hs">
+      <div id="rp"><div id="rpPos" class="n">P1<small>/8</small></div><div id="rpLap">周回<b id="rpLapN" class="n">1/3</b></div></div>
+      <div id="rpGaps"><span class="ahead">前<b id="gapA" class="n">—</b></span><span class="behind">後<b id="gapB" class="n">—</b></span></div>
+      <div id="draft"><span>スリップストリーム</span><i><b id="draftBar"></b></i></div>
+      <div id="lapTime" class="n out">アウトラップ</div>
+      <div id="dRow"><span id="delta" class="n"></span><div id="dTrack"><div id="dBar"></div></div></div>
+      <div id="secs"><div class="sec" id="s1"><span></span></div><div class="sec" id="s2"><span></span></div><div class="sec" id="s3"><span></span></div></div>
+      <div class="kv"><div><span>ベスト</span><b id="bestTime" class="pb n">-:--.---</b></div><div><span>前回</span><b id="lastTime" class="n">-:--.---</b></div><div><span id="tgLabel">目標</span><b id="target" class="tg n"></b></div></div>
+    </div>
+    <ol id="tower" class="hs"></ol>
+    <canvas id="minimap" width="352" height="352"></canvas>
+    <div id="fps"></div>
+    <canvas id="dash"></canvas>
+    <canvas id="tele"></canvas>
+  </div>
+  <div id="hudBtns">
+    <button class="ib" id="hbPause" aria-label="ポーズ"><svg viewBox="0 0 24 24"><path d="M9 6v12M15 6v12"/></svg></button>
+    <button class="ib" id="hbCam" aria-label="カメラ切替"><svg viewBox="0 0 24 24"><rect x="3" y="7" width="13" height="10" rx="1"/><path d="M16 11l5-3v8l-5-3"/></svg></button>
+    <button class="ib" id="hbRetry" aria-label="リトライ"><svg viewBox="0 0 24 24"><path d="M4 12a8 8 0 1 0 3-6.2"/><path d="M4 4v5h5"/></svg></button>
+  </div>
+  <div id="lights"><i></i><i></i><i></i><i></i><i></i></div>
+  <div id="toast"></div>
+  <div id="lapCard" class="hs"><div id="lcTime" class="n"></div><div id="lcSub"></div></div>
+</div>
+
+<!-- ======================= TOUCH ======================= -->
+<style>
+#touch { display: none; position: fixed; inset: 0; z-index: 3; pointer-events: none; }
+body.touch.driving #touch { display: block; }
+#tSteer { position: absolute; left: 0; bottom: 0; width: 48%; height: 58%; pointer-events: auto; }
+#tTrack { position: absolute; left: calc(26px + var(--sl)); bottom: calc(24px + var(--sb)); width: min(320px, 38vw); height: 64px; border: 1.5px solid rgba(244,246,248,.3); background: rgba(3,7,12,.2); border-radius: 32px; }
+#tTrack::before, #tTrack::after { position: absolute; top: 50%; transform: translateY(-50%); font: 500 16px var(--num); color: rgba(244,246,248,.35); }
+#tTrack::before { content: '◀'; left: 18px; } #tTrack::after { content: '▶'; right: 18px; }
+#tKnob { position: absolute; top: 5px; left: 50%; width: 52px; height: 52px; margin-left: -26px; border-radius: 50%; background: rgba(244,246,248,.18); border: 2px solid rgba(244,246,248,.85); box-shadow: 0 2px 10px rgba(0,0,0,.3); transition: transform .08s; }
+#tKnob.drag { transition: none; background: rgba(244,246,248,.55); }
+.pedal { position: absolute; bottom: calc(22px + var(--sb)); pointer-events: auto; border: 1.5px solid rgba(244,246,248,.3); border-radius: 14px; background: linear-gradient(to top, var(--c) calc(var(--v, 0) * 100%), rgba(3,7,12,.2) 0); display: flex; align-items: flex-end; justify-content: center; padding-bottom: 10px; font: 500 12px var(--jp); color: rgba(244,246,248,.75); letter-spacing: .1em; }
+#tThr { --c: rgba(43,210,126,.45); right: calc(22px + var(--sr)); width: 96px; height: 172px; }
+#tBrk { --c: rgba(255,75,62,.45); right: calc(22px + var(--sr) + 110px); width: 96px; height: 132px; }
+.shf { position: absolute; right: calc(22px + var(--sr) + 220px); width: 50px; height: 50px; border-radius: 50%; pointer-events: auto; border: 1.5px solid rgba(244,246,248,.3); background: rgba(3,7,12,.2); font: 500 20px var(--num); display: grid; place-items: center; }
+#tUp { bottom: calc(88px + var(--sb)); } #tDown { bottom: calc(28px + var(--sb)); }
+body.at .shf { display: none; }
+#rotate { display: none; }
+@media (orientation: portrait) { body.touch #rotate { display: grid; position: fixed; inset: 0; z-index: 40; place-items: center; background: var(--ink); font-size: 20px; text-align: center; padding: 30px; } }
+</style>
+<div id="touch">
+  <div id="tSteer"><div id="tTrack"><div id="tKnob"></div></div></div>
+  <div id="tBrk" class="pedal">ブレーキ</div>
+  <div id="tThr" class="pedal">アクセル</div>
+  <button id="tUp" class="shf n">＋</button><button id="tDown" class="shf n">−</button>
+</div>
+<div id="rotate">端末を横向きにしてください</div>
+
+<!-- ======================= MENUS ======================= -->
+<style>
+#menu { position: fixed; inset: 0; z-index: 10; display: none; }
+#menu.show { display: block; }
+#menu::before { content: ''; position: absolute; inset: 0; background: linear-gradient(90deg, rgba(12,24,40,.95) 0%, rgba(12,24,40,.86) 55%, rgba(12,24,40,.6) 100%); backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+body.on-title #menu::before { background: linear-gradient(90deg, rgba(6,12,20,.88) 0%, rgba(6,12,20,.5) 36%, rgba(6,12,20,0) 62%); backdrop-filter: none; -webkit-backdrop-filter: none; }
+.scr { position: absolute; inset: 0; display: none; padding: clamp(22px, 5vh, 56px) calc(clamp(22px, 5vw, 72px) + var(--sr)) calc(clamp(18px, 4vh, 40px) + var(--sb)) calc(clamp(22px, 5vw, 72px) + var(--sl)); overflow-y: auto; }
+.scr.show { display: flex; flex-direction: column; }
+/* title */
+#logo { line-height: .8; }
+#logo .word { display: block; font: 600 italic clamp(64px, 14vh, 150px)/.86 var(--num); letter-spacing: -.01em; }
+#logo .word + .word { color: transparent; -webkit-text-stroke: 1.5px var(--paper); }
+#logo .venue { display: flex; align-items: center; gap: 14px; margin-top: 18px; font: 500 clamp(14px, 2.2vh, 18px)/1 var(--jp); color: rgba(244,246,248,.8); letter-spacing: .12em; }
+#logo .venue::before { content: ''; width: 46px; height: 2px; background: var(--signal); }
+#tagline { margin: 16px 0 0; font-size: 15px; color: var(--mute); max-width: 34em; line-height: 1.6; }
+.mlist { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; margin-top: auto; padding-top: 24px; }
+.mi { position: relative; padding: 6px 0 6px 22px; font: 700 clamp(22px, 3.6vh, 30px)/1.25 var(--jp); color: rgba(242,245,249,.62); text-align: left; transition: color .15s, padding .15s; }
+.mi::before { content: ''; position: absolute; left: 0; top: 50%; width: 10px; height: 10px; margin-top: -5px; background: var(--signal); transform: scale(0); transition: transform .15s; clip-path: polygon(0 0, 100% 50%, 0 100%); }
+.mi:hover, .mi:focus-visible { color: var(--paper); padding-left: 28px; outline: none; }
+.mi:hover::before, .mi:focus-visible::before { transform: scale(1); }
+.mi.primary { color: var(--paper); font-size: clamp(30px, 5vh, 44px); }
+.mi small { display: block; font: 500 13px var(--jp); color: var(--mute); margin-top: 2px; }
+#titleInfo { position: absolute; right: calc(clamp(22px, 5vw, 72px) + var(--sr)); bottom: calc(clamp(18px, 4vh, 40px) + var(--sb)); text-align: right; }
+#titleInfo .car { font: 700 22px var(--num); letter-spacing: .08em; }
+#titleInfo .pb { font: 700 34px/1 var(--num); color: var(--purple); }
+#titleInfo .lbl { font-size: 12px; color: var(--mute); }
+.keys { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 18px; font-size: 13px; color: var(--mute); max-width: 640px; }
+.keys kbd { font: 600 13px var(--num); color: var(--paper); border: 1px solid var(--line); padding: 0 6px; margin-right: 4px; }
+body.touch .keys { display: none; }
+/* shared screen chrome */
+.head { display: flex; align-items: baseline; gap: 18px; margin-bottom: 18px; }
+.head h2 { font: 700 34px/1 var(--jp); }
+.head .sub { color: var(--mute); font-size: 14px; }
+.back { margin-left: auto; font: 700 16px var(--jp); padding: 8px 16px; border: 1px solid var(--line); background: rgba(12,24,40,.5); }
+.tabs { display: flex; gap: 4px; margin-bottom: 16px; flex-wrap: wrap; }
+.tab { padding: 8px 16px; font: 700 15px var(--jp); color: var(--mute); border-bottom: 3px solid transparent; }
+.tab.on { color: var(--paper); border-color: var(--signal); }
+.cta { align-self: flex-start; margin-top: 18px; padding: 12px 34px; font: 700 18px var(--jp); color: var(--ink); background: var(--signal); clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%); }
+.ghost { padding: 10px 18px; font: 700 15px var(--jp); border: 1px solid var(--line); background: rgba(12,24,40,.45); }
+/* garage */
+#garage { display: grid; grid-template-columns: minmax(0, 380px) minmax(0, 1fr); gap: 32px; max-width: 1180px; width: 100%; }
+#matrix { display: grid; grid-template-columns: 64px repeat(3, 1fr); gap: 4px; align-content: start; }
+#matrix .ax { font-size: 12px; color: var(--mute); display: grid; place-items: center; text-align: center; min-height: 26px; }
+.cell { height: 64px; padding: 6px 8px; text-align: left; background: rgba(242,245,249,.06); border: 1px solid transparent; display: flex; flex-direction: column; justify-content: space-between; }
+.cell b { font: 700 22px/1 var(--num); }
+.cell span { font: 500 13px var(--num); color: var(--mute); }
+.cell.on { background: var(--signal); color: var(--ink); } .cell.on span { color: rgba(12,24,40,.75); }
+.cell:hover:not(.on) { border-color: var(--line); }
+#cars { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+.carb { padding: 10px 6px; background: rgba(242,245,249,.06); border: 1px solid transparent; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+.carb b { font: 700 18px/1.1 var(--num); } .carb span { font: 500 13px var(--num); color: var(--mute); }
+.carb.on { background: var(--signal); color: var(--ink); } .carb.on span { color: rgba(12,24,40,.75); }
+.carb:hover:not(.on) { border-color: var(--line); }
+#carDesc { font-size: 13px; color: var(--mute); margin: 8px 0 0; line-height: 1.5; }
+#motors { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; }
+.mot { padding: 6px 4px; background: rgba(242,245,249,.06); border: 1px solid transparent; display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.mot b { font: 600 14px/1.1 var(--num); white-space: nowrap; } .mot span { font: 500 12px var(--num); color: var(--mute); }
+.mot.on { background: var(--signal); color: var(--ink); } .mot.on span { color: rgba(12,24,40,.75); }
+.mot:hover:not(.on) { border-color: var(--line); }
+#motorDesc { font-size: 13px; color: var(--mute); margin: 8px 0 0; line-height: 1.5; min-height: 2.6em; }
+#motorDesc b { display: block; color: var(--paper); font-size: 14px; }
+#curve { margin-top: 12px; } #curve svg { width: 100%; max-width: 420px; display: block; }
+#carSheet { display: grid; grid-template-columns: 140px 1fr; gap: 20px; align-items: start; margin-bottom: 18px; }
+#carSvg svg { width: 140px; }
+.specs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px 20px; }
+.specs div { border-left: 3px solid var(--signal); padding-left: 10px; }
+.specs b { display: block; font: 700 26px/1 var(--num); white-space: nowrap; }
+.specs span { font-size: 12px; color: var(--mute); }
+.medals { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+.medals .medal { margin: 0; }
+#setup { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 6px 26px; }
+.sr { display: grid; grid-template-columns: 100px 1fr 74px; align-items: center; gap: 10px; min-height: 40px; font-size: 14px; }
+.sr input { width: 100%; accent-color: var(--signal); height: 28px; }
+.sr output { text-align: right; font: 600 16px var(--num); }
+.sr output.chg { color: var(--signal); }
+.gbtns { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; align-items: center; }
+/* settings */
+.opts { max-width: 720px; width: 100%; }
+.opt { display: grid; grid-template-columns: 1fr auto; gap: 16px; align-items: center; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.opt p { font: 700 16px var(--jp); } .opt p small { display: block; font: 500 13px/1.5 var(--jp); color: var(--mute); margin-top: 2px; }
+.segc { display: flex; border: 1px solid var(--line); }
+.segc button { padding: 8px 14px; min-width: 56px; min-height: 40px; font: 700 14px var(--jp); color: var(--mute); }
+.segc button.on { background: var(--paper); color: var(--ink); }
+.opt input[type=range] { width: 200px; accent-color: var(--signal); }
+.rngw { display: flex; align-items: center; gap: 10px; } .rngw input { width: 180px; accent-color: var(--signal); } .rngw output { min-width: 54px; text-align: right; font: 600 16px var(--num); }
+.bindnote { font-size: 13px; color: var(--mute); margin-bottom: 10px; }
+.bindt { display: grid; grid-template-columns: 150px 1fr 1fr; gap: 4px 10px; align-items: center; max-width: 720px; font-size: 14px; }
+.bindt b { font: 700 13px var(--jp); color: var(--mute); }
+.bk, .bp { text-align: left; padding: 7px 12px; min-height: 36px; background: rgba(242,245,249,.06); border: 1px solid transparent; font: 600 15px var(--num); }
+.bk:hover, .bp:hover, .bk:focus-visible, .bp:focus-visible { border-color: var(--line); }
+.bk.wait, .bp.wait { border-color: var(--signal); color: var(--signal); }
+.helpk { display: grid; grid-template-columns: auto 1fr; gap: 8px 18px; font-size: 14px; margin-top: 8px; }
+.helpk kbd { font: 600 14px var(--num); border: 1px solid var(--line); padding: 1px 8px; text-align: center; }
+/* pause */
+#pauseGrid { display: grid; grid-template-columns: minmax(0, 360px) minmax(0, 320px); gap: 48px; align-items: start; }
+#board { list-style: none; margin-top: 6px; }
+#board li { display: grid; grid-template-columns: 26px 1fr auto; gap: 10px; padding: 7px 0; border-bottom: 1px solid var(--line); font: 600 20px var(--num); }
+#board li i { font-style: normal; color: var(--signal); }
+#board li em { font: 500 12px var(--jp); color: var(--mute); font-style: normal; align-self: center; }
+#board li.empty { display: block; font: 500 14px var(--jp); color: var(--mute); }
+.small-h { font: 700 14px var(--jp); color: var(--mute); margin-top: 8px; }
+/* replay bar */
+#replayBar { display: none; position: fixed; left: 50%; bottom: calc(18px + var(--sb)); transform: translateX(-50%); z-index: 8; gap: 14px; align-items: center; padding: 8px 18px; background: var(--glass-2); clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 100%, 0 100%); font: 600 17px var(--num); }
+#replayBar .rec { color: var(--red); font-family: var(--jp); font-weight: 700; animation: blink 1s steps(2) infinite; }
+body.replay #replayBar { display: flex; }
+@keyframes blink { 50% { opacity: .2; } }
+/* mobile / short screens */
+@media (max-height: 520px), (max-width: 760px) {
+  #tb { left: calc(12px + var(--sl)); top: 8px; width: 220px; }
+  #lapTime { font-size: 32px; } #lapTime.out { font-size: 15px; padding: 4px 0 6px; }
+  #dRow { height: 18px; margin: 2px 0 4px; } #delta { font-size: 16px; min-width: 60px; }
+  #secs { padding-top: 13px; margin-bottom: 6px; } .sec span { font-size: 11px; bottom: 4px; }
+  .kv { font-size: 9px; gap: 12px; } .kv b { font-size: 14px; }
+  .scrim.tl { width: 340px; height: 170px; }
+  #minimap { width: 108px; height: 108px; top: 8px; right: calc(10px + var(--sr)); }
+  #fps { top: 116px; }
+  #tele, .scrim.bl { display: none; }
+  #dash { transform: translateX(-50%) scale(.74); transform-origin: bottom center; }
+  #tb { padding: 8px 12px 10px 12px; }
+  body.touch .scrim.br { display: none; }
+  body.touch #dash { bottom: auto; top: 0; transform: translateX(-50%) scale(.56); transform-origin: top center; clip-path: polygon(0 0, 100% 0, 93% 100%, 7% 100%); background: linear-gradient(to bottom, rgba(4,9,16,.72), rgba(4,9,16,.3)); }
+  body.touch #hudBtns { display: flex; top: 120px; right: calc(10px + var(--sr)); }
+  #toast { top: 40%; font-size: 14px; padding: 6px 0; }
+  #lapCard { top: 118px; min-width: 220px; } #lcTime { font-size: 34px; }
+  #garage { grid-template-columns: 1fr; gap: 18px; }
+  #pauseGrid { grid-template-columns: 1fr; gap: 20px; }
+  .head h2 { font-size: 26px; } .head { margin-bottom: 10px; }
+  #logo .word { font-size: 58px; }
+  .mi { font-size: 20px; padding-top: 4px; padding-bottom: 4px; } .mi.primary { font-size: 28px; }
+  #titleInfo .pb { font-size: 24px; }
+  .specs b { font-size: 20px; }
+}
+</style>
+<div id="menu" class="show">
+  <!-- title -->
+  <section class="scr show" id="scrTitle">
+    <h1 id="logo" aria-label="REAL RACING"><span class="word">REAL</span><span class="word">RACING</span><span class="venue" id="venue">霧島リンク</span></h1>
+    <p id="tagline">標高差25mの山岳サーキット。自分のゴーストと0.001秒を削るタイムアタックか、CPUとの周回レースか。</p>
+    <div class="mlist">
+      <button class="mi primary ta-only" data-go="race">レース<small>CPUとグリッドから周回レース</small></button>
+      <button class="mi primary city-only" data-go="drive">ドライブ<small>ピンを刺した場所から走り出す</small></button>
+      <button class="mi city-only" data-go="map">場所を選ぶ<small>地図でピンを刺す</small></button>
+      <button class="mi ta-only" data-go="drive">タイムアタック<small>コースインして自分のベストと勝負</small></button>
+      <button class="mi" data-go="course">コース<small id="courseNow">霧島リンク</small></button>
+      <button class="mi" data-go="garage">ガレージ<small>レイアウトとセッティング</small></button>
+      <button class="mi" data-go="settings">設定<small>操作・表示・サウンド</small></button>
+    </div>
+    <div class="keys"><span><kbd>↑↓←→</kbd>運転</span><span><kbd>Space</kbd>サイド</span><span><kbd>E</kbd><kbd>Q</kbd>シフト</span><span><kbd>C</kbd>カメラ</span><span><kbd>Enter</kbd>リトライ</span><span><kbd>Esc</kbd>ポーズ</span></div>
+    <div id="titleInfo"><div class="lbl" id="tiLoad">マシンを読み込み中…</div><div class="car" id="tiCar"></div><div class="lbl">自己ベスト</div><div class="pb n" id="tiPb">—</div></div>
+  </section>
+  <!-- garage -->
+  <section class="scr" id="scrGarage">
+    <div class="head"><h2>ガレージ</h2><span class="sub">エンジンの種類・位置・駆動方式でマシンが変わります。記録は組み合わせごとに保存。</span><button class="back" data-back>戻る</button></div>
+    <div id="garage">
+      <div>
+        <p class="small-h" style="margin:0 0 6px">車両</p>
+        <div id="cars"></div>
+        <p id="carDesc"></p>
+        <div id="customBox">
+        <p class="small-h" style="margin:14px 0 6px">エンジン</p>
+        <div id="motors"></div>
+        <p id="motorDesc"></p>
+        <p class="small-h" style="margin:14px 0 6px">レイアウト（エンジン位置 × 駆動）</p>
+        <div id="matrix"></div>
+        </div>
+        <div class="medals" id="gMedals"></div>
+      </div>
+      <div>
+        <div id="carSheet"><div id="carSvg"></div><div><div class="specs" id="specs"></div><div id="curve"></div></div></div>
+        <div class="tabs" id="setupTabs"></div>
+        <div id="setup"></div>
+        <div class="gbtns"><button class="cta" id="btnSetupApply">このセッティングで走る</button><button class="ghost" id="btnSetupDef">標準に戻す</button><span class="sub" id="setupNote" style="color:var(--mute);font-size:13px"></span></div>
+      </div>
+    </div>
+  </section>
+  <!-- settings -->
+  <section class="scr" id="scrSettings">
+    <div class="head"><h2>設定</h2><button class="back" data-back>戻る</button></div>
+    <div class="tabs" id="setTabs"><button class="tab on" data-tab="ctl">操作</button><button class="tab" data-tab="bind">割り当て</button><button class="tab" data-tab="view">表示</button><button class="tab" data-tab="snd">サウンド</button><button class="tab" data-tab="help">操作方法</button></div>
+    <div class="opts" id="setBody"></div>
+  </section>
+  <!-- race setup -->
+  <section class="scr" id="scrRace">
+    <div class="head"><h2>レース</h2><span class="sub" id="raceSub"></span><button class="back" data-back>戻る</button></div>
+    <div class="opts" id="raceBody"></div>
+    <div class="gbtns"><button class="cta" id="btnRaceGo">レース開始</button><button class="ghost" data-go="garage">マシンを変える</button><button class="ghost" data-go="course">コースを変える</button></div>
+  </section>
+  <!-- course -->
+  <section class="scr" id="scrCourse">
+    <div class="head"><h2>コース</h2><span class="sub">選ぶとコースを読み込み直します（記録はコースごと）</span><button class="back" data-back>戻る</button></div>
+    <div id="courses"></div>
+  </section>
+  <section class="scr" id="scrMap">
+    <div class="head"><h2>場所を選ぶ</h2><span class="sub" id="mapHint"></span><button class="back" data-back>戻る</button></div>
+    <div id="mapView"><div id="mapInner"></div><i id="mapCar"></i><i id="mapPin"></i>
+      <div id="mapZ"><button id="mapZin" aria-label="拡大">＋</button><button id="mapZout" aria-label="縮小">−</button></div>
+      <small id="mapAttr">地図：国土地理院（淡色地図）／建物・道路：国土交通省 PLATEAU</small></div>
+    <div class="gbtns"><button class="cta" id="mapGo">ここから走る</button></div>
+  </section>
+  <!-- race result -->
+  <section class="scr" id="scrResult">
+    <div class="head"><h2 id="resTitle">リザルト</h2><span class="sub" id="resSub"></span></div>
+    <table id="resTable"></table>
+    <div class="gbtns"><button class="cta" id="btnRaceAgain">もう一度</button><button class="ghost" data-go="race">設定を変える</button><button class="ghost" data-act="title">タイトルへ</button></div>
+  </section>
+  <!-- pause -->
+  <section class="scr" id="scrPause">
+    <div class="head"><h2>ポーズ</h2><span class="sub" id="pauseSub"></span></div>
+    <div id="pauseGrid">
+      <div class="mlist" style="margin-top:0;padding-top:0">
+        <button class="mi primary" data-act="resume">再開</button>
+        <button class="mi ta-only" data-act="quick">クイックリトライ<small>最終コーナー手前から速度付きで再開</small></button>
+        <button class="mi ta-only" data-act="restart">ピットから出直す</button>
+        <button class="mi race-only" data-act="raceRestart">レースをやり直す<small>同じ設定でグリッドから</small></button>
+        <button class="mi race-only" data-act="raceQuit">レースをやめる<small>タイムアタックに戻る</small></button>
+        <button class="mi ta-only" data-act="rpLast">直前のラップを見る</button>
+        <button class="mi ta-only" data-act="rpBest">ベストラップを見る</button>
+        <button class="mi city-only" data-go="map">地図で移動<small>ピンを刺した場所へワープ</small></button>
+        <button class="mi city-only" data-act="restart">ピンの場所に戻る</button>
+        <button class="mi" data-go="garage">ガレージ</button>
+        <button class="mi" data-go="settings">設定</button>
+        <button class="mi" data-act="title">タイトルへ</button>
+      </div>
+      <div>
+        <p class="small-h">このレイアウトの自己ベスト</p>
+        <ol id="board"></ol>
+        <div class="gbtns"><button class="ghost" id="btnReset">記録を消去</button></div>
+      </div>
+    </div>
+  </section>
+</div>
+<div id="replayBar"><span class="rec">リプレイ</span><span id="rpTime"></span><button class="ghost" id="rpCam">カメラ</button><button class="ghost" id="rpExit">終了</button></div>
+<script type="module" src="./game.js"></script>
+</body>
+</html>

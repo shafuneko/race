@@ -1,0 +1,4 @@
+KAZE_GT grip 0.85 eff 0.782 laps 69.26 69.67 69.29 offtrack 0.0s slide>7° 0.0s recover 0
+KAZE_GT grip 0.9 eff 0.828 laps 67.86 68.27 67.96 offtrack 0.0s slide>7° 0.0s recover 0
+KAZE_GT grip 0.94 eff 0.865 laps 67.12 67.55 67.46 offtrack 0.0s slide>7° 0.0s recover 0
+KAZE_GT grip 0.98 eff 0.902 laps 66.39 67.00 66.92 offtrack 0.0s slide>7° 0.0s recover 0
