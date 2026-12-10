@@ -30,6 +30,7 @@ jobs:
           if [ -f test/r43-controls.mjs ]; then node test/r43-controls.mjs; fi
           node test/r44-contact.mjs
           node test/r44-numerics.mjs
+          node test/r5-high-angle.mjs
       - name: Build browser game
         run: bash build.sh
       - name: Validate build outputs
