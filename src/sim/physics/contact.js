@@ -7,9 +7,6 @@ export function lowSpeedDampingWeight(vx, vy) {
 
 export function updateContact(dt) {
     const sp = this.spec, W = this.wheels;
-    // body roll for camber
-    // roll angle approx: left · groundNormal (use average normal from last step)
-    const rollS = this.left.y; // ~ sin(roll), positive when left side up
 
     // --- suspension & tires ---
     const comp = [0, 0, 0, 0];
@@ -69,6 +66,9 @@ export function updateContact(dt) {
       w.alpha = atan(tanA);
       // camber relative to ground (positive gamma -> force toward +lat)
       const ci = w.front ? 0 : 1;
+      // Small-angle body roll term relative to this wheel's road normal.
+      // Equals the legacy left.y on a horizontal surface.
+      const rollS = this.left.dot(w.n);
       // camber to ground: static + body roll + link camber gain in bump + caster (steered fronts)
       let inward = -sp.staticCamber[ci] + (w.left ? rollS : -rollS) + (sp.camberGain ? sp.camberGain[ci] : 0) * w.compression;
       if (w.front && sp.caster) inward += (w.left ? -1 : 1) * sin(sp.caster) * w.steer;
