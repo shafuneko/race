@@ -1,0 +1,59 @@
+name: REAL RACING CI and Pages
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Physics and assist regression
+        run: |
+          set -e
+          for test in r2-invariants r3-steering r4-steering r4-traction r41-hud r42-traction-mode; do
+            node "test/$test.mjs"
+          done
+          if [ -f test/r43-controls.mjs ]; then node test/r43-controls.mjs; fi
+      - name: Build browser game
+        run: bash build.sh
+      - name: Validate build outputs
+        run: |
+          test -s dist/index.html
+          test -s dist/game.js
+          test -d dist/city
+          touch dist/.nojekyll
+      - uses: actions/upload-pages-artifact@v3
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        with:
+          path: dist
+
+  deploy:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
