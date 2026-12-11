@@ -40,3 +40,5 @@ jobs:
         run: node test/r5-planar-wheel-coupling.mjs
       - name: Suspension geometry virtual work and mass matrix audit
         run: node test/r5-suspension-jacobian.mjs
+      - name: Moving suspension half-car dynamics audit
+        run: node test/r5-halfcar-dynamics.mjs

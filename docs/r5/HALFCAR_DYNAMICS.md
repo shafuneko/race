@@ -1,0 +1,7 @@
+# Moving suspension reference (roll plane)
+
+The frozen-configuration Jacobian audit passed 162 cases, zero force/moment errors, max virtual power error 8.19e-12 W and midpoint energy error 1.055e-10 J. Next reference includes configuration-dependent inertia and its velocity bias, not just force relocation.
+
+Two wheel point masses move along straight body-local guide paths. Five coordinates: lateral translation, heave, roll, two travel coordinates. M = sprung inertia + sum(m J^T J), and M qdd = Q - sum(m J^T Jdot qdot). Jdot qdot includes centripetal and Coriolis terms. Gravity, bilateral suspension springs, dampers, ARB, unilateral Kelvin-Voigt normal contact, externally applied heave force and roll moment. No artificial roll torque used except explicit test load; no tire tangential forces in this reference. Exact static equilibrium constructed from masses, spring preload and tire stiffness.
+
+Continuous energy derivative audited independently via particle accelerations. RK4 integrates state, external work, and dissipation together; discrete energy error and state convergence measured at 2/1/.5/.25 ms. This is not an exact discrete energy-conserving scheme. Clamped normal force is unilateral, not a post-hoc correction of tangential force. Opening contact may dissipate remaining compression energy. No suspension travel stops, nonlinear actual link geometry, tire spin, drivetrain, or full 3D integration yet. Synthetic masses and slopes are not empirical vehicle calibration. 32 tests, 72,000 steps planned. Prior solver and public version unchanged.
