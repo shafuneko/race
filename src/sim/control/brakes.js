@@ -1,3 +1,4 @@
+import { r5AbsPressure } from './r5-abs.js';
 import { sqrt, abs, min, max, clamp, sign, atan } from '../dmath.js';
 
 export function updateBrakes(dt, throttle, brake, rollT) {
@@ -27,7 +28,11 @@ export function updateBrakes(dt, throttle, brake, rollT) {
       // ABS: per-wheel slip control against a combined-slip budget (braking slip allowed = what the tyre isn't
       // using sideways), smooth pressure modulation; rear runs a tighter target and backs off further if the
       // car starts to oversteer on the brakes (keeps trail-braking stable)
-      if (this.abs && brake > 0.05 && w.contact && abs(w.Vx) > 2) {
+      if (this.previewTire === 'r5' && this.r5Abs === true) {
+        const tm = w.front ? this.tireF : this.tireR;
+        w.absP = this.abs && brake > 0.05 ? r5AbsPressure(w,tm,t,rollT(w)) : 1;
+        w.absI = 0; w._kPrev = w._absDir = undefined;
+      } else if (this.abs && brake > 0.05 && w.contact && abs(w.Vx) > 2) {
         const tm = w.front ? this.tireF : this.tireR;
         const latUse = min(1, abs(w.v / sp.relaxLat) / tm.aPeak);
         let kT = tm.kPeak * (w.front ? 0.95 : 0.8) * sqrt(max(0.06, 1 - latUse * latUse));

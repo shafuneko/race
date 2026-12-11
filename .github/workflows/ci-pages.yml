@@ -42,6 +42,7 @@ jobs:
           node test/r5-vehicle-compare.mjs
           node test/r5-preview-smoke.mjs
           node test/r5-control-envelope.mjs
+          node test/r5-abs.mjs
       - name: Build browser game
         run: bash build.sh
       - name: Validate build outputs

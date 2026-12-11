@@ -1,0 +1,7 @@
+# R5 service brake prototype
+
+The envelope sweep passed 192 cases / 1,054,320 brush steps. Straight braking 98%-peak target range .02–.07, median .04; lateral angles 5 and 15 deg yield median .25 and .65 when maximizing longitudinal force alone, which is not an appropriate stability objective.
+
+The candidate reads instantaneous wheel kinematics and measured simulation contact force. It uses the wheel torque balance plus a proportional correction on signed angular velocity to limit service-brake pressure. Target scales with nominal brush stiffness and current load/surface capacity; lateral slip reduces target conservatively. .012 s tracking time, 1.1 stiffness factor, .015–.09 clamp, and lateral reduction are provisional controller gains. Uses previous-step drive torque and actual simulated force, not production vehicle sensor estimates. Does not change tire constitutive law, body state, handbrake, steering, or TCS. Explicit opt-in (car.r5Abs=true with previewTire=r5 and abs=true); browser UI remains unchanged/off.
+
+Tests: 24 straight cases (2 cars, 2 road frictions, forward/reverse, off/old/new), 8 trail/handbrake comparisons, lock fraction <5% at >4 m/s in straight candidate runs, handbrake parity. Report braking distance and yaw/beta rather than assume superior results. Not calibrated to real ABS; no split-mu, kerbs, combined engine braking, controller stability, or full stop verification yet. Accepted preview and main unchanged.
