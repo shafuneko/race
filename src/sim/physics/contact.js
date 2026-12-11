@@ -123,6 +123,13 @@ export function updateContact(dt) {
       this.applyForceAt(pl, tmpA.copy(w.cp).addScaled(this.up, anti * sp.cgHeight));
       Fp.sub(pl);
       const rc = sp.rollCenter[w.front ? 0 : 1];
+      // (2) the lateral force runs along the line from the contact patch through the roll centre:
+      // its vertical link component loads the tyre directly (geometric load transfer) and lifts the body
+      // at the roll centre on the centreline. Without it the moment Fy*rc is lost.
+      const half = (w.front ? sp.trackF : sp.trackR) / 2;
+      const J = Fp.dot(this.left) * (w.left ? -1 : 1) * rc / half;
+      w.Fd += J;
+      this.applyForceAt(this.up.clone().scale(J), w.cp.clone().addScaled(this.up, rc).addScaled(this.left, (w.left ? -1 : 1) * half));
       this.applyForceAt(Fp, tmpA.copy(w.cp).addScaled(this.up, rc));
       tmpC.copy(this.up).scale(-1);
       comp[w.i] = this.sStatic - w.s;

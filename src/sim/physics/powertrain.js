@@ -93,17 +93,26 @@ export function updatePowertrain(dt, throttle, brake) {
     distributeTorque.call(this, dt, Tin);
     // wheel spin integration with Coulomb brakes
     for (const w of W) {
-      // drive + rolling resistance, then the tyre's torque - which may pull the wheel to the speed of the ground
-      // but never past it in one step (explicit tyre torque overshoots when Fz spikes, e.g. a kerb strike or a
-      // wall hit, and the oscillation can run away), then Coulomb brakes
-      let om = w.omega + (w.driveT - rollT(w)) / w.inertia * dt;
-      if (w.contact) {
-        const og = (w.Vx || 0) / w.Rl, o2 = om - w.fx * w.Rl / w.inertia * dt;
-        om = (om - og) * (o2 - og) < 0 ? og : o2;
-      } else om *= 1 - min(1, dt * 0.4);                          // airborne: bearing / brake drag
+      // (1) drive, tyre and Coulomb brake together; if the wheel would cross the ground speed in this step,
+      // stop it there and give the body the tyre impulse the wheel actually took (equal and opposite).
+      // Before: the wheel was snapped but the body kept the full tyre force, so below ~30 km/h the braking
+      // force could exceed the brake torque and depended on the time step.
+      const om0 = w.omega + (w.driveT - rollT(w)) / w.inertia * dt;
       const bImp = w.brakeT / w.inertia * dt;
-      if (abs(om) <= bImp) om = 0;
-      else om -= sign(om) * bImp;
+      let om;
+      if (w.contact) {
+        const og = (w.Vx || 0) / w.Rl;
+        let o3 = om0 - w.fx * w.Rl / w.inertia * dt;
+        o3 = abs(o3) <= bImp ? 0 : o3 - sign(o3) * bImp;
+        if ((om0 - og) * (o3 - og) < 0) {
+          const dF = (o3 - og) * w.inertia / (w.Rl * dt);
+          this.applyForceAt({ x: w.fwd.x * dF, y: w.fwd.y * dF, z: w.fwd.z * dF }, w.cp);
+          w.fx += dF; om = og;
+        } else om = o3;
+      } else {
+        om = om0 * (1 - min(1, dt * 0.4));                          // airborne: bearing / brake drag
+        om = abs(om) <= bImp ? 0 : om - sign(om) * bImp;
+      }
       // safety net: tread speed within ground speed + 70 m/s
       const lim = (abs(w.Vx || 0) + 70) / w.Rl;
       w.omega = !(om === om) ? 0 : clamp(om, -lim, lim);

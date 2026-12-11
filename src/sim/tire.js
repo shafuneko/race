@@ -55,9 +55,10 @@ export class TireModel {
     // Pure-slip curves evaluated at combined normalized slip
     const fx0 = mf(s * this.kPeak, this.Bx, this.Cx, D * mx * this.muX, this.Ex);
     const fy0 = mf(s * this.aPeak, this.By, this.Cy, D * my, this.Ey);
-    // direction by normalized slip vector; blend lateral peak shape
-    let fx = fx0 * (sx / s);
-    let fy = fy0 * (sy / s);
+    // (3) magnitude from the normalized slip, direction from the actual slip (= sliding velocity) vector
+    const r = sqrt(kappa * kappa + tanA * tanA);
+    let fx = fx0 * (kappa / r);
+    let fy = fy0 * (tanA / r);
     // camber thrust (saturates with lateral usage)
     const camber = this.camberStiff * 0.25 * gamma * Fz * max(0, 1 - 0.6 * s);
     fy += camber;
