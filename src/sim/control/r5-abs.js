@@ -13,10 +13,10 @@ export function r5AbsPressure(w,tm,requested,rollingTorque,config){
   // Straight-line force envelope suggested roughly 2–7% at tested loads.
   // Do not chase max longitudinal force during cornering: reserve lateral grip.
   const lateral=Math.abs(w.Vy)/Math.max(speed,2);
-  const target=clamp((config?.scale??1.1)*D/Cx,.015,config?.maxSlip??.09)*(1-.4*smoothstep(.03,.25,lateral));
+  const target=clamp((config?.scale??2.2)*D/Cx,.015,config?.maxSlip??.15)*(1-.4*smoothstep(.03,.25,lateral));
   const targetOmega=(1-target)*vx/r;
   const torqueBalance=dir*((w.driveT||0)-rollingTorque-w.fx*r);
-  const correction=w.inertia*dir*(w.omega-targetOmega)/(config?.tau??.012);
+  const correction=w.inertia*dir*(w.omega-targetOmega)/(config?.tau??.006);
   const pressure=clamp((torqueBalance+correction)/(requested*factor),0,1);
   return 1+(pressure-1)*smoothstep(2,4,speed);
 }
