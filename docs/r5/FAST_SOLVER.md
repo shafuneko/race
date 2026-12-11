@@ -1,0 +1,5 @@
+# R5j — faster coupled solver, same equations
+
+R5i completed 18 runs / 21,600 vehicle steps. The coupled model was 0.23–0.76x real time in CI Node (physics only), so it cannot currently be adopted as a browser model. Its trajectories were close to the uncoupled brush on the three tested paths; this is not proof that carcass dynamics are unnecessary.
+
+R5j adds a warm-started damped finite-difference Newton solver for the same interface residual, same 1e-7 N convergence threshold and unchanged brush law. Every trial restores the initial states, and the old solver is a fallback. Counts include every brush evaluation, not just outer Newton iterations. Six vehicle comparisons require sampled trajectory differences <1 mm, beta <0.001 deg, yaw rate <0.01 deg/s, speed <0.001 m/s and rear force-vector difference <1 N. Existing local energy and friction bound checks retained. Timings are diagnostics on the CI runner, not a guarantee of game performance. Browser profiling, longer scenarios, calibrated parameters, assist compatibility and frame transport remain open. No runtime changes.
