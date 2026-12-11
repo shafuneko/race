@@ -42,3 +42,5 @@ jobs:
         run: node test/r5-suspension-jacobian.mjs
       - name: Moving suspension half-car dynamics audit
         run: node test/r5-halfcar-dynamics.mjs
+      - name: Three-dimensional moving suspension reference
+        run: node test/r5-suspension-dynamics-3d.mjs
