@@ -34,3 +34,5 @@ jobs:
         run: node test/r5-wheel-coupling.mjs
       - name: Compare optimized wheel root solver
         run: node test/r5-wheel-coupling-fast.mjs
+      - name: Coupled planar mass and wheel energy audit
+        run: node test/r5-contact-mass.mjs
