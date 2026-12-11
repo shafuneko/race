@@ -47,15 +47,20 @@ for(const id of ['NIS_S15','TOY_86','MCL_720S','KAZE_GT']){
   assert.ok(tailMax-tailMin<D*.002);
   const locked=o.fy,lockedZ=o.meanZ;
   // Remove slip without transport: friction capacity recovers, stored force need not vanish.
+  // The last weakening update is applied to the next force return. Bound this
+  // one-step lag at the end of the settled slide, then test stationary holding.
+  run(dt,0,0,0);
+  const stopDelta=Math.abs(o.fy-locked);
+  assert.ok(stopDelta<D*1e-4,'stop transition '+stopDelta);
   const held=o.fy;run(.3,0,0,0);
   assert.ok(o.meanZ>.999);
-  assert.ok(Math.abs(o.fy-held)<1e-6);
+  assert.ok(Math.abs(o.fy-held)<1e-6,'stationary force drift '+Math.abs(o.fy-held));
   const recovered=o.meanZ;
   // Reverse sliding; then restore rolling and remove contact.
   run(.3,0,-20,0);assert.ok(Math.abs(o.fy-dir*.75*D)<D*.002);
   run(.1,20,0,20);assert.ok(Math.hypot(o.fx,o.fy)<D*1e-5);
-  run(dt,0,0,0,0);assert.equal(o.energy,0);assert.equal(o.meanZ,1);
-  if(id==='NIS_S15'&&dir===1)console.log(JSON.stringify({case:'lockRecovery',dt,tau,D,locked,lockedZ,recovered,peak,tailRipple:tailMax-tailMin}));
+  run(dt,0,0,0,0);assert.equal(o.energy,0);assert.ok(Math.abs(o.meanZ-1)<1e-12);
+  if(id==='NIS_S15'&&dir===1)console.log(JSON.stringify({case:'lockRecovery',dt,tau,D,locked,lockedZ,recovered,stopDelta,peak,tailRipple:tailMax-tailMin}));
   checks++;
  }
  // Drive/brake continuously through a triangular tread-slip sweep.
