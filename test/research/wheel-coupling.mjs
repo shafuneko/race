@@ -18,6 +18,7 @@ export function coupledWheelStep(b,{dt,Vx,Vy,R,I,omega,T,B,D}){
   const angularResidual=I*(p.w-omega)-dt*(T-R*p.o.fx-brakeTorque);
   return {...p.o,omega:p.w,brakeTorque,evaluations,angularResidual};
  };
+ try {
  // Since |Fx|<=D, a root lies between these extrema. No ground-speed clamp.
  let lo=prox(free-dt*R*D/I,limit)-1e-10,hi=prox(free+dt*R*D/I,limit)+1e-10;
  // Solve exact sticking at zero first, when zero lies in the admissible interval.
@@ -32,5 +33,6 @@ export function coupledWheelStep(b,{dt,Vx,Vy,R,I,omega,T,B,D}){
   if(Math.abs(p.g)<1e-10)return finish(p);
   if(p.g>0){hi=w;c=p;}else{lo=w;a=p;}
  }
- restore();throw Error('wheel coupling did not converge');
+ throw Error('wheel coupling did not converge');
+ }catch(e){restore();throw e;}
 }

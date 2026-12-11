@@ -14,4 +14,6 @@ jobs:
         with:
           node-version: '22'
       - name: Report stress and rollback findings
-        run: node test/r6-adversarial-stress.mjs
+        run: |
+          node test/r6-adversarial-stress.mjs fixed
+          node test/r6-adversarial-stress.mjs newton
