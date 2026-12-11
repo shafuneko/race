@@ -2,7 +2,7 @@ name: REAL RACING CI and Pages
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, preview/r5-controls]
   pull_request:
     branches: [main]
   workflow_dispatch:
@@ -40,6 +40,8 @@ jobs:
           node test/r5-brush-carcass.mjs
           node test/r5-brush-return-fast.mjs
           node test/r5-vehicle-compare.mjs
+          node test/r5-preview-smoke.mjs
+          node test/r5-control-envelope.mjs
       - name: Build browser game
         run: bash build.sh
       - name: Validate build outputs
