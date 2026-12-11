@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import {run} from './r5-abs.mjs';
+const conditions=[];
+for(const id of ['NIS_S15','TOY_86'])for(const mu of [.5,1])for(const dir of [-1,1])conditions.push({id,mu,dir,scenario:'straight'});
+for(const id of ['NIS_S15','TOY_86'])for(const mu of [.5,1])conditions.push({id,mu,dir:1,scenario:'trail'});
+const baseline=conditions.map(c=>run(c.id,c.mu,c.dir,c.scenario,'old'));
+const off=conditions.map(c=>run(c.id,c.mu,c.dir,c.scenario,'off'));
+const results=[];
+for(const scale of [1.1,1.6,2.2,2.8,3.5])for(const tau of [.006,.012]){
+ const config={scale,tau,maxSlip:.15};
+ const cases=conditions.map(c=>run(c.id,c.mu,c.dir,c.scenario,'new',config));
+ const straight=cases.slice(0,8),trail=cases.slice(8);
+ const maxLock=Math.max(...straight.map(x=>x.lockFraction));
+ const maxTrailLock=Math.max(...trail.map(x=>x.lockFraction));
+ const maxYaw=Math.max(...straight.map(x=>x.yaw));
+ const meanSpeed=straight.reduce((s,x)=>s+x.speed,0)/straight.length;
+ const meanOld=baseline.slice(0,8).reduce((s,x)=>s+x.speed,0)/8;
+ const meanOff=off.slice(0,8).reduce((s,x)=>s+x.speed,0)/8;
+ const pathRatio=Math.max(...straight.map((x,i)=>x.path/baseline[i].path));
+ const trailBeta=Math.max(...trail.map(x=>x.beta));
+ const score=meanSpeed;
+ const eligible=maxLock<.05&&maxTrailLock<.05&&maxYaw<5&&trailBeta<10;
+ const result={config,maxLock,maxTrailLock,maxYaw,meanSpeed,meanOld,meanOff,pathRatio,trailBeta,score,eligible};
+ console.log(JSON.stringify({case:'absGainSweep',...result}));
+ results.push(result);
+}
+const ranked=results.filter(x=>x.eligible).sort((a,b)=>a.score-b.score);
+assert.ok(ranked.length>0,'no admissible gain combination');
+console.log(JSON.stringify({case:'absGainBest',...ranked[0]}));
+console.log('PASS ABS gain sweep: '+results.length+' settings, '+conditions.length+' conditions each; selection diagnostic only');

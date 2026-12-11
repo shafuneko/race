@@ -12,10 +12,10 @@ assert.equal(r5AbsPressure({...fake,Vx:-20,omega:-65,fx:2000},tm,1000,-0),p);
 assert.equal(r5AbsPressure({...fake,contact:false},tm,1000,0),1);
 assert.equal(r5AbsPressure({...fake,Vx:0},tm,1000,0),1);
 assert.equal(r5AbsPressure(fake,tm,0,0),1);
-function run(id,mu,dir,scenario,mode){
+export function run(id,mu,dir,scenario,mode,config){
  const surface={query(x,z,h,o){return Object.assign(o,{y:0,nx:0,ny:1,nz:0,mu,drag:0,type:0,d:0,s:0,bump:0});}};
  const c=new Car(buildSpec('F','RWD',null,'I6_NA',id),surface);
- c.previewTire='r5';c.r5Abs=mode==='new';c.abs=false;c.tc=false;c.auto=false;
+ c.previewTire='r5';c.r5Abs=mode==='new';c.r5AbsConfig=config;c.abs=false;c.tc=false;c.auto=false;
  c.reset(new V3(),0);c.gear=0;c.input.clutch=1;
  for(let i=0;i<500;i++)c.step(dt);
  c.vel.set(0,0,20*dir);c.prevVel.copy(c.vel);
@@ -46,6 +46,7 @@ function run(id,mu,dir,scenario,mode){
  }
  return {id,mu,dir,scenario,mode,lockFraction:locks/Math.max(1,opportunities),path,speed:c.vel.len(),yaw,beta,avgPressure:avgPressure/Math.max(1,n),maxSlip};
 }
+export function regression(){
 let cases=0;
 for(const id of ['NIS_S15','TOY_86'])for(const mu of [.5,1])for(const dir of [-1,1]){
  const off=run(id,mu,dir,'straight','off'),old=run(id,mu,dir,'straight','old'),candidate=run(id,mu,dir,'straight','new');
@@ -60,3 +61,5 @@ for(const id of ['NIS_S15','TOY_86'])for(const scenario of ['trail','handbrake']
  cases+=2;
 }
 console.log('PASS '+cases+' R5 ABS vehicle runs; handbrake parity and straight lock bound');
+}
+if(process.argv[1] && new URL(import.meta.url).pathname===process.argv[1])regression();

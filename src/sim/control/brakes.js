@@ -30,7 +30,7 @@ export function updateBrakes(dt, throttle, brake, rollT) {
       // car starts to oversteer on the brakes (keeps trail-braking stable)
       if (this.previewTire === 'r5' && this.r5Abs === true) {
         const tm = w.front ? this.tireF : this.tireR;
-        w.absP = this.abs && brake > 0.05 ? r5AbsPressure(w,tm,t,rollT(w)) : 1;
+        w.absP = this.abs && brake > 0.05 ? r5AbsPressure(w,tm,t,rollT(w),this.r5AbsConfig) : 1;
         w.absI = 0; w._kPrev = w._absDir = undefined;
       } else if (this.abs && brake > 0.05 && w.contact && abs(w.Vx) > 2) {
         const tm = w.front ? this.tireF : this.tireR;
