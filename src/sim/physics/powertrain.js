@@ -99,7 +99,7 @@ export function updatePowertrain(dt, throttle, brake) {
       let om = w.omega + (w.driveT - rollT(w)) / w.inertia * dt;
       if (w.contact) {
         const og = (w.Vx || 0) / w.Rl, o2 = om - w.fx * w.Rl / w.inertia * dt;
-        om = (om - og) * (o2 - og) < 0 ? og : o2;
+        om = this.previewTire === 'r5' && this.researchUnclampedWheel === true ? o2 : (om - og) * (o2 - og) < 0 ? og : o2;
       } else om *= 1 - min(1, dt * 0.4);                          // airborne: bearing / brake drag
       const bImp = w.brakeT / w.inertia * dt;
       if (abs(om) <= bImp) om = 0;

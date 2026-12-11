@@ -1,0 +1,34 @@
+name: R5 wheel coupling research
+on:
+  push:
+    branches: [research/r5-wheel-coupling]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/checkout@v4
+        with:
+          ref: bf0993a4e3dcbbc654113000ce7c14144788911e
+          path: baseline
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 7d4cf323a5a296d512584720c6deacf4423d4794
+          path: proposal
+          persist-credentials: false
+      - name: Compare identical wheel diagnostics
+        run: |
+          cp test/r5-wheel-impulse.mjs baseline/test/
+          cp test/r5-wheel-impulse.mjs proposal/test/
+          (cd baseline && node test/r5-wheel-impulse.mjs baseline)
+          (cd proposal && node test/r5-wheel-impulse.mjs proposal)
+          node test/r5-wheel-impulse.mjs candidate
+      - name: Implicit wheel and tire local energy audit
+        run: node test/r5-wheel-coupling.mjs
