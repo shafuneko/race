@@ -1,0 +1,38 @@
+name: Independent physics method audit
+on:
+  push:
+    branches: [review/physics-method-audit]
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/checkout@v4
+        with:
+          ref: bf0993a4e3dcbbc654113000ce7c14144788911e
+          path: baseline
+          persist-credentials: false
+      - name: Run identical independent audit on baseline and proposal
+        run: |
+          set -e
+          cp test/physics-method-audit.mjs baseline/test/
+          echo BASELINE
+          (cd baseline && node test/physics-method-audit.mjs)
+          echo PROPOSAL
+          node test/physics-method-audit.mjs
+      - name: Reproduce author's original test on both revisions
+        run: |
+          cp test/method-fixes.mjs baseline/test/
+          set +e
+          echo BASELINE
+          (cd baseline && node test/method-fixes.mjs)
+          echo "baseline original test exit=$?"
+          echo PROPOSAL
+          node test/method-fixes.mjs
+          echo "proposal original test exit=$?"
