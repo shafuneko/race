@@ -34,6 +34,7 @@ jobs:
           node test/r5-camber.mjs
           node test/r5-crossflow.mjs
           node test/r5-brush-steady.mjs
+          node test/r5-brush-transient.mjs
       - name: Build browser game
         run: bash build.sh
       - name: Validate build outputs
