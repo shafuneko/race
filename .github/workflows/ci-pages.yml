@@ -32,6 +32,7 @@ jobs:
           node test/r44-numerics.mjs
           node test/r5-high-angle.mjs
           node test/r5-camber.mjs
+          node test/r5-crossflow.mjs
       - name: Build browser game
         run: bash build.sh
       - name: Validate build outputs
