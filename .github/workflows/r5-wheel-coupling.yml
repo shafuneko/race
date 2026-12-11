@@ -44,3 +44,5 @@ jobs:
         run: node test/r5-halfcar-dynamics.mjs
       - name: Three-dimensional moving suspension reference
         run: node test/r5-suspension-dynamics-3d.mjs
+      - name: Simultaneous clutch differential and brake network
+        run: node test/r5-drivetrain-rotors.mjs
