@@ -15,9 +15,9 @@ const data=s=>'data:text/javascript;base64,'+Buffer.from(s).toString('base64');
 function replace(s,a,b){assert.ok(s.includes(a)&&s.indexOf(a)===s.lastIndexOf(a),'source anchor '+a);return s.replace(a,b);}
 let contact=await readFile(contactURL,'utf8');
 contact=replace(contact,
- 'const out = tm.forces(w.kappa, tanA, Fz, surf.mu, w.camber, this._tireOut, mx, my, w.therm.stiffFactor());',
+ 'const out = this.previewTire === \'r5\' ? previewForce(this,w,tm,dt,Fz,surf.mu) : this.previewTire === \'legacy\' ? tm.forces(w.kappa,tanA,Fz,surf.mu,0,this._tireOut,1,1,1) : tm.forces(w.kappa, tanA, Fz, surf.mu, w.camber, this._tireOut, mx, my, w.therm.stiffFactor());',
  'const out = this._researchForce ? this._researchForce(w,tm,dt,Fz,surf.mu) : this._neutralTire ? tm.forces(w.kappa,tanA,Fz,surf.mu,0,this._tireOut,1,1,1) : tm.forces(w.kappa,tanA,Fz,surf.mu,w.camber,this._tireOut,mx,my,w.therm.stiffFactor());');
-contact=replace(contact,'if (lowF > 0 && Fz > 0) {','if (!this._researchForce && lowF > 0 && Fz > 0) {');
+contact=replace(contact,"if (this.previewTire !== 'r5' && lowF > 0 && Fz > 0) {",'if (!this._researchForce && lowF > 0 && Fz > 0) {');
 let car=absolute(await readFile(carURL,'utf8'),carURL);
 car=replace(car,"from '"+contactURL.href+"'","from '"+data(absolute(contact,contactURL))+"'");
 const {Car}=await import(data(car));
