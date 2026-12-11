@@ -1,0 +1,17 @@
+name: R6 frame geometry research
+on:
+  push:
+    branches: [research/r5-wheel-coupling]
+permissions:
+  contents: read
+jobs:
+  frame:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Audit tangent-frame history and anisotropic stiffness transport
+        run: node test/r6-tire-frame-transport.mjs
