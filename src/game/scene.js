@@ -774,7 +774,41 @@ export function buildWorld(scene, track, quality) {
     beam.castShadow = true;
     props.add(beam);
   }
-  // grandstand (right side of main straight) and pit building (left)
+  // main straight: grandstands on one side, pit building on the other.
+  // Fictional layouts keep their hand-placed spots (s 40..460, pits left). Real circuits are built from the
+  // straight at the start line (= the real pit straight; on Suzuka the line sits at the end of a bend, so look
+  // a little past it), with the pit building on the side the real pit lane is on (pipeline/courses/pits.json).
+  const PIT_SIDE = { suzuka: -1, fuji: -1, motegi: -1, sugo: -1 };   // +1 left, -1 right of the driving direction (from pits.json)
+  // a building footprint (local x +-hw, z from z0 to z1, rotated by yaw) must not reach any part of the road
+  const clearOfRoad = (x, z, yaw, hw, z0, z1) => {
+    const c = Math.cos(yaw), sn = Math.sin(yaw);
+    for (const u of [-hw, 0, hw]) for (const v of [z0, z1]) {
+      const q = nearest(x + c * u + sn * v, z - sn * u + c * v);
+      if (Math.abs(q.d) < (q.d >= 0 ? track.wallL[q.i] : track.wallR[q.i]) + 1) return false;
+    }
+    return true;
+  };
+  const paddock = (() => {
+    if (!track.layout.real) return { a: 0, b: 480, pitSide: 1 };
+    const L = track.length, s0 = track.layout.startS;
+    const idx = (s) => ((Math.round(s / ds) % N) + N) % N;
+    const flat = (s) => { for (let e = -30; e <= 30; e += 6) if (Math.abs(track.k[idx(s + e)]) > 1 / 350) return false; return true; };
+    // longest straight stretch from 300 m before to 450 m after the line
+    let a = s0, b = s0;
+    for (let s = s0 - 300, run = -1; s <= s0 + 450; s += 6) {
+      if (!flat(s)) { run = -1; continue; }
+      if (run < 0) run = s;
+      if (s - run > b - a) { a = run; b = s; }
+    }
+    let pitSide = PIT_SIDE[track.layout.id];
+    if (!pitSide) {   // no pit-lane data: grandstands go on the side with room for them
+      const fits = (side) => { let n = 0; for (let s = a + 30; s < b - 28; s += 60) { const i = idx(s), p = track.poseAt(s, side * ((side > 0 ? track.wallL[i] : track.wallR[i]) + 6)); if (clearOfRoad(p.x, p.z, p.yaw - side * Math.PI / 2, 29, -14, 2)) n++; } return n; };
+      pitSide = fits(-1) >= fits(1) ? 1 : -1;
+    }
+    return { a, b, pitSide };
+  })();
+  const inPaddock = (s, pad = 0) => { if (!track.layout.real) return s < 460; const L = track.length; const r = ((s - paddock.a + pad) % L + L) % L; return r <= paddock.b - paddock.a + 2 * pad; };
+  // grandstand and pit building along the main straight
   if (!hwy && !touge) {
     const standMat = new THREE.MeshStandardMaterial({ color: 0x8a9099, roughness: 0.8 });
     const crowd = canvasTex(512, 32, (g, w, h) => {
@@ -789,10 +823,12 @@ export function buildWorld(scene, track, quality) {
     crowd.repeat.set(6, 1);
     const crowdMat = new THREE.MeshStandardMaterial({ map: crowd, roughness: 0.9 });
     const seatCols = [0x2255aa, 0xcc3333, 0xdddddd];
-    for (let s = 60; s < 420; s += 60) {
-      const i = Math.round(s / ds);
-      const d = -(track.wallR[i] + 6);
+    const real = !!track.layout.real, stSide = -paddock.pitSide;
+    for (let s = real ? paddock.a + 30 : 60; s < (real ? paddock.b - 28 : 420); s += 60) {
+      const i = ((Math.round(s / ds) % N) + N) % N;
+      const d = stSide * ((stSide > 0 ? track.wallL[i] : track.wallR[i]) + 6);
       const p = poseFrame(s, d);
+      if (real && !clearOfRoad(p.x, p.z, p.yaw - stSide * Math.PI / 2, 29, -14, 2)) continue;
       const grp = new THREE.Group();
       for (let k = 0; k < 8; k++) {
         const step = new THREE.Mesh(new THREE.BoxGeometry(56, 0.9, 1.6), [crowdMat, crowdMat, standMat, standMat, crowdMat, crowdMat]);
@@ -804,16 +840,17 @@ export function buildWorld(scene, track, quality) {
       const roof = new THREE.Mesh(new THREE.BoxGeometry(58, 0.4, 16), new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.4, metalness: 0.3 }));
       roof.position.set(0, 11, -6); roof.rotation.x = -0.08; roof.castShadow = true; grp.add(roof);
       grp.position.set(p.x, p.y - 0.3, p.z);
-      grp.rotation.y = p.yaw + Math.PI / 2; // local +Z faces the track
+      grp.rotation.y = p.yaw - stSide * Math.PI / 2; // local +Z faces the track
       props.add(grp);
     }
     // pit building
     const pitMat = new THREE.MeshStandardMaterial({ color: 0xdfe3e8, roughness: 0.6 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x223344, roughness: 0.1, metalness: 0.8 });
-    for (let s = 40; s < 460; s += 35) {
-      const i = Math.round(s / ds);
-      const d = track.wallL[i] + 14;
+    for (let s = real ? paddock.a + 17 : 40; s < (real ? paddock.b - 17 : 460); s += 35) {
+      const i = ((Math.round(s / ds) % N) + N) % N;
+      const d = paddock.pitSide * ((paddock.pitSide > 0 ? track.wallL[i] : track.wallR[i]) + 14);
       const p = poseFrame(s, d);
+      if (real && !clearOfRoad(p.x, p.z, p.yaw + Math.PI / 2, 17, -8, 8)) continue;
       const b = new THREE.Mesh(new THREE.BoxGeometry(34, 7, 16), pitMat);
       b.position.set(p.x, p.y + 3.2, p.z); b.rotation.y = p.yaw + Math.PI / 2; b.castShadow = true; b.receiveShadow = true;
       props.add(b);
@@ -943,7 +980,7 @@ export function buildWorld(scene, track, quality) {
       const q2 = nearest(x, z);
       const w2 = q2.d >= 0 ? track.wallL[q2.i] : track.wallR[q2.i];
       if (Math.abs(q2.d) < w2 + 6) continue;
-      if (q2.s < 460 && Math.abs(q2.d) < 80) continue;
+      if (inPaddock(q2.s, 20) && Math.abs(q2.d) < 80) continue;   // keep the paddock clear
       if (seaK(z) > 0.05) continue;                               // no trees on the beach
       const y = (groundAt ? groundAt(x, z) : terrainY(x, z, q2)) - 0.2;
       const type = R() < 0.6 ? (R() < 0.5 ? 0 : 1) : (R() < 0.5 ? 2 : 3);
