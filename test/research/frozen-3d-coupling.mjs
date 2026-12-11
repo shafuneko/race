@@ -23,7 +23,7 @@ export function makeSystem({mass,inertiaWorld,wheels,engineAxis,engineI}){
  return {M,contacts,rotors};
 }
 // Same box-constrained impulse law as rotor-only reference, now with full SPD M.
-function frictionSolve(M,free,links,dt){
+export function frictionSolve(M,free,links,dt){
  const v=free.slice(),rows=links.map(l=>{
   const a=[...Array(10).fill(0),...l.a],inv=solveSPD(M,a);
   return {...l,a,inv,den:dot(a,inv),cap:dt*l.capacity,lambda:0};

@@ -15,3 +15,5 @@ jobs:
           node-version: '22'
       - name: Frozen 15-velocity contact and rotor impulse audit
         run: node test/r6-frozen-3d-coupling.mjs
+      - name: Affine 15-velocity implicit normal contact audit
+        run: node test/r6-affine-3d-coupling.mjs
