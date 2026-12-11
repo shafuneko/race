@@ -22,9 +22,6 @@ import { AIDriver, AI_LEVELS } from '../sim/ai.js';
 import { Race, NAMES } from '../sim/race.js';
 import { Track, LAYOUTS, COURSE_ORDER, setOffTrack } from '../sim/track.js';
 import { ENGINE_SOUNDS } from './enginesound/presets.js';
-import { CityGround } from '../sim/city.js';
-import { CityView } from './cityview.js';
-import CITY_INDEX from '../data/city_index.json';
 import { camModes, CAM_JP, CAMP } from './camera/presets.js';
 import { updateDrivingCamera } from './camera/driving.js';
 import { positionSun } from './camera/sun.js';
@@ -85,7 +82,6 @@ const CITY = false;
 if (!CITY && !LAYOUTS[settings.course]) settings.course = 'kirishima';
 const DEFAULT_PIN = { x: 520, z: 1700 };   // Tokyo Tower / Shiba
 let ground = null;
-if (CITY) { ground = new CityGround(CITY_INDEX); const pin = settings.cityPin || DEFAULT_PIN; ground.spawn = { x: pin.x, z: pin.z, yaw: 0 }; }
 const LAY = CITY ? ground.layout : LAYOUTS[settings.course];
 const world = new World(undefined, LAY, ground);
 const car = world.car;
@@ -94,24 +90,8 @@ const NIGHT = !!LAY.night;
 const { sun, sunDir } = buildSkyAndLights(scene, renderer, quality, NIGHT);
 if (NIGHT) renderer.toneMappingExposure = 0.9;
 let cityView = null, cityPending = null;
-if (CITY) {
-  cityView = new CityView(scene, ground, quality, 'city/');
-  if (scene.fog) scene.fog.density = 0.00095;
-  document.body.classList.add('free');
-} else buildWorld(scene, track, quality);
-// real expressway in the city: the PLATEAU buildings around it as the backdrop (visual only)
+buildWorld(scene, track, quality);
 let backdrop = null;
-if (LAY.city) {
-  const bg = new CityGround(CITY_INDEX);
-  const tun = LAY.tunnels || [], ph = { i: -1 }, pq = {};
-  // open the ground where the road runs below it (cuttings, tunnel mouths) but keep it over the tunnels
-  const carve = (x, z, y) => {
-    const p = track.project(x, z, ph, pq); if (Math.abs(p.d) > track.hw[p.i] + 4) { ph.i = -1; return y; }
-    if (tun.some(([a, b]) => p.s > a + 25 && p.s < b - 25)) return y;
-    const ry = track.y[p.i] - 0.6; return Math.min(y, ry);
-  };
-  backdrop = new CityView(scene, bg, quality, 'city/', { night: NIGHT, carve });
-}
 // headlights at night
 let headL = null, lampL = [];
 if (NIGHT) {
@@ -618,7 +598,7 @@ const ui = createUI({
   startRace, quitRace: () => quitRace(), isRacing: () => !!raceMode, raceResult,
   course: () => ({ id: settings.course, name: LAY.name, jp: LAY.jp, length: CITY ? 0 : track.length, tag: courseInfo(settings.course).tag }),
   courseList: () => [...COURSE_ORDER.map((id) => ({ id, name: LAYOUTS[id].name, jp: LAYOUTS[id].jp, length: coursePreview(id).length, desc: courseInfo(id).desc, real: !!LAYOUTS[id].real }))],
-  city: CITY, cityIndex: CITY_INDEX,
+  city: CITY, cityIndex: null,
   cityPos: () => (CITY ? { x: car.pos.x, z: car.pos.z, yaw: Math.atan2(car.fwd.x, car.fwd.z) } : null),
   cityPin: () => settings.cityPin || DEFAULT_PIN,
   pickCity: (x, z) => {
