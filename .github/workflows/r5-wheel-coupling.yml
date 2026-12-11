@@ -46,3 +46,5 @@ jobs:
         run: node test/r5-suspension-dynamics-3d.mjs
       - name: Simultaneous clutch differential and brake network
         run: node test/r5-drivetrain-rotors.mjs
+      - name: Integrated planar drivetrain and four tire contacts
+        run: node test/r5-drivetrain-planar.mjs
