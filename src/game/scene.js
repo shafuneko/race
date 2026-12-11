@@ -1,5 +1,6 @@
 // World rendering: sky, lights, terrain, track surface meshes, barriers, props, trees.
 import * as THREE from 'three';
+import { gridOf, sinkUnderBand } from './ground.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { SURF } from '../sim/track.js';
 import { idealLap } from '../sim/laptime.js';
@@ -612,6 +613,8 @@ export function buildWorld(scene, track, quality) {
     }
   }
   // ---------- terrain ----------
+  // groundAt(x, z): height of the drawn ground mesh (props and trees stand on this, not on the analytic terrainY)
+  let groundAt = null, groundGrid = null, groundGeo = null;
   if (touge && track.layout.dem) tougeTerrain();
   else if (!cityBg) {
     let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
@@ -643,6 +646,10 @@ export function buildWorld(scene, track, quality) {
       }
     }
     g.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    // the 12 m grid only interpolates terrainY: keep it 0.4 m under the road, runoff and barrier base everywhere
+    const grid = gridOf(p.array, nx, nz);
+    sinkUnderBand(grid, track, hid, (i, side) => (side > 0 ? track.wallL[i] : track.wallR[i]) + 1.5, H, 0.4);
+    groundAt = grid.at; groundGrid = grid; groundGeo = g;
     g.computeVertexNormals();
     const m = new THREE.Mesh(g, groundMaterial(tex.grassDet, false));
     m.receiveShadow = true; m.castShadow = quality.level !== 'low';
@@ -679,7 +686,7 @@ export function buildWorld(scene, track, quality) {
       const x = track.x[i] + track.lx[i] * d, z = track.z[i] + track.lz[i] * d;
       const q2 = nearest(x, z); if (Math.abs(q2.d) < (q2.d >= 0 ? track.wallL[q2.i] : track.wallR[q2.i]) + 18) continue;
       const w = 14 + R() * 30, dpt = 14 + R() * 30, h = 12 + Math.pow(R(), 2.2) * 110;
-      B.push([x, terrainY(x, z, q2) - 0.5, z, w, h, dpt, R() * Math.PI]);
+      B.push([x, (groundAt ? groundAt(x, z) : terrainY(x, z, q2)) - 0.5, z, w, h, dpt, R() * Math.PI]);
     }
     const im = new THREE.InstancedMesh(bGeo, bMat, B.length), col = new THREE.Color(), sv = new THREE.Vector3();
     B.forEach((b, j) => { q.setFromAxisAngle(up, b[6]); m4.compose(pv.set(b[0], b[1], b[2]), q, sv.set(b[3], b[4], b[5])); im.setMatrixAt(j, m4); im.setColorAt(j, col.setHSL(0.58, 0.05 + R() * 0.08, 0.5 + R() * 0.35)); });
@@ -814,6 +821,8 @@ export function buildWorld(scene, track, quality) {
       w2.position.set(p.x, p.y + 5.2, p.z); w2.rotation.y = p.yaw + Math.PI / 2; props.add(w2);
     }
   }
+  // props above may level the ground under them with flatten(groundGrid, ...) (ground.js); refresh the mesh after
+  if (groundGeo) { groundGeo.getAttribute('position').needsUpdate = true; groundGeo.computeVertexNormals(); }
   // distance boards before heavy braking zones
   if (!hwy && !touge) {
     let acc = 0;
@@ -936,7 +945,7 @@ export function buildWorld(scene, track, quality) {
       if (Math.abs(q2.d) < w2 + 6) continue;
       if (q2.s < 460 && Math.abs(q2.d) < 80) continue;
       if (seaK(z) > 0.05) continue;                               // no trees on the beach
-      const y = terrainY(x, z, q2) - 0.2;
+      const y = (groundAt ? groundAt(x, z) : terrainY(x, z, q2)) - 0.2;
       const type = R() < 0.6 ? (R() < 0.5 ? 0 : 1) : (R() < 0.5 ? 2 : 3);
       const sc = (type < 2 ? 17 : 11) * (0.7 + R() * 0.55);
       items[type].push([x, y, z, sc, R() * 6.28]);
@@ -1034,24 +1043,7 @@ export function buildWorld(scene, track, quality) {
         const t = Math.min(1, Math.max(0, (ad - wall - 1) / (vergeW(i, side) - 1))), w = t * t * (3 - 2 * t);
         return base + (dem(x, z) - base) * w;
       };
-      // verge ribbons (fine strip from the guardrail out to the natural slope)
-      const vergeMat = groundMaterial(tex.grassDet, false);
-      for (const side of [1, -1]) {
-        const wall = side > 0 ? track.wallL : track.wallR;
-        const dAt = (i, f) => side * (wall[i] + 0.6 + (vergeW(i, side) + 2) * f);
-        const g = ribbon(full, 8, dAt, {
-          yAt: (i, d) => blendY(track.x[i] + track.lx[i] * d, track.z[i] + track.lz[i] * d, i, d),
-          u: (i, d) => d / 4, v: (i, v) => v / 4, flip: side < 0,
-          color: (i, d, f) => {
-            const x = track.x[i] + track.lx[i] * d, z = track.z[i] + track.lz[i] * d;
-            const rise = Math.abs(blendY(x, z, i, d) - H(i, side * wall[i])) / Math.max(1, Math.abs(d) - wall[i]);
-            const rock = Math.min(1, Math.max(0, (rise - 0.7) * 2)), n = 0.9 + 0.1 * Math.sin(i * 0.05 + f * 4);
-            return [(0.2 + 0.2 * rock) * n, (0.27 + 0.11 * rock) * n, (0.13 + 0.22 * rock) * n];
-          },
-        });
-        const m = new THREE.Mesh(g, vergeMat); m.receiveShadow = true; scene.add(m);
-      }
-      // the mountainside: DEM grid, sunk below the verge near the road
+      // the mountainside: DEM grid, sunk just under the road and verge ribbons (only the cells they cover)
       const st = quality.level === 'high' ? 1 : quality.level === 'mid' ? 2 : 3;
       const gx = Math.floor((NX - 1) / st), gz = Math.floor((NZ - 1) / st);
       const g = new THREE.PlaneGeometry(gx * st * D.dx, gz * st * D.dx, gx, gz); g.rotateX(-Math.PI / 2);
@@ -1059,15 +1051,45 @@ export function buildWorld(scene, track, quality) {
       const p = g.getAttribute('position'), col = new Float32Array(p.count * 3), R = rand(99);
       for (let k = 0; k < p.count; k++) {
         const x = p.getX(k), z = p.getZ(k);
-        const ox = Math.round((x - D.x0) / D.dx), oz = Math.round((z - D.z0) / D.dx), o = oz * NX + ox;
-        let y = dem(x, z);
-        const i = nearI[o];
-        if (i >= 0) { const d = (x - track.x[i]) * track.lx[i] + (z - track.z[i]) * track.lz[i], side = d >= 0 ? 1 : -1, wall = side > 0 ? track.wallL[i] : track.wallR[i]; if (nearD[o] < wall + vergeW(i, side) + 4) y = Math.min(y, H(i, 0) - 3); }
-        p.setY(k, y);
+        p.setY(k, dem(x, z));
         const sl = Math.abs(dem(x + 8, z) - dem(x - 8, z)) + Math.abs(dem(x, z + 8) - dem(x, z - 8));
         const rock = Math.min(1, Math.max(0, (sl / 16 - 0.9) * 1.5)), v = 0.85 + R() * 0.15, v2 = Math.sin(x * 0.013 + Math.cos(z * 0.011) * 2) * 0.5 + 0.5;
         col[k * 3] = (0.13 + 0.05 * v2 + 0.2 * rock) * v; col[k * 3 + 1] = (0.2 + 0.06 * v2 + 0.12 * rock) * v; col[k * 3 + 2] = (0.1 + 0.02 * v2 + 0.2 * rock) * v;
       }
+      // sink the grid 0.3 m under the road and the blending part of the verge (only the corners that need it)
+      const grid = gridOf(p.array, gx, gz), vEdge = (i, side) => (side > 0 ? track.wallL[i] : track.wallR[i]) + 0.6 + vergeW(i, side) + 2;
+      sinkUnderBand(grid, track, hid, (i, side) => (side > 0 ? track.wallL[i] : track.wallR[i]) + vergeW(i, side), (i, d) => {
+        const ad = Math.abs(d), wall = d >= 0 ? track.wallL[i] : track.wallR[i];
+        return ad <= wall + 0.6 ? H(i, d) : blendY(track.x[i] + track.lx[i] * d, track.z[i] + track.lz[i] * d, i, d);
+      }, 0.3);
+      groundAt = grid.at;
+      // drawn verge height: the road-to-DEM blend, handed over to the drawn grid (+5 cm) on its outer part, so the
+      // strip never floats over the sunk grid and its edge meets the mountainside without a step
+      const vergeY = (x, z, i, d) => {
+        const wall = d >= 0 ? track.wallL[i] : track.wallR[i], b = blendY(x, z, i, d);
+        const t = Math.min(1, Math.max(0, (Math.abs(d) - wall - 1) / (vergeW(i, d >= 0 ? 1 : -1) - 1)));
+        const e = t <= 0.7 ? 0 : (t - 0.7) / 0.3, w = e * e * (3 - 2 * e);
+        return b + (grid.at(x, z) + 0.05 - b) * w;
+      };
+      // verge ribbons (fine strip from the guardrail out to the natural slope)
+      const vergeMat = groundMaterial(tex.grassDet, false);
+      for (const side of [1, -1]) {
+        const wall = side > 0 ? track.wallL : track.wallR;
+        const dAt = (i, f) => side * (wall[i] + 0.6 + (vergeW(i, side) + 2) * f);
+        const g = ribbon(full, 8, dAt, {
+          yAt: (i, d) => vergeY(track.x[i] + track.lx[i] * d, track.z[i] + track.lz[i] * d, i, d),
+          u: (i, d) => d / 4, v: (i, v) => v / 4, flip: side < 0,
+          color: (i, d, f) => {
+            const x = track.x[i] + track.lx[i] * d, z = track.z[i] + track.lz[i] * d;
+            const rise = Math.abs(vergeY(x, z, i, d) - H(i, side * wall[i])) / Math.max(1, Math.abs(d) - wall[i]);
+            const rock = Math.min(1, Math.max(0, (rise - 0.7) * 2)), n = 0.9 + 0.1 * Math.sin(i * 0.05 + f * 4);
+            return [(0.2 + 0.2 * rock) * n, (0.27 + 0.11 * rock) * n, (0.13 + 0.22 * rock) * n];
+          },
+        });
+        const m = new THREE.Mesh(g, vergeMat); m.receiveShadow = true; scene.add(m);
+      }
+      // drawn surface at x, z: the verge ribbon where it reaches, otherwise the grid
+      const surfAt = (x, z, q) => (Math.abs(q.d) <= vEdge(q.i, q.d >= 0 ? 1 : -1) ? vergeY(x, z, q.i, q.d) : grid.at(x, z));
       g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
       const tm = new THREE.Mesh(g, groundMaterial(tex.grassDet, false)); tm.receiveShadow = true; tm.castShadow = quality.level !== 'low'; scene.add(tm);
       // forest: a dense band along the road (the trees that rush past) plus the slopes beyond
@@ -1081,14 +1103,14 @@ export function buildWorld(scene, track, quality) {
           const d = side * (wall + 4.5 + Math.pow(RT(), 1.3) * 40), x = track.x[i] + track.lx[i] * d, z = track.z[i] + track.lz[i] * d;
           if (!clear(x, z)) continue;
           const q = nearest(x, z); if (Math.abs(q.d) < (q.d >= 0 ? track.wallL[q.i] : track.wallR[q.i]) + 4.5) continue;
-          put(x, z, blendY(x, z, q.i, q.d)); n++;
+          put(x, z, surfAt(x, z, q)); n++;
         }
         for (let n = 0, t = 0; n < nFar && t < nFar * 4; t++) {
           const x = D.x0 + RT() * (NX - 1) * D.dx, z = D.z0 + RT() * (NZ - 1) * D.dx;
           if (!clear(x, z)) continue;
           const ox = Math.round((x - D.x0) / D.dx), oz = Math.round((z - D.z0) / D.dx);
           if (nearI[oz * NX + ox] >= 0) continue;
-          put(x, z, dem(x, z)); n++;
+          put(x, z, grid.at(x, z)); n++;
         }
         addTrees(items);
       }
