@@ -1,0 +1,5 @@
+# R5 playable preview (not a production release)
+
+R5k passed 9,072 return projections, 9,000 transient steps and 30 full-car comparison runs. Preview activates the optimized 16-cell weakening brush plus series carcass for the player car only. Use ?tire=legacy for a neutral Magic Formula comparator. Both preview modes use separate localStorage keys and force ABS/TCS off; steering assist remains configurable. Opponents still use normal legacy physics. R5 tangential forces ignore temperature/camber and use nominal-load stiffness and provisional coefficients; thermal effects on vertical force and brake temperature still exist. Legacy comparator neutralizes tangential temperature/camber as in R5i. The public release is not replaced.
+
+Use solo running, S15 or 86, low rendering quality if needed. This preview tests qualitative handling and runtime performance, not calibrated tire accuracy. Watch for snapback, drift initiation, holding, braking, reset, and FPS. A JS error is indicated by the preview label; reload or use the public version if encountered. No silent fallback to legacy forces.

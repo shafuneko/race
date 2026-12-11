@@ -38,7 +38,8 @@ const COURSE_INFO = {
 };
 
 const courseInfo = (id) => COURSE_INFO[id] || { desc: (LAYOUTS[id] && LAYOUTS[id].desc) || '', tag: (LAYOUTS[id] && LAYOUTS[id].tag) || '' };
-const STORE = 'kirishima_v2'; // v2: new layout (narrow, elevation) -> fresh records
+const PREVIEW = new URLSearchParams(location.search).get('tire') === 'legacy' ? 'legacy' : 'r5';
+const STORE = 'kirishima_r5_preview_' + PREVIEW; // never overwrite public records
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 const params = new URLSearchParams(location.search);
 function loadStore0() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
@@ -54,7 +55,7 @@ const b64 = {
 function loadStore() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
 function saveStore(o) { try { localStorage.setItem(STORE, JSON.stringify(o)); } catch (e) { console.warn(e); } }
 const store = loadStore();
-const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, quality: qLevel, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, exhaustIR: 'D', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {});
+const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, quality: qLevel, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, exhaustIR: 'D', motor: 'I6_NA', car: 'NIS_S15' }, store.settings || {});
 
 // ---------- renderer ----------
 const renderer = new THREE.WebGLRenderer({ antialias: quality.level !== 'high', powerPreference: 'high-performance' });
@@ -89,6 +90,12 @@ if (CITY) { ground = new CityGround(CITY_INDEX); const pin = settings.cityPin ||
 const LAY = CITY ? ground.layout : LAYOUTS[settings.course];
 const world = new World(undefined, LAY, ground);
 const car = world.car;
+car.previewTire = PREVIEW;
+const previewLabel = document.createElement('div');
+previewLabel.style.cssText = 'position:fixed;z-index:99999;top:4px;left:50%;transform:translateX(-50%);max-width:94vw;padding:5px 12px;background:#181818e8;color:#fff;font:600 12px sans-serif;border:1px solid #bcaa65;border-radius:4px;text-align:center;pointer-events:none';
+previewLabel.textContent = 'R5 TEST / ' + (PREVIEW === 'r5' ? 'BRUSH + CARCASS' : 'LEGACY (NEUTRAL)') + ' / ABS・TCS OFF';
+document.body.appendChild(previewLabel);
+addEventListener('error', e => { previewLabel.textContent = 'R5 TEST ERROR: ' + (e.message || 'reload required'); previewLabel.style.background = '#8c2222'; });
 const track = world.track;
 const NIGHT = !!LAY.night;
 const { sun, sunDir } = buildSkyAndLights(scene, renderer, quality, NIGHT);
@@ -260,10 +267,11 @@ const strictTiming = () => LAY.theme !== 'highway' && LAY.theme !== 'touge';
 const tyreStart = () => (car.spec && car.spec.slick ? 85 : 45);
 function applySettings() {
   if (STYLES[settings.style]) Object.assign(settings, STYLES[settings.style]);
+  settings.abs = false; settings.tc = false; // experimental force feedback is not yet calibrated for ABS/TCS
   settings.steerAssist = settings.assistLevel !== 'off';
   document.body.classList.toggle('at', !!settings.auto);
   for (const id of ['tele', 'scrimBl']) { const el = document.getElementById(id); if (el) el.style.display = settings.tele === false ? 'none' : ''; }
-  car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
+  car.auto = settings.auto; car.abs = false; setTractionMode(car, false); car.tireStartT = tyreStart();
   setOffTrack('real'); world.timing.strict = strictTiming();
   audio.setVolume(settings.volume); audio.setIR(settings.exhaustIR || 'D');
   store.settings = settings; saveStore(store);
@@ -317,7 +325,7 @@ function applyLayout() {
   if (raceMode) clearRace();
   if (!CARS[settings.car]) settings.car = DEFAULT_CAR;
   car.setSpec(buildSpec(settings.engine, settings.drive, store.setups[curCode()] || null, settings.motor, settings.car));
-  car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
+  car.auto = settings.auto; car.abs = false; setTractionMode(car, false); car.tireStartT = tyreStart();
   buildViews();
   loadBest();
   medalSet = CITY ? [] : medals(idealLap(track, car.spec).time);

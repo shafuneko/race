@@ -1,3 +1,4 @@
+import { previewForce } from './preview-tire.js';
 import { sqrt, abs, min, max, clamp, atan, sin, cos, smoothstep } from '../dmath.js';
 import { tmpA, tmpB, tmpC, tmpD } from './scratch.js';
 
@@ -79,13 +80,13 @@ export function updateContact(dt) {
       const ge = w.camber * (w.fy >= 0 ? 1 : -1) * min(1, abs(w.fy) / (Fz * 0.3 + 1)); // camber toward the lateral load helps
       const my = gT * (1 + 0.9 * ge - 12 * ge * ge);
       const mx = gT * (1 - 3 * inward * inward);
-      const out = tm.forces(w.kappa, tanA, Fz, surf.mu, w.camber, this._tireOut, mx, my, w.therm.stiffFactor());
+      const out = this.previewTire === 'r5' ? previewForce(this,w,tm,dt,Fz,surf.mu) : this.previewTire === 'legacy' ? tm.forces(w.kappa,tanA,Fz,surf.mu,0,this._tireOut,1,1,1) : tm.forces(w.kappa, tanA, Fz, surf.mu, w.camber, this._tireOut, mx, my, w.therm.stiffFactor());
       let fx = out.fx, fy = out.fy;
       // low-speed damping (prevents jitter when stationary)
       // Near-rest stabilization must not activate during a high-speed lateral slide.
       // Use the local contact-plane translation speed, not just its forward component.
       const lowF = lowSpeedDampingWeight(Vx, Vy);
-      if (lowF > 0 && Fz > 0) {
+      if (this.previewTire !== 'r5' && lowF > 0 && Fz > 0) {
         const cdamp = 1.6 * Fz * lowF;
         fx += -(Vx - w.omega * Rl) * cdamp * 0.15;
         fy += -Vy * cdamp;

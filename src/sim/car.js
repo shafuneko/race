@@ -114,7 +114,7 @@ export class Car {
     this.gear = 1; this.shiftTimer = 0;
     for (const w of this.wheels) {
       w.s = this.sStatic + (this.spec.rideOffset ? this.spec.rideOffset[w.front ? 0 : 1] : 0); w.sv = 0; w.omega = 0; w.u = 0; w.v = 0; w.hint.i = -1; w.absP = 1;
-      w.prevHv.set(0, 0, 0); w.aH.set(0, 0, 0);
+      w.prevHv.set(0, 0, 0); w.aH.set(0, 0, 0); w._previewBrush = undefined;
     }
     this._settle();
   }
