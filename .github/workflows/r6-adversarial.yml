@@ -1,0 +1,17 @@
+name: R6 adversarial diagnostics
+on:
+  push:
+    branches: [research/r5-wheel-coupling]
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Report stress and rollback findings
+        run: node test/r6-adversarial-stress.mjs
