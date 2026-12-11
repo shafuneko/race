@@ -38,6 +38,7 @@ jobs:
           node test/r5-brush-split.mjs
           node test/r5-brush-weakening.mjs
           node test/r5-brush-carcass.mjs
+          node test/r5-brush-return-fast.mjs
           node test/r5-vehicle-compare.mjs
       - name: Build browser game
         run: bash build.sh

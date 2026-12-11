@@ -5,6 +5,7 @@ import {performance} from 'node:perf_hooks';
 import {V3} from '../src/sim/dmath.js';
 import {buildSpec} from '../src/sim/carspec.js';
 import {WeakeningBrush} from './research/brush-weakening.mjs';
+import {FastWeakeningBrush} from './research/brush-weakening-fast.mjs';
 import {CarcassBrush} from './research/brush-carcass.mjs';
 import {FastCarcassBrush} from './research/brush-carcass-fast.mjs';
 const contactURL=new URL('../src/sim/physics/contact.js',import.meta.url);
@@ -47,8 +48,9 @@ function simulate(id,scenario,mode){
    const tm=w.front?c.tireF:c.tireR;
    const fz=c.mTot*9.81*(w.front?sp.frontWeight:1-sp.frontWeight)/2;
    const D=tm.mu(fz,1)*fz;
-   const b=new WeakeningBrush({Cx:tm.Bx*tm.Cx*D*tm.muX,Cy:tm.By*tm.Cy*D,cells:16,length:.15,ratio:.75,v0:.25,tau:.005});
-   w._brush=mode==='carcass'?new CarcassBrush(b):mode==='fastCarcass'?new FastCarcassBrush(b):b;
+   const Brush=mode==='fastReturn'?FastWeakeningBrush:WeakeningBrush;
+   const b=new Brush({Cx:tm.Bx*tm.Cx*D*tm.muX,Cy:tm.By*tm.Cy*D,cells:16,length:.15,ratio:.75,v0:.25,tau:.005});
+   w._brush=mode==='carcass'?new CarcassBrush(b):(mode==='fastCarcass'||mode==='fastReturn')?new FastCarcassBrush(b):b;
   }
   c._researchForce=(w,tm,dt,Fz,mu)=>{
    const D=Fz>0?tm.mu(Fz,mu)*Fz:0;
@@ -93,12 +95,13 @@ function simulate(id,scenario,mode){
 }
 for(const id of ['NIS_S15','TOY_86'])for(const scenario of ['brake','trail','deepRecovery']){
  const results={};
- for(const mode of ['legacy','brush','carcass','fastCarcass']){
+ for(const mode of ['legacy','brush','carcass','fastCarcass','fastReturn']){
   const result=simulate(id,scenario,mode);
   results[mode]=result;
   console.log(JSON.stringify(result));count++;
  }
- const a=results.carcass,b=results.fastCarcass;
+ for(const [baseline,candidate] of [['carcass','fastCarcass'],['fastCarcass','fastReturn']]){
+ const a=results[baseline],b=results[candidate];
  let position=0,beta=0,yaw=0,speed=0,force=0;
  for(let i=0;i<a.samples.length;i++){
   const p=a.samples[i],q=b.samples[i];
@@ -107,7 +110,8 @@ for(const id of ['NIS_S15','TOY_86'])for(const scenario of ['brake','trail','dee
   speed=Math.max(speed,Math.abs(p.speed-q.speed));
   force=Math.max(force,Math.hypot(p.rearFx-q.rearFx,p.rearFy-q.rearFy));
  }
- console.log(JSON.stringify({case:'solverComparison',id,scenario,position,beta,yaw,speed,force,oldEvaluations:a.meanIterations,newEvaluations:b.meanIterations,speedup:a.elapsedMs/b.elapsedMs,fallbacks:b.fallbacks}));
+ console.log(JSON.stringify({case:'solverComparison',baseline,candidate,id,scenario,position,beta,yaw,speed,force,oldEvaluations:a.meanIterations,newEvaluations:b.meanIterations,speedup:a.elapsedMs/b.elapsedMs,fallbacks:b.fallbacks}));
  assert.ok(position<.001&&beta<.001&&yaw<.01&&speed<.001&&force<1,'solver trajectory mismatch');
+ }
 }
 console.log('PASS '+count+' full-car diagnostic runs, '+steps+' vehicle steps; no production model changes');
