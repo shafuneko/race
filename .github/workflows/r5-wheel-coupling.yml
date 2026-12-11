@@ -38,3 +38,5 @@ jobs:
         run: node test/r5-contact-mass.mjs
       - name: Four-contact planar rigid body audit
         run: node test/r5-planar-wheel-coupling.mjs
+      - name: Suspension geometry virtual work and mass matrix audit
+        run: node test/r5-suspension-jacobian.mjs
