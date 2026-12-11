@@ -1,0 +1,9 @@
+# Equation-preserving planar solver comparison
+
+Measured at 042e51a2b1ae0cdec9d2d617dbd93ddb6beab779, CI 48717890513: fixed 43/72, Newton 72/72, 2,484 accepted Newton steps; max positive energy defect 0 J, max residual 9.99993e-10, max force/capacity .9991425, max outer iterations 12. Both scalar wheel fault injection rollbacks true; standard research suite also passed (job 149756826751). Stress count success is finite-sample evidence, not global convergence or uniqueness.
+
+Add hybrid option: up to eight original fixed-point trial evaluations, return if converged; otherwise start Newton at the lowest residual trial, restored from original history. No modification of residuals, physical parameters, acceptance tolerances or timestep. Eight is an exploratory numerical choice, not calibrated physics. Keep default fixed; no production change. Repeat exact stress matrix and require no invalid accepted states or rollback failures.
+
+Normal-case paired trajectory experiment: 54 cases, 31,500 steps per solver, independently evolved state for each method. Compare scaled body velocity, rotor velocity, tire force and brush/carcass history at every step, plus physical constraints. Measure solver-only wall time and actual tire evaluation counts. Rotate execution order; timing on CI is indicative, not browser performance. Test tolerances are proposed numerical comparisons (1e-7 m/s body, 1e-6 rad/s rotor, 1e-3 N force, 1e-6 max history normalized displacement/state); they do not establish real-world accuracy. Report if roots diverge instead of adjusting the physics or tolerances blindly.
+
+Results pending. Full 3D integration, objective history transport, physical/numerical loss separation, real tire/suspension/engine parameters remain open. Independent review snapshot bff7aeb unchanged.

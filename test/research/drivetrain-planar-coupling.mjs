@@ -42,10 +42,22 @@ export function coupledDrivetrainStep(wheels,{dt,m,J,vx,vy,yawRate,inertia,omega
     const p=evaluate(u);if(p.accepted)return {...p.result,iterations:k,evals};
     u=p.target.map((x,i)=>i<3?x:u[i]+.7*(x-u[i]));
    }
-  }else if(method==='newton'){
-   let p=evaluate(u);
+  }else if(method==='newton'||method==='hybrid'){
+   let p=evaluate(u),fixedIterations=0;
+   if(method==='hybrid'){
+    let best=p;
+    for(let k=1;k<=8;k++){
+     if(p.accepted)return {...p.result,iterations:k,evals,fixedIterations:k,newtonIterations:0};
+     if(p.norm<best.norm)best=p;
+     fixedIterations=k;
+     if(k===8)break;
+     p=evaluate(p.target.map((x,i)=>i<3?x:p.u[i]+.7*(x-p.u[i])));
+    }
+    // Restart from the lowest residual trial. Re-evaluate to commit its history.
+    p=evaluate(best.u);
+   }
    for(let k=1;k<=50;k++){
-    if(p.accepted)return {...p.result,iterations:k,evals};
+    if(p.accepted)return {...p.result,iterations:fixedIterations+k,evals,fixedIterations,newtonIterations:k};
     const A=Array.from({length:8},()=>Array(8).fill(0));
     for(let i=0;i<8;i++){
      const h=1e-5*Math.max(1,Math.abs(p.u[i])*weights[i]),q=p.u.slice();q[i]+=h/weights[i];
@@ -65,7 +77,7 @@ export function coupledDrivetrainStep(wheels,{dt,m,J,vx,vy,yawRate,inertia,omega
     if(!next)break;
     p=next;
    }
-   if(p.accepted)return {...p.result,iterations:50,evals};
+   if(p.accepted)return {...p.result,iterations:fixedIterations+50,evals,fixedIterations,newtonIterations:50};
   }else throw Error('unknown solver method');
   throw Error('drivetrain/tire/body coupling did not converge: '+method);
  }catch(e){restore();throw e;}

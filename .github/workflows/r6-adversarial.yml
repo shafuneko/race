@@ -17,3 +17,6 @@ jobs:
         run: |
           node test/r6-adversarial-stress.mjs fixed
           node test/r6-adversarial-stress.mjs newton
+          node test/r6-adversarial-stress.mjs hybrid
+      - name: Normal trajectory parity and computational cost
+        run: node test/r6-drivetrain-parity.mjs

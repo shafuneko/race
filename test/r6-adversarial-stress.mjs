@@ -11,7 +11,7 @@ const make=()=>new FastCarcassBrush(new FastWeakeningBrush({Cx:90000,Cy:75000,ce
 const snap=b=>JSON.stringify([Array.from(b.brush.x),Array.from(b.brush.y),Array.from(b.brush.z),b.qx,b.qy,b.lastUx,b.lastUy,b.fallbacks]);
 const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
 const method=process.argv[2]||'fixed';
-assert.ok(['fixed','newton'].includes(method));
+assert.ok(['fixed','newton','hybrid'].includes(method));
 const args={dt:.001,Vx:12,Vy:2,R:.3,I:1.2,omega:40,T:200,B:0,D:3500};
 for(const solve of [coupledWheelStep,fastCoupledWheelStep]){
  const b=make();solve(b,args);const before=snap(b),original=b.step.bind(b);
