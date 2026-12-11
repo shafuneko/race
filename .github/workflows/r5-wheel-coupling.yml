@@ -36,3 +36,5 @@ jobs:
         run: node test/r5-wheel-coupling-fast.mjs
       - name: Coupled planar mass and wheel energy audit
         run: node test/r5-contact-mass.mjs
+      - name: Four-contact planar rigid body audit
+        run: node test/r5-planar-wheel-coupling.mjs
