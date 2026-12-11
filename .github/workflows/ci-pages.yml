@@ -38,6 +38,29 @@ jobs:
           test -s dist/game.js
           test -d dist/city
           touch dist/.nojekyll
+      - name: Checkout isolated R5 preview
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/checkout@v4
+        with:
+          ref: 'bf0993a4e3dcbbc654113000ce7c14144788911e'
+          path: .preview-src
+          persist-credentials: false
+      - name: Test and build isolated R5 preview
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        working-directory: .preview-src
+        run: |
+          set -e
+          npm ci
+          node test/r5-preview-smoke.mjs
+          bash build.sh
+          test -s dist/index.html
+          test -s dist/game.js
+      - name: Add preview under separate URL
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        run: |
+          mkdir -p dist/r5-preview
+          cp -a .preview-src/dist/. dist/r5-preview/
+          test -s dist/r5-preview/game.js
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         with:

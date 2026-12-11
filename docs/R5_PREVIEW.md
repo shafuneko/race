@@ -1,0 +1,3 @@
+# Experimental R5 preview
+
+The main release retains R4.4a gameplay. The Pages workflow separately builds the pinned preview revision `bf0993a4e3dcbbc654113000ce7c14144788911e` and publishes it under `/race/r5-preview/` after smoke tests pass. The preview uses isolated save keys; the root game is unchanged. Preview comparison: `?tire=legacy` (neutral tangential grip). ABS/TCS are disabled in both preview modes; steering assistance is configurable. Experimental parameters are not real-tire calibration. To remove the preview, remove the separate checkout/build/copy steps; no change to the root game is required.
