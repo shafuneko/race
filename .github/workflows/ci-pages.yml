@@ -36,6 +36,7 @@ jobs:
           node test/r5-brush-steady.mjs
           node test/r5-brush-transient.mjs
           node test/r5-brush-split.mjs
+          node test/r5-brush-weakening.mjs
       - name: Build browser game
         run: bash build.sh
       - name: Validate build outputs
