@@ -14,9 +14,10 @@ for(const dt of [.0005,.001,.002])for(const I of [.5,1.5])for(const dir of [-1,1
   const o=coupledWheelStep(b,{dt,Vx,Vy,R,I,omega,T,B,D});
   const res=o.energy+.5*I*o.omega**2-E+dt*(o.viscousPower+o.brakeTorque*o.omega-T*o.omega+o.fx*Vx+o.fy*Vy);
   assert.ok(res<1e-6,'local energy '+res);
-  assert.ok(Math.abs(o.brakeTorque)<=B+1e-5&&o.brakeTorque*o.omega>=-1e-6,'brake dissipation');
+  assert.ok(Math.abs(o.brakeTorque)<=B+1e-5&&o.brakeTorque*o.omega>=-1e-6,'brake dissipation '+JSON.stringify({dt,I,dir,lateral,t,omega,B,brakeTorque:o.brakeTorque,nextOmega:o.omega,angularResidual:o.angularResidual}));
   assert.ok(Math.hypot(o.fx,o.fy)<=D+1e-6,'force bound');
-  assert.ok(Math.abs(o.angularResidual)<1e-9);
+  assert.ok(Math.abs(o.angularResidual)<1e-9,'angular residual '+o.angularResidual);
+  if(B===0)assert.equal(Math.abs(o.brakeTorque),0);
   maxEnergyResidual=Math.max(maxEnergyResidual,res);maxAngularResidual=Math.max(maxAngularResidual,Math.abs(o.angularResidual));
   maxForceRatio=Math.max(maxForceRatio,D>0?Math.hypot(o.fx,o.fy)/D:0);
   maxEvals=Math.max(maxEvals,o.evaluations);totalEvals+=o.evaluations;omega=o.omega;count++;
