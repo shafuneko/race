@@ -1,3 +1,4 @@
+import {runRow} from './research/row-benchmark.mjs';
 // Reconstruct the review's tA loading program. The scalar reference below
 // follows material labels through the whole schedule without storing a grid,
 // taking time steps, calling the brush law or using a particle log as truth.
@@ -170,3 +171,17 @@ const jump=memorySegment(q,o.x,o.y,1,1,0,0,0,.001,0);
 assert.ok(Math.abs(jump.release-.15)<1e-12&&jump.plastic===0);
 console.log(JSON.stringify({case:'faces',...stats}));
 assert.ok(stats.cap<1e-8&&stats.balance<1e-9&&stats.loss>=-1e-10&&stats.fit<1e-10);
+
+// With collinear slip and no weakening the material solver integrates
+// each affine pressure visit exactly. Time partition is immaterial.
+const coarseRow=runRow(patch(32),windows,H,1);
+let timeForce=0,timePlastic=0;
+for(const m of [2,4,8,16,32,64]){
+  const a=runRow(patch(32),windows,H,m);
+  timeForce=Math.max(timeForce,delta(a,coarseRow));
+  timePlastic=Math.max(timePlastic,Math.abs(a.plastic-coarseRow.plastic));
+  assert.ok(Math.abs(a.plastic-ref.plastic)<.01*ref.plastic&&delta(a,ref)<1);
+}
+assert.ok(timeForce<1e-9&&timePlastic<1e-12);
+console.log(JSON.stringify({case:'persistent',timeForce,timePlastic,dF:delta(coarseRow,ref),
+  dPlastic:coarseRow.plastic-ref.plastic,release:coarseRow.release,outflow:coarseRow.outflow}));

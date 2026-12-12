@@ -83,6 +83,10 @@ jobs:
         run: node test/r6-brush-memory.mjs
       - name: Continuous pressure, passive reconstruction and parabolic reference
         run: node test/r6-brush-faces.mjs
+      - name: Persistent quadrature and independent weakening trajectories
+        run: |
+          node test/r6-material-row.mjs
+          node test/r6-memory-transport.mjs
       - name: Coupled continuous pressure refinement
         run: node test/r6-moving-17-refinement.mjs time faces
   energy-momentum:
