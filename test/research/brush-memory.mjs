@@ -30,13 +30,13 @@ function crossing(x,y,dx,dy,D,dD){
   return lo;
 }
 
-export function memorySegment(p,ox,oy,z,w,sx,sy,base,T){
-  if(base===0)return {x:0,y:0,z:1,w:1,cap:0,ix:0,iy:0,plastic:0,temporal:0,release:U(p,ox,oy)};
+export function memorySegment(p,ox,oy,z,w,sx,sy,base,T,endBase=base,depth=0){
+  if(base===0&&endBase===0)return {x:0,y:0,z:1,w:1,cap:0,ix:0,iy:0,plastic:0,temporal:0,release:U(p,ox,oy)};
   const {kx,ky,ratio,tau,v0}=p,blend=-Math.expm1(-2*T/tau);
   // Lie update of the triangular state law. The endpoint capacity and
   // the stored z use the SAME value. w affects the next derivative.
   const z1=z+blend*(w-z);
-  const D=base*(ratio+(1-ratio)*z),cap=base*(ratio+(1-ratio)*z1);
+  const D=base*(ratio+(1-ratio)*z),cap=endBase*(ratio+(1-ratio)*z1);
   const [ax,ay]=projectStress(p,ox,oy,D);
   // Zero-duration release at a load jump has no assigned heat source.
   const release=.5*((ox-ax)*(ox+ax)/kx+(oy-ay)*(oy+ay)/ky);
@@ -47,6 +47,23 @@ export function memorySegment(p,ox,oy,z,w,sx,sy,base,T){
   const [x,y]=slide?projectStress(p,tx,ty,cap):[tx,ty];
   const px=(tx-x)/kx,py=(ty-y)/ky;
   const vp=Math.hypot(px,py)/T,target=1/(1+(vp/v0)**2);
+  if(p.pressure==='faces'){
+    // Chord through the sliding tail. Integrating its affine stress
+    // exactly and using the same mean in plastic work gives the discrete
+    // chain rule for quadratic storage. Collinear sliding is exact for
+    // an affine cap. If the path turns past the plastic normal, resolve
+    // the turn on shorter visits rather than accepting negative work.
+    if(ex*px+ey*py<0&&slide){
+      if(depth>=24)throw Error('unresolved sliding direction');
+      const mid=(base+endBase)/2;
+      const a=memorySegment(p,ox,oy,z,w,sx,sy,base,T/2,mid,depth+1);
+      const b=memorySegment(p,a.x,a.y,a.z,a.w,sx,sy,mid,T/2,endBase,depth+1);
+      return {...b,ix:a.ix+b.ix,iy:a.iy+b.iy,release:a.release+b.release,plastic:a.plastic+b.plastic};
+    }
+    const fx=(ex+x)/2,fy=(ey+y)/2;
+    return {x,y,z:z1,w:w+blend*(target-w),cap,release,temporal:0,plastic:fx*px+fy*py,
+      ix:T*(e*(ax+ex)/2+(1-e)*fx),iy:T*(e*(ay+ey)/2+(1-e)*fy)};
+  }
   const ix=T*(e*(ax+ex)/2+(1-e)*x),iy=T*(e*(ay+ey)/2+(1-e)*y);
   return {x,y,z:z1,w:w+blend*(target-w),cap,ix,iy,release,
     plastic:x*px+y*py,temporal:U(p,x-ex,y-ey)};

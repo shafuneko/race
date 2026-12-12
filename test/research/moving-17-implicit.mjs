@@ -43,6 +43,15 @@ function validate(p,y,patches,histories,links,dt,torque){
     for(const key of b.transport==='upwind'?['x','y','z']:['x','y','z','bx','by'])vector(h[key],b.n,'brush '+key);
     if(h.z.some(x=>x<0||x>1+1e-12))throw Error('invalid weakening history');
     if(!['lagged','cascade'].includes(b.weakening??'lagged'))throw Error('invalid weakening');
+    if(!['cell','faces'].includes(b.pressure??'cell'))throw Error('invalid pressure model');
+    if(b.pressure==='faces'){
+      if(b.weakening!=='cascade'||b.nx<2)throw Error('invalid face pressure');
+      vector(b.left,b.n,'left pressure',{nonnegative:true});vector(b.right,b.n,'right pressure',{nonnegative:true});
+      for(let j=0;j<b.n;j++){
+        if((b.left[j]+b.right[j])/2!==b.p[j]||b.left[j]!==((j%b.nx)?b.right[j-1]:0)||
+           ((j+1)%b.nx===0&&b.right[j]!==0))throw Error('inconsistent face pressure');
+      }
+    }
     if(b.weakening==='cascade'){
       if(!['paths','movingPaths'].includes(b.transport))throw Error('invalid memory transport');
       vector(h.w,b.n,'activation history');

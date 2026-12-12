@@ -3,6 +3,7 @@
 import {dot,cross,mul} from './suspension-jacobian.mjs';
 import {add,scale} from './suspension-dynamics-3d.mjs';
 import {memorySegment,projectStress} from './brush-memory.mjs';
+import {fitFaces} from './brush-faces.mjs';
 import {materialFlow,lateralSweep} from './patch-material-flow.mjs';
 import {linearEnergy,limitSlope} from './brush-linear-remap.mjs';
 
@@ -66,12 +67,13 @@ export function advancePaths(p,initial,g,v,load,dt,rate){
     {tread:g.R*dot(g.axle,mul(g.angularJ,v)),twist:0};
   const lateral=lateralSweep(p,initial,twist,dt),h=lateral.history;
   const next={x:zeros(n),y:zeros(n),bx:zeros(n),by:zeros(n),z:zeros(n)};
-  const cascade=p.weakening==='cascade';
+  const cascade=p.weakening==='cascade',faces=p.pressure==='faces';
   if(cascade){
     if(!Array.isArray(h.w)||h.w.length!==n)throw Error('missing brush memory');
     next.w=zeros(n);
   }
   const cells=rows.map((r,i)=>({
+    left:faces?p.mu*load*p.left[i]:0,right:faces?p.mu*load*p.right[i]:0,
     sx:-dot(r.x,v)-rate[0],sy:-dot(r.y,v)-rate[1],base:p.mu*load*p.p[i],
     ix:0,iy:0,cap:0,weight:0,samples:[]
   }));
@@ -91,7 +93,13 @@ export function advancePaths(p,initial,g,v,load,dt,rate){
         // Retain dt in the same-cell case even when adding c rounds away.
         const T=first===last&&!fresh&&!exit?dt:dt*(width/c);
         if(!(T>0))continue;
-        const o=cascade?memorySegment(p,x,y,z,memory,cell.sx,cell.sy,cell.base,T):
+        let start=cell.base,end=cell.base;
+        if(faces){
+          const l=sign>0?cell.left:cell.right,r=sign>0?cell.right:cell.left;
+          const t0=Math.max(a,u)-u,t1=Math.min(b,u+1)-u;
+          start=(1-t0)*l+t0*r;end=(1-t1)*l+t1*r;
+        }
+        const o=cascade?memorySegment(p,x,y,z,memory,cell.sx,cell.sy,start,T,end):
           pathSegment(p,x,y,z,cell.sx,cell.sy,cell.base,T);
         if(cascade){memory=o.w;release+=w*o.release/n;}
         x=o.x;y=o.y;z=o.z;cap=o.cap;
@@ -116,12 +124,22 @@ export function advancePaths(p,initial,g,v,load,dt,rate){
     if(cascade)next.w[i]/=weight;
     const x=next.x[i],y=next.y[i],bx=next.bx[i],by=next.by[i];
     for(const a of samples)remap+=a.w*energy(p,a.x-x-bx*a.s,a.y-y-by*a.s)/n;
-    // Average the capacities used by the path law. For the cascade,
-    // capacity is affine in updated z so this agrees with stored z.
-    const theta=limitSlope(x,y,bx,by,cap);
-    limiter+=(1-theta*theta)*(bx*bx/kx+by*by/ky)/(24*n);
-    next.bx[i]*=theta;next.by[i]*=theta;
-    for(const s of [-.5,.5])maxCap=Math.max(maxCap,Math.hypot(x+s*next.bx[i],y+s*next.by[i])-cap);
+    if(faces){
+      const strength=p.ratio+(1-p.ratio)*next.z[i];
+      const L=cells[i].left*strength,R=cells[i].right*strength;
+      const fit=fitFaces(p,x,y,bx,by,L,R);
+      next.x[i]=fit.x;next.y[i]=fit.y;next.bx[i]=fit.bx;next.by[i]=fit.by;
+      limiter+=fit.loss/n;
+      maxCap=Math.max(maxCap,Math.hypot(fit.x-fit.bx/2,fit.y-fit.by/2)-L,
+        Math.hypot(fit.x+fit.bx/2,fit.y+fit.by/2)-R);
+    }else{
+      // Average the capacities used by the path law. For the cascade,
+      // capacity is affine in updated z so this agrees with stored z.
+      const theta=limitSlope(x,y,bx,by,cap);
+      limiter+=(1-theta*theta)*(bx*bx/kx+by*by/ky)/(24*n);
+      next.bx[i]*=theta;next.by[i]*=theta;
+      for(const s of [-.5,.5])maxCap=Math.max(maxCap,Math.hypot(x+s*next.bx[i],y+s*next.by[i])-cap);
+    }
     const fx=ix/(dt*n),fy=iy/(dt*n);
     const f=add(scale(fwd,fx),scale(lat,fy));
     F=add(F,f);moment=add(moment,cross(r.r,f));

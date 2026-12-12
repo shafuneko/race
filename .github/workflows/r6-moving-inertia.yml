@@ -81,3 +81,7 @@ jobs:
         run: node test/r6-weakening-screen.mjs
       - name: Two-stage memory, pulse sensitivity and linear stability
         run: node test/r6-brush-memory.mjs
+      - name: Continuous pressure, passive reconstruction and parabolic reference
+        run: node test/r6-brush-faces.mjs
+      - name: Coupled continuous pressure refinement
+        run: node test/r6-moving-17-refinement.mjs time faces

@@ -3,9 +3,11 @@ import {implicitStep17} from './research/moving-17-implicit.mjs';
 import {sub} from './research/suspension-dynamics-3d.mjs';
 import {fixture,inputs,measure,check,audit,mag} from './research/implicit-fixture.mjs';
 
+if(process.argv[3]&&process.argv[3]!=='faces')throw Error('unknown patch variant');
+const faces=process.argv[3]==='faces';
 const stats={runs:0};
 function trajectory({speed,split=.4,dt,nx=8,ny=3,duration=.032,bank=0}){
-  const f=fixture(speed,nx,ny),{p,patches}=f;
+  const f=faces?fixture(speed,nx,ny,'cascade','faces'):fixture(speed,nx,ny),{p,patches}=f;
   p.road.n=[Math.sin(bank),Math.cos(bank),0];
   let {h,y}=f,last=measure(p,y,patches,h);
   const initial=last.E,N=Math.round(duration/dt);
@@ -31,8 +33,10 @@ function trajectory({speed,split=.4,dt,nx=8,ny=3,duration=.032,bank=0}){
   const V=y.slice(18,21),w=y.slice(21,24);
   const numerical=terms.angularTime+terms.massTime+terms.suspensionTime+terms.normalTime+
     terms.carcassTemporal+terms.temporal+terms.upwind;
+  const dissipation=terms.plastic+terms.carcassDamping+terms.normalDamping+terms.suspensionDamping+terms.shaftPhysical;
+  check(stats,'partitionJ',last.loss-dissipation-numerical-terms.release-terms.outflow,1e-7);
   const summary={speed,dt,nx,ny,N,bank,split,V,w,iterations,evals,peakGeom,peakUncorrected,
-    energyDrift,numerical,plastic:terms.plastic,upwind:terms.upwind,shaft:terms.shaftPhysical,peakTangent:peakLoad};
+    energyDrift,numerical,dissipation,release:terms.release,outflow:terms.outflow,geometry,faces,plastic:terms.plastic,upwind:terms.upwind,shaft:terms.shaftPhysical,peakTangent:peakLoad};
   console.log(JSON.stringify({case:'driveBrake',...summary}));
   return summary;
 }

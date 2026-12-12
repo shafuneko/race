@@ -5,14 +5,20 @@
 import {dot,cross,mul,transposeMul} from './suspension-jacobian.mjs';
 import {add,scale} from './suspension-dynamics-3d.mjs';
 import {advanceLinearSubsteps,linearEnergy} from './brush-linear-remap.mjs';
+import {facePressure} from './brush-faces.mjs';
 import {advancePaths} from './brush-paths.mjs';
 import {returnMultiplier} from './brush-return-fast.mjs';
 const Z=n=>Array(n).fill(0);
-export function brushPatch({length=.15,width=.19,nx=16,ny=3,Cx=90000,Cy=75000,ratio=.75,v0=.25,tau=.005,mu=1.1,transport='upwind',substeps=1,weakening='lagged'}={}){
+export function brushPatch({length=.15,width=.19,nx=16,ny=3,Cx=90000,Cy=75000,ratio=.75,v0=.25,tau=.005,mu=1.1,transport='upwind',substeps=1,weakening='lagged',pressure='cell'}={}){
  if(![length,width,Cx,Cy,v0,tau].every(x=>Number.isFinite(x)&&x>0)||![nx,ny].every(x=>Number.isInteger(x)&&x>0)||!Number.isFinite(mu)||mu<0||!Number.isFinite(ratio)||ratio<=0||ratio>1)throw Error('invalid history patch');
  if(!['upwind','linearRemap','paths','movingPaths'].includes(transport)||!Number.isInteger(substeps)||substeps<1||(transport==='upwind'&&substeps!==1))throw Error('invalid transport');
  if(!['lagged','cascade'].includes(weakening)||(weakening==='cascade'&&!['paths','movingPaths'].includes(transport)))throw Error('invalid weakening');
+ if(!['cell','faces'].includes(pressure)||(pressure==='faces'&&weakening!=='cascade'))throw Error('invalid pressure law');
  const n=nx*ny,p=[],kx=2*Cx/length,ky=2*Cy/length;
+ if(pressure==='faces'){
+  const {left,right,mean}=facePressure(nx,ny);
+  return {length,width,nx,ny,n,kx,ky,ratio,v0,tau,mu,transport,substeps,weakening,pressure,left,right,p:mean};
+ }
  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){const t=(i+.5)/nx,u=(j+.5)/ny;p.push(36*t*(1-t)*u*(1-u));}
  const sum=p.reduce((s,x)=>s+x,0);return {length,width,nx,ny,n,kx,ky,ratio,v0,tau,mu,transport,substeps,weakening,p:p.map(x=>n*x/sum)};
 }
