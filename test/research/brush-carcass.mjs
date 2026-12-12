@@ -21,7 +21,8 @@ export class CarcassBrush {
       if(residual<1e-7){
         this.qx=ox+dt*ux;this.qy=oy+dt*uy;
         return {...o,energy:this.energy(),qx:this.qx,qy:this.qy,ux,uy,
-          viscousPower:this.Cx*ux*ux+this.Cy*uy*uy,iterations:i,residual};
+          viscousPower:this.Cx*ux*ux+this.Cy*uy*uy,iterations:i,residual,
+          ...(o.energyAudit?{energyAudit:{...o.energyAudit,carcassTemporal:.5*dt*dt*(this.Kx*ux*ux+this.Ky*uy*uy),interfaceResidualWork:dt*(rx*ux+ry*uy)}}:{})};
       }
       ux+=.5*rx/dx;uy+=.5*ry/dy;
     }

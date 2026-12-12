@@ -19,7 +19,8 @@ export class FastCarcassBrush extends CarcassBrush {
         this.qx=ox+dt*p.ux;this.qy=oy+dt*p.uy;
         this.lastUx=p.ux;this.lastUy=p.uy;
         return {...p.o,energy:this.energy(),qx:this.qx,qy:this.qy,ux:p.ux,uy:p.uy,
-          viscousPower:this.Cx*p.ux*p.ux+this.Cy*p.uy*p.uy,iterations:evaluations,residual:p.residual};
+          viscousPower:this.Cx*p.ux*p.ux+this.Cy*p.uy*p.uy,iterations:evaluations,residual:p.residual,
+          ...(p.o.energyAudit?{energyAudit:{...p.o.energyAudit,carcassTemporal:.5*dt*dt*(this.Kx*p.ux*p.ux+this.Ky*p.uy*p.uy),interfaceResidualWork:dt*(p.rx*p.ux+p.ry*p.uy)}}:{})};
       }
       const hx=1e-5*Math.max(1,Math.abs(p.ux)),hy=1e-5*Math.max(1,Math.abs(p.uy));
       const a=evaluate(p.ux+hx,p.uy),c=evaluate(p.ux,p.uy+hy);

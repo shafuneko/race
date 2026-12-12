@@ -27,3 +27,7 @@ jobs:
         run: node test/r6-frozen-3d-coupling.mjs absolute
       - name: Affine stateKV and absolute tread candidate
         run: node test/r6-affine-3d-coupling.mjs stateKV absolute
+      - name: Two-sided brush and carcass energy identity
+        run: node test/r6-brush-energy.mjs
+      - name: Full affine energy ledger with stateKV and absolute tread
+        run: node test/r6-affine-3d-coupling.mjs stateKV absolute energy
