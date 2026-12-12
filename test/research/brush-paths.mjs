@@ -3,6 +3,7 @@
 import {dot,cross,mul} from './suspension-jacobian.mjs';
 import {add,scale} from './suspension-dynamics-3d.mjs';
 import {returnMultiplier} from './brush-return-fast.mjs';
+import {materialFlow,lateralSweep} from './patch-material-flow.mjs';
 import {linearEnergy,limitSlope} from './brush-linear-remap.mjs';
 
 const zeros=n=>Array(n).fill(0), G=1/(2*Math.sqrt(3));
@@ -66,19 +67,22 @@ function paths(nx,c,visit){
   if(c>nx)visit(0,nx,c-nx,true,true);
 }
 
-export function advancePaths(p,h,g,v,load,dt,rate){
+export function advancePaths(p,initial,g,v,load,dt,rate){
   const {nx,ny,n,kx,ky}=p,{rows,fwd,lat}=g;
-  const tread=g.R*dot(g.axle,mul(g.angularJ,v));
-  const c=Math.abs(tread)*dt*nx/p.length;
-  if(!Number.isFinite(c))throw Error('invalid characteristic displacement');
+  const {tread,twist}=p.transport==='movingPaths'?materialFlow(g,v):
+    {tread:g.R*dot(g.axle,mul(g.angularJ,v)),twist:0};
+  const lateral=lateralSweep(p,initial,twist,dt),h=lateral.history;
   const next={x:zeros(n),y:zeros(n),bx:zeros(n),by:zeros(n),z:zeros(n)};
   const cells=rows.map((r,i)=>({
     sx:-dot(r.x,v)-rate[0],sy:-dot(r.y,v)-rate[1],base:p.mu*load*p.p[i],
     ix:0,iy:0,cap:0,weight:0,samples:[]
   }));
-  let plastic=0,temporal=0,outflow=0,work=0,maxCap=0;
+  let plastic=0,temporal=0,outflow=lateral.outflow,work=0,maxCap=0;
   for(let j=0;j<ny;j++){
-    const index=i=>j*nx+(tread<0?nx-1-i:i),sign=tread<0?-1:1;
+    // Longitudinal coordinate increases towards the rear of the patch.
+    const speed=tread+twist*p.width*((j+.5)/ny-.5),c=Math.abs(speed)*dt*nx/p.length;
+    if(!Number.isFinite(c))throw Error('invalid characteristic displacement');
+    const index=i=>j*nx+(speed<0?nx-1-i:i),sign=speed<0?-1:1;
     paths(nx,c,(a,b,w,fresh,exit)=>{
       const first=Math.min(nx-1,Math.floor(a)),last=exit?nx-1:Math.min(nx-1,Math.floor(b));
       const k=index(first),t=sign*(a-first-.5);
@@ -102,7 +106,7 @@ export function advancePaths(p,h,g,v,load,dt,rate){
       next.bx[i]+=12*w*s*x;next.by[i]+=12*w*s*y;
     });
   }
-  let remap=0,limiter=0,Q=zeros(v.length),F=zeros(3),moment=zeros(3);
+  let remap=lateral.remap,limiter=0,Q=zeros(v.length),F=zeros(3),moment=zeros(3);
   for(let i=0;i<n;i++){
     const {ix,iy,weight,cap,samples}=cells[i],r=rows[i];
     if(!(Math.abs(weight-1)<1e-11))throw Error('characteristic coverage');
@@ -121,6 +125,7 @@ export function advancePaths(p,h,g,v,load,dt,rate){
     Q=add(Q,add(scale(r.x,fx),scale(r.y,fy)));
   }
   const E=linearEnergy(p,next),upwind=remap+limiter;
-  const balance=E-linearEnergy(p,h)+plastic+temporal+upwind+outflow-work;
-  return {history:next,Q,F,moment,energy:E,plastic,temporal,upwind,remap,limiter,outflow,work,balance,tread,maxCap};
+  const balance=E-linearEnergy(p,initial)+plastic+temporal+upwind+outflow-work;
+  return {history:next,Q,F,moment,energy:E,plastic,temporal,upwind,remap,limiter,outflow,work,balance,tread,maxCap,
+    lateralRemap:lateral.remap,lateralOutflow:lateral.outflow};
 }

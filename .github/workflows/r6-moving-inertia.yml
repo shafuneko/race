@@ -37,3 +37,5 @@ jobs:
         run: node test/r6-brush-paths.mjs
       - name: Characteristic brush with carcass and shafts
         run: TRANSPORT=paths AWD_ONLY=1 DT=.001 node test/r6-moving-17-carcass.mjs
+      - name: Moving rim support and two-dimensional material flow
+        run: node test/r6-patch-material-flow.mjs
