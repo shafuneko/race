@@ -85,3 +85,17 @@ jobs:
         run: node test/r6-brush-faces.mjs
       - name: Coupled continuous pressure refinement
         run: node test/r6-moving-17-refinement.mjs time faces
+  energy-momentum:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [smooth, mechanics, drive, landing, stress]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Discrete-gradient reference and world-coordinate audit
+        run: node test/r6-moving-17-gradient.mjs ${{ matrix.mode }}

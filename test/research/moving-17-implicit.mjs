@@ -11,7 +11,7 @@ import {vector} from './coupling-validation.mjs';
 
 const zeros=n=>Array(n).fill(0),sum=obj=>Object.values(obj).reduce((s,x)=>s+x,0);
 const positive=x=>Number.isFinite(x)&&x>0;
-function validate(p,y,patches,histories,links,dt,torque){
+export function validateImplicit17(p,y,patches,histories,links,dt,torque){
   if(!positive(dt)||!p.road||p.diagnosticPatch||!positive(p.mass)||p.wheels?.length!==4||
      patches?.length!==4||histories?.length!==4||!Array.isArray(links))throw Error('invalid implicit input');
   vector(y,37,'upright state');vector(torque,7,'torque');vector(p.gravity,3,'gravity');
@@ -119,7 +119,7 @@ function mechanics(p,g0,g,dt,torque,tire){
 }
 
 export function implicitStep17(p,y,patches,histories,links,dt,torque=zeros(7),options={}){
-  validate(p,y,patches,histories,links,dt,torque);
+  validateImplicit17(p,y,patches,histories,links,dt,torque);
   const g0=uprightGeometry(p,y);
   const evaluate=v=>{
     const state=endpoint(y,v,dt),g=uprightGeometry(p,state);

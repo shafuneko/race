@@ -8,18 +8,20 @@ export function carcassPatch(p,{Kx=180000,Ky=140000,Cx=5000,Cy=5000}={}){
 }
 export const freshCarcass=h=>({...h,q:[0,0],u:[0,0]});
 export function totalPatchEnergy(p,h){return historyEnergy(p,h)+(p.carcass?.K.reduce((s,k,i)=>s+.5*k*h.q[i]**2,0)??0);}
-export function advanceCarcass(p,h,g,v,load,dt){
+// The midpoint option pairs the average spring force with the same
+// translation used to drive the brush in the discrete-gradient reference.
+export function advanceCarcass(p,h,g,v,load,dt,midpoint=false){
  if(!p.carcass)return advancePatch(p,h,g,v,load,dt);
  const {K,C}=p.carcass;
  if(![...(h.q??[]),...(h.u??[])].every(Number.isFinite)||h.q?.length!==2||h.u?.length!==2)throw Error('invalid carcass history');
  const evalAt=u=>{
   const b=advancePatch(p,h,g,v,load,dt,u),f=[dot(b.F,g.fwd),dot(b.F,g.lat)],q=h.q.map((x,i)=>x+dt*u[i]);
-  const r=f.map((x,i)=>x-K[i]*q[i]-C[i]*u[i]);return {b,u,q,f,r,norm:Math.hypot(...r)};
+  const r=f.map((x,i)=>x-K[i]*(midpoint?(q[i]+h.q[i])/2:q[i])-C[i]*u[i]);return {b,u,q,f,r,norm:Math.hypot(...r)};
  };
  let a=evalAt(h.u),evaluations=1;
  for(let k=0;k<24;k++){
   if(a.norm<1e-8){
-   const carcassDamping=dt*C.reduce((s,c,i)=>s+c*a.u[i]**2,0),carcassTemporal=.5*dt*dt*K.reduce((s,c,i)=>s+c*a.u[i]**2,0);
+   const carcassDamping=dt*C.reduce((s,c,i)=>s+c*a.u[i]**2,0),carcassTemporal=midpoint?0:.5*dt*dt*K.reduce((s,c,i)=>s+c*a.u[i]**2,0);
    const history={...a.b.history,q:a.q,u:a.u},energy=totalPatchEnergy(p,history),work=a.b.work+dt*dot(a.f,a.u);
    const balance=energy-totalPatchEnergy(p,h)+a.b.plastic+a.b.temporal+(a.b.release??0)+a.b.upwind+a.b.outflow+carcassDamping+carcassTemporal-work;
    return {...a.b,history,energy,work,balance,carcassDamping,carcassTemporal,interfaceResidual:a.norm,interfaceWork:dt*dot(a.r,a.u),evaluations};
