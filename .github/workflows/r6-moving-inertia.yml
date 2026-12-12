@@ -29,3 +29,7 @@ jobs:
         run: node test/r6-moving-patch-carcass-local.mjs
       - name: Coupled moving carcass and shaft impulse
         run: node test/r6-moving-17-carcass.mjs
+      - name: Linear remap and substep analytical and nonlinear comparison
+        run: node test/r6-brush-linear-remap.mjs
+      - name: Linear remap coupled carcass forward and reverse AWD
+        run: TRANSPORT=linearRemap SUBSTEPS=4 AWD_ONLY=1 DT=.001 node test/r6-moving-17-carcass.mjs

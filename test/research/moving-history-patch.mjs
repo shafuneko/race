@@ -4,16 +4,18 @@
 // No carcass, lateral material migration, or exact deformed footprint.
 import {dot,cross,mul,transposeMul} from './suspension-jacobian.mjs';
 import {add,scale} from './suspension-dynamics-3d.mjs';
+import {advanceLinearSubsteps,linearEnergy} from './brush-linear-remap.mjs';
 import {returnMultiplier} from './brush-return-fast.mjs';
 const Z=n=>Array(n).fill(0);
-export function brushPatch({length=.15,width=.19,nx=16,ny=3,Cx=90000,Cy=75000,ratio=.75,v0=.25,tau=.005,mu=1.1}={}){
+export function brushPatch({length=.15,width=.19,nx=16,ny=3,Cx=90000,Cy=75000,ratio=.75,v0=.25,tau=.005,mu=1.1,transport='upwind',substeps=1}={}){
  if(![length,width,Cx,Cy,v0,tau].every(x=>Number.isFinite(x)&&x>0)||![nx,ny].every(x=>Number.isInteger(x)&&x>0)||!Number.isFinite(mu)||mu<0||!Number.isFinite(ratio)||ratio<=0||ratio>1)throw Error('invalid history patch');
+ if(!['upwind','linearRemap'].includes(transport)||!Number.isInteger(substeps)||substeps<1||(transport==='upwind'&&substeps!==1))throw Error('invalid transport');
  const n=nx*ny,p=[],kx=2*Cx/length,ky=2*Cy/length;
  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){const t=(i+.5)/nx,u=(j+.5)/ny;p.push(36*t*(1-t)*u*(1-u));}
- const sum=p.reduce((s,x)=>s+x,0);return {length,width,nx,ny,n,kx,ky,ratio,v0,tau,mu,p:p.map(x=>n*x/sum)};
+ const sum=p.reduce((s,x)=>s+x,0);return {length,width,nx,ny,n,kx,ky,ratio,v0,tau,mu,transport,substeps,p:p.map(x=>n*x/sum)};
 }
-export function freshHistory(p){return {x:Z(p.n),y:Z(p.n),z:Array(p.n).fill(1)};}
-export function historyEnergy(p,h){return h.x.reduce((s,x,i)=>s+.5*(x*x/p.kx+h.y[i]**2/p.ky)/p.n,0);}
+export function freshHistory(p){return {x:Z(p.n),y:Z(p.n),z:Array(p.n).fill(1),...(p.transport==='linearRemap'?{bx:Z(p.n),by:Z(p.n)}:{})};}
+export function historyEnergy(p,h){if(p.transport==='linearRemap')return linearEnergy(p,h);return h.x.reduce((s,x,i)=>s+.5*(x*x/p.kx+h.y[i]**2/p.ky)/p.n,0);}
 export function patchRows(p,wheel,normal){
  const {contact,axle,rotor}=wheel,t=cross(axle,normal),fwd=scale(t,1/Math.hypot(...t)),lat=cross(normal,fwd),rows=[];
  for(let j=0;j<p.ny;j++)for(let i=0;i<p.nx;i++){
@@ -26,6 +28,7 @@ export function patchRows(p,wheel,normal){
 }
 export function advancePatch(p,h,geometry,v,load,dt,carcassRate=[0,0]){
  if(!Number.isFinite(load)||load<0||!Number.isFinite(dt)||dt<=0)throw Error('invalid patch step');
+ if(p.transport==='linearRemap')return advanceLinearSubsteps(p,h,geometry,v,load,dt,carcassRate);
  const {nx,ny,n,kx,ky}=p,{rows,fwd,lat,axle,angularJ,R}=geometry;
  const tread=R*dot(axle,mul(angularJ,v)),c=dt*Math.abs(tread)*nx/p.length,he=dt/(1+c);
  const next=freshHistory(p);let Q=Z(v.length),F=Z(3),moment=Z(3),plastic=0,temporal=0,upwind=0,outflow=0,work=0,maxCap=0;
