@@ -15,3 +15,5 @@ jobs:
           node-version: '22'
       - name: Moving 15-velocity mass and gyro invariants
         run: node test/r6-moving-15-inertia.mjs
+      - name: Thin disk support and moving normal contact
+        run: node test/r6-moving-disk-normal.mjs

@@ -3,6 +3,8 @@
 // either omitted or included in the specified body inertia; axial only here.
 // World linear/angular velocity, relative shaft spins. Quaternion xyzw.
 import {dot,cross,pointJacobian,mul,transposeMul,massMatrix,solveSPD} from './suspension-jacobian.mjs';
+import {diskContact} from './moving-disk-contact.mjs';
+import {huntCrossley} from './normal-impact-hc.mjs';
 import {rotate,add,scale,sub} from './suspension-dynamics-3d.mjs';
 const unit=q=>scale(q,1/Math.hypot(...q));
 const zeros=n=>Array(n).fill(0);
@@ -26,10 +28,15 @@ export function movingGeometry(p,y){
   for(let j=0;j<15;j++)for(let k=0;k<15;k++)M[j][k]+=a.I*row[j]*row[k];
   return {...a,axis,row,spin,L};
  });
- return {pos,q,s,v,V,w,inertia,wheels,rotors,M};
+ const contacts=p.road?wheels.map((a,i)=>{
+  const c=diskContact({pos,center:a.center,guide:a.axis,axle:rotors[i+1].axis,radius:a.radius,n:p.road.n,height:p.road.height??0,v,index:i});
+  const f=huntCrossley({k:a.tireK,alpha:a.hcAlpha,d:c.depth,u:-c.vn});
+  return {...c,N:f.N,loss:f.loss,F:scale(p.road.n,f.N),storage:.5*a.tireK*Math.max(0,c.depth)**2};
+ }):[];
+ return {pos,q,s,v,V,w,inertia,wheels,rotors,M,contacts};
 }
 export function evaluateMoving(p,y,torque=zeros(5)){
- const g=movingGeometry(p,y),{pos,q,s,v,V,w,inertia,wheels,rotors,M}=g,gravity=p.gravity;
+ const g=movingGeometry(p,y),{pos,q,s,v,V,w,inertia,wheels,rotors,M,contacts}=g,gravity=p.gravity;
  let Q=[...scale(gravity,p.mass),...scale(cross(w,mul(inertia,w)),-1),...zeros(4),...torque],loss=0;
  for(let i=0;i<4;i++){
   const a=wheels[i];Q=add(Q,transposeMul(a.J,scale(sub(gravity,a.bias),a.mass)));
@@ -39,6 +46,7 @@ export function evaluateMoving(p,y,torque=zeros(5)){
  // because (w cross axis) dot w = 0. Angular momentum derivative
  // additionally contains w cross L; this is the body gyro bias.
  for(const a of rotors){const gyro=cross(w,a.L);for(let j=0;j<3;j++)Q[3+j]-=gyro[j];}
+ for(const a of contacts){Q=add(Q,transposeMul(a.J,a.F));loss+=a.loss;}
  const acc=solveSPD(M,Q),A=acc.slice(0,3),aw=acc.slice(3,6);
  const power=dot(torque,v.slice(10));
  // Independent physical derivatives of particle and rotor invariants.
@@ -54,6 +62,12 @@ export function evaluateMoving(p,y,torque=zeros(5)){
   const spinDot=dot(a.row,acc);Ldot=add(Ldot,add(scale(a.axis,a.I*spinDot),cross(w,a.L)));
   Edot+=a.I*a.spin*spinDot;
  }
+ // External contact wrench about world origin, and derivative of normal
+ // potential from support geometry (the depth derivative is -vn).
+ for(let i=0;i<contacts.length;i++){
+  const a=contacts[i];gravityForce=add(gravityForce,a.F);gravityMoment=add(gravityMoment,cross(a.point,a.F));
+  Edot-=wheels[i].tireK*Math.max(0,a.depth)*a.vn;
+ }
  const qr=[...scale(add(scale(w,q[3]),cross(w,q.slice(0,3))),.5),-.5*dot(w,q.slice(0,3))];
  return {rate:[...V,...qr,...v.slice(6),...acc,power,loss],acc,
   forceResidual:Math.hypot(...sub(mul(M,acc),Q)),
@@ -67,7 +81,7 @@ export function movingStep(p,y,dt,torque=zeros(5)){
  out.splice(3,4,...unit(out.slice(3,7)));return out;
 }
 export function movingInvariants(p,y){
- const {pos,s,V,w,inertia,wheels,rotors,M,v}=movingGeometry(p,y);
+ const {pos,s,V,w,inertia,wheels,rotors,M,v,contacts}=movingGeometry(p,y);
  let P=scale(V,p.mass),L=add(cross(pos,P),mul(inertia,w)),T=.5*p.mass*dot(V,V)+.5*dot(w,mul(inertia,w)),U=-p.mass*dot(p.gravity,pos);
  for(let i=0;i<4;i++){
   const a=wheels[i],r=add(pos,a.center),pv=scale(a.velocity,a.mass);
@@ -75,5 +89,6 @@ export function movingInvariants(p,y){
   U+=-a.mass*dot(p.gravity,r)+.5*a.k*(s[i]-a.rest)**2;
  }
  for(const a of rotors){L=add(L,a.L);T+=.5*a.I*a.spin*a.spin;}
+ for(const a of contacts)U+=a.storage;
  return {P,L,T,U,E:T+U,work:y[31],loss:y[32],kineticError:T-.5*dot(v,mul(M,v))};
 }
