@@ -20,11 +20,11 @@ function make(bank,steer){
  for(let i=0;i<4;i++){const a=wheels[i],G=[0,-mu*g,0],M=cross(a.center,G);for(let j=0;j<3;j++){external[j]+=G[j];external[3+j]+=M[j];}external[6+i]+=dot(a.axis,G);}
  return {sys,external};
 }
-const normalLaw=process.argv[2]||'clip';assert.ok(['clip','stateKV'].includes(normalLaw));
+const normalLaw=process.argv[2]||'clip';assert.ok(['clip','stateKV','hc'].includes(normalLaw));
 const treadMode=process.argv[3]||'relative';assert.ok(['relative','absolute'].includes(treadMode));
-const energyAudit=process.argv[4]==='energy';if(energyAudit)assert.equal(normalLaw,'stateKV');
+const energyAudit=process.argv[4]==='energy';if(energyAudit)assert.ok(['stateKV','hc'].includes(normalLaw));
 const initialize=s=>normalLaw==='stateKV'?{...s,normalDeflection:s.depth.map(d=>Math.max(0,d))}:s;
-const params=()=>Array.from({length:4},(_,i)=>({tireK:kt,tireC:1800,springK:k,springC:2500,rest,mu:i===1?.6:1.1}));
+const params=()=>Array.from({length:4},(_,i)=>({tireK:kt,tireC:1800,hcAlpha:1800/(kt*.015),springK:k,springC:2500,rest,mu:i===1?.6:1.1}));
 let cases=0,steps=0,maxEnergy=0,maxResidual=0,maxFriction=0,maxIter=0,maxStatic=0,maxLoad=0,airborne=0,recontact=0;
 const ledgerNames=['normalDamping','springDamping','carcassDamping','rotorFriction','plastic','outflow','brushTemporal','brushUpwind','carcassTemporal','kineticTemporal','springTemporal','normalTemporal','gapWork'];
 let maxTwoSided=0,maxCumulative=0;
@@ -56,7 +56,12 @@ for(const dt of [.0005,.001,.002])for(const bank of [0,.1])for(const scenario of
    assert.ok(N>=0&&q.normalLoss>=-1e-9&&q.springLoss>=0);
    assert.ok(Math.abs(o.depth[j]-(state.depth[j]-dt*vn))<1e-12);
    if(normalLaw==='clip')assert.ok(Math.abs(N-(o.depth[j]>0?Math.max(0,p.tireK*o.depth[j]-p.tireC*vn):0))<1e-8);
-   else {
+   else if(normalLaw==='hc'){
+    const d0=state.depth[j],d=o.depth[j],elastic=p.tireK*Math.max(0,d);
+    assert.ok(Math.abs(N-elastic*Math.max(0,1-p.hcAlpha*vn))<1e-8);
+    const balance=.5*p.tireK*(Math.max(0,d)**2-Math.max(0,d0)**2)+dt*q.normalLoss+q.normalNumerical+dt*N*vn;
+    assert.ok(Math.abs(balance)<1e-8&&q.normalNumerical>=-1e-10&&q.normalGapWork===0);
+   }else {
     const d0=state.normalDeflection[j],d=o.normalDeflection[j],rate=(d-d0)/dt;
     assert.ok(d>=Math.max(0,o.depth[j])-1e-12&&Math.abs(N-(p.tireK*d+p.tireC*rate))<1e-8);
     const balance=.5*p.tireK*(d*d-d0*d0)+dt*q.normalLoss+q.normalNumerical+q.normalGapWork+dt*N*vn;
@@ -95,12 +100,12 @@ for(const dt of [.0005,.001,.002])for(const bank of [0,.1])for(const scenario of
   const cumulative=affineStorage(sys,state,parameters)-initial+ledgerNames.reduce((s,k)=>s+ledger[k],0)-work;
   assert.ok(Math.abs(cumulative)<1e-5&&Math.abs(cumulative-fullBalance)<1e-8);
   maxCumulative=Math.max(maxCumulative,Math.abs(cumulative));
-  console.log(JSON.stringify({case:'affineEnergyLedger',dt,bank,scenario,...ledger,cumulative}));
+  console.log(JSON.stringify({case:'affineEnergyLedger',normalLaw,treadMode,dt,bank,scenario,...ledger,cumulative}));
  }
  assert.ok(peak>0);maxLoad=Math.max(maxLoad,peak);cases++;
  console.log(JSON.stringify({case:'affine3DRun',dt,bank,scenario,peak,finalLoads:state.loads}));
 }
 assert.ok(airborne>0&&recontact>0);
 console.log(JSON.stringify({case:'affine15',normalLaw,treadMode,cases,steps,maxEnergy,maxResidual,maxFriction,maxIter,maxStatic,maxLoad,airborne,recontact}));
-if(energyAudit)console.log(JSON.stringify({case:'affineEnergyIdentity',cases,steps,maxTwoSided,maxCumulative}));
+if(energyAudit)console.log(JSON.stringify({case:'affineEnergyIdentity',normalLaw,treadMode,cases,steps,maxTwoSided,maxCumulative}));
 console.log('PASS affine 15 velocity coupling with implicit compliant normal loads');

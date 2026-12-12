@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
+import {hcStep} from './research/normal-impact-hc.mjs';
 import {stateKV,scalarClippedKV,scalarStateKV} from './research/normal-contact-state.mjs';
 import {FastWeakeningBrush} from './research/brush-weakening-fast.mjs';
 import {FastCarcassBrush} from './research/brush-carcass-fast.mjs';
 import {dot,transposeMul,solveSPD} from './research/suspension-jacobian.mjs';
 import {makeSystem} from './research/frozen-3d-coupling.mjs';
 import {affineStorage,coupledAffineStep} from './research/affine-3d-coupling.mjs';
-let scalarCases=0,missingRoots=0,maxIdentity=0,maxMomentum=0,fullCases=0,oldFailures=0,maxFullResidual=0,maxFullEnergy=0;
+let scalarCases=0,missingRoots=0,maxIdentity=0,maxMomentum=0,fullCases=0,oldFailures=0,maxFullResidual=0,maxFullEnergy=0,maxHCResidual=0,maxHCEnergy=0,hcCases=0;
 const k=220000,c=1800,m=45;
 for(const dt of [.00025,.0005,.001,.002,.004])for(const u of [.1,1,5]){
  let absent=0;
@@ -43,7 +44,7 @@ for(const dt of [.0005,.001,.002])for(const u of [.2,1,4]){
  const sys=make(),a=sys.contacts[0],row=transposeMul(a.full,a.n),meff=1/dot(row,solveSPD(sys.M,row));
  const df=.5*Math.min(dt*u,dt*dt*c*u/meff),d0=df-dt*u,v=Array(15).fill(0);v[6]=u;
  const state={v,depth:[d0,-10,-10,-10],travel:[0,0,0,0]};
- const parameters=Array.from({length:4},()=>({tireK:k,tireC:c,springK:0,springC:0,rest:0,mu:0}));
+ const parameters=Array.from({length:4},()=>({tireK:k,tireC:c,hcAlpha:c/(k*.015),springK:0,springC:0,rest:0,mu:0}));
  const opts={dt,parameters,torque:[0,0,0,0,0],links:[]};
  const exact=scalarClippedKV({dt,k,c,m:meff,u,df});assert.ok(!exact.openValid&&!exact.closedValid);
  assert.throws(()=>coupledAffineStep(sys,state,opts),/affine 15 velocity coupling did not converge/);oldFailures++;
@@ -56,7 +57,15 @@ for(const dt of [.0005,.001,.002])for(const u of [.2,1,4]){
  const identity=defect+kineticNumerical+o.tire.reduce((s,q)=>s+q.normalNumerical+q.normalGapWork,0);
  assert.ok(Math.abs(identity)<1e-7&&defect<1e-7);
  maxFullEnergy=Math.max(maxFullEnergy,Math.abs(identity));maxFullResidual=Math.max(maxFullResidual,o.residual);fullCases++;
+ const initialHC=affineStorage(sys,state,parameters);
+ const hc=coupledAffineStep(sys,state,{...opts,normalLaw:'hc',treadMode:'absolute'});
+ const exactHC=hcStep({dt,k,alpha:parameters[0].hcAlpha,m:meff,d0,u0:u});
+ assert.ok(Math.abs(hc.loads[0]-exactHC.N)<1e-6&&Math.abs(hc.depth[0]-exactHC.d)<1e-10);
+ const dv=hc.v.map((x,i)=>x-v[i]);
+ const identityHC=affineStorage(sys,hc,parameters)-initialHC+hc.loss-hc.externalWork+.5*dot(dv,sys.M.map(r=>dot(r,dv)))+hc.tire.reduce((s,q)=>s+q.normalNumerical,0);
+ assert.ok(Math.abs(identityHC)<1e-7);
+ maxHCResidual=Math.max(maxHCResidual,hc.residual);maxHCEnergy=Math.max(maxHCEnergy,Math.abs(identityHC));hcCases++;
 }
 assert.throws(()=>stateKV({dt:.001,k:-1,c,d:0,d0:0,delta0:0}),/invalid/);
-console.log(JSON.stringify({case:'normalStateOnset',scalarCases,missingRoots,maxIdentity,maxMomentum,fullCases,oldFailures,maxFullResidual,maxFullEnergy}));
+console.log(JSON.stringify({case:'normalStateOnset',scalarCases,missingRoots,maxIdentity,maxMomentum,fullCases,oldFailures,maxFullResidual,maxFullEnergy,hcCases,maxHCResidual,maxHCEnergy}));
 console.log('PASS independent scalar no-root proof and actual affine stateKV counterexamples');

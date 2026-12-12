@@ -1,6 +1,6 @@
 // Entry validation for research frozen/affine step; not production input policy.
 export function vector(x,n,name,{nonnegative=false}={}){
- if(!Array.isArray(x)||x.length!==n||!x.every(v=>Number.isFinite(v)&&(!nonnegative||v>=0)))throw Error('invalid '+name);
+ if(!Array.isArray(x)||x.length!==n||!Array.from(x).every(v=>Number.isFinite(v)&&(!nonnegative||v>=0)))throw Error('invalid '+name);
 }
 export function validateStep({dt,v,torque,external,links}){
  if(!Number.isFinite(dt)||dt<=0)throw Error('invalid dt');
@@ -20,6 +20,7 @@ export function validateAffine(state,parameters,normalLaw){
    if(!Number.isFinite(p[key])||p[key]<0)throw Error('invalid '+key);
   }
   if(!Number.isFinite(p.rest))throw Error('invalid rest');
+  if(normalLaw==='hc'&&(!Number.isFinite(p.hcAlpha)||p.hcAlpha<0))throw Error('invalid hcAlpha');
   if(normalLaw==='stateKV'&&p.tireC<=0)throw Error('invalid tireC for stateKV');
  }
  if(normalLaw==='stateKV'){

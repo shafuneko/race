@@ -21,6 +21,9 @@ for(const key of ['tireK','tireC','springK','springC','mu'])bad(()=>coupledAffin
 bad(()=>coupledAffineStep(sys,state,{...opts,links:[{a:[0,0,0,0,0],capacity:1}]}),/invalid zero link row/);
 bad(()=>coupledAffineStep(sys,state,{...opts,links:[{a:[1,0,0,0,0],capacity:-1}]}),/invalid link capacity/);
 bad(()=>coupledAffineStep(sys,{...state,normalDeflection:[0,0,0,0]},{...opts,normalLaw:'stateKV'}),/invalid normalDeflection geometry/);
+bad(()=>coupledAffineStep(sys,{...state,v:Array(15)},opts),/invalid velocity/);
+bad(()=>coupledAffineStep(sys,state,{...opts,normalLaw:'hc'}),/invalid hcAlpha/);
+bad(()=>coupledAffineStep(sys,state,{...opts,normalLaw:'hc',parameters:Array.from({length:4},()=>({...p,hcAlpha:-1}))}),/invalid hcAlpha/);
 const frozen={...opts,normal:[3000,3000,3000,3000],capacity:[3000,3000,3000,3000]};
 bad(()=>coupledFrozenStep(sys,v,{...frozen,normal:[-1,3000,3000,3000]}),/invalid normal/);
 bad(()=>coupledFrozenStep(sys,v,{...frozen,capacity:[NaN,3000,3000,3000]}),/invalid capacity/);

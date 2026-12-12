@@ -35,3 +35,5 @@ jobs:
         run: node test/r6-normal-impact-hc.mjs
       - name: Reject invalid step inputs before state mutation
         run: node test/r6-coupling-validation.mjs
+      - name: Affine HC candidate with absolute tread and full energy ledger
+        run: node test/r6-affine-3d-coupling.mjs hc absolute energy
