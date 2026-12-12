@@ -15,3 +15,5 @@ jobs:
           node-version: '22'
       - name: Characteristic elastic transport analytic comparison
         run: node test/r6-elastic-transport.mjs
+      - name: Material history characteristic reference
+        run: node test/r6-material-elastic.mjs
