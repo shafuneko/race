@@ -17,3 +17,5 @@ jobs:
         run: node test/r6-elastic-transport.mjs
       - name: Material history characteristic reference
         run: node test/r6-material-elastic.mjs
+      - name: Scalar elastoplastic material history reference
+        run: node test/r6-material-scalar-plastic.mjs
