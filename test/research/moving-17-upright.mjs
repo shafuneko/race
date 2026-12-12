@@ -4,6 +4,7 @@
 // State: pos3, quat4, travel4, shaft angles5, steer2, v17, work, loss.
 import {dot,cross,mul,transposeMul,pointJacobian,solveSPD} from './suspension-jacobian.mjs';
 import {rotate,add,sub,scale} from './suspension-dynamics-3d.mjs';
+import {patchTraction} from './moving-patch-traction.mjs';
 import {huntCrossley} from './normal-impact-hc.mjs';
 const Z=n=>Array(n).fill(0),N=17,unit=x=>scale(x,1/Math.hypot(...x));
 const axisRotation=(a,t)=>[...scale(a,Math.sin(t/2)),Math.cos(t/2)];
@@ -42,6 +43,7 @@ export function uprightGeometry(p,y){
    for(let j=0;j<N;j++){const spin=G.map(r=>r[j]),r=cross(spin,offset);for(let k=0;k<3;k++)CJ[k][j]+=r[k];}
    const cv=mul(CJ,v),depth=(p.road.height??0)-dot(n,point),vn=dot(n,cv),hc=huntCrossley({k:a.tireK,alpha:a.hcAlpha,d:depth,u:-vn});
    contact={point,offset,J:CJ,velocity:cv,depth,vn,N:hc.N,F:scale(n,hc.N),loss:hc.loss,U:.5*a.tireK*Math.max(0,depth)**2};
+   if(p.diagnosticPatch)contact.patch=patchTraction({...p.diagnosticPatch,normal:n,axle,contact,angularJ:G,v,load:hc.N});
   }
   return {...a,guide,center,J,velocity,bias,axle,Y,Zaxis,carrier:{J:B,I:BI,omega:carrierOmega,L:BL,bias:carrierBias},rotor:{J:G,I:RI,omega,L,bias:rotorBias},contact};
  });
@@ -56,7 +58,8 @@ export function evaluateUpright(p,y,torque=Z(7)){
  for(let i=0;i<4;i++){
   const a=wheels[i];Q=add(Q,transposeMul(a.J,scale(sub(p.gravity,a.bias),a.mass)));
   Q[6+i]+=-a.k*(s[i]-a.rest)-a.c*v[6+i];loss+=a.c*v[6+i]**2;
-  if(a.contact){Q=add(Q,transposeMul(a.contact.J,a.contact.F));loss+=a.contact.loss;}
+  if(a.contact){Q=add(Q,transposeMul(a.contact.J,a.contact.F));loss+=a.contact.loss;
+   if(a.contact.patch){Q=add(Q,a.contact.patch.Q);loss+=a.contact.patch.loss;}}
  }
  const acc=solveSPD(M,Q),A=acc.slice(0,3),aw=acc.slice(3,6),power=dot(torque,v.slice(10));
  let Pd=scale(A,p.mass),Ld=add(cross(pos,Pd),add(mul(I,aw),cross(w,mul(I,w))));
@@ -65,7 +68,8 @@ export function evaluateUpright(p,y,torque=Z(7)){
   const a=wheels[i],r=add(pos,a.center),pa=add(mul(a.J,acc),a.bias),f=scale(pa,a.mass),grav=scale(p.gravity,a.mass);
   Pd=add(Pd,f);Ld=add(Ld,cross(r,f));F=add(F,grav);T=add(T,cross(r,grav));
   Ed+=a.mass*dot(a.velocity,sub(pa,p.gravity))+a.k*(s[i]-a.rest)*v[6+i];
-  if(a.contact){F=add(F,a.contact.F);T=add(T,cross(a.contact.point,a.contact.F));Ed-=a.tireK*Math.max(0,a.contact.depth)*a.contact.vn;}
+  if(a.contact){F=add(F,a.contact.F);T=add(T,cross(a.contact.point,a.contact.F));Ed-=a.tireK*Math.max(0,a.contact.depth)*a.contact.vn;
+   if(a.contact.patch){const b=a.contact.patch;F=add(F,b.F);T=add(T,add(cross(a.contact.point,b.F),b.moment));}}
  }
  for(const a of parts){const ld=angularDerivative(a,acc);Ld=add(Ld,ld);Ed+=dot(a.omega,ld);}
  const qr=[...scale(add(scale(w,q[3]),cross(w,q.slice(0,3))),.5),-.5*dot(w,q.slice(0,3))];

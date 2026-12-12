@@ -19,3 +19,5 @@ jobs:
         run: node test/r6-moving-disk-normal.mjs
       - name: Moving upright and steering inertial reference
         run: node test/r6-moving-17-upright.mjs
+      - name: Moving distributed tangent traction and twist audit
+        run: node test/r6-moving-patch-traction.mjs
