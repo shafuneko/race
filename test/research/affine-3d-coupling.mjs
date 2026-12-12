@@ -2,6 +2,7 @@
 // signed normal compression and suspension travel are integrated, not prescribed.
 // This is a local linearization, not a moving-orientation vehicle.
 import {dot,mul,transposeMul,solveSPD} from './suspension-jacobian.mjs';
+import {tireKinematics} from './tire-contact-kinematics.mjs';
 import {stateKV} from './normal-contact-state.mjs';
 import {frictionSolve} from './frozen-3d-coupling.mjs';
 const add=(a,b)=>a.map((x,i)=>x+b[i]),sub=(a,b)=>a.map((x,i)=>x-b[i]),scale=(a,s)=>a.map(x=>x*s),clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -10,8 +11,9 @@ export function affineStorage(sys,state,parameters){
   const p=parameters[i];return s+a.b.energy()+.5*p.tireK*(state.normalDeflection?.[i]??Math.max(0,state.depth[i]))**2+.5*p.springK*(state.travel[i]-p.rest)**2;
  },0);
 }
-export function coupledAffineStep(sys,state,{dt,parameters,torque,links,external=Array(15).fill(0),normalLaw='clip'}){
+export function coupledAffineStep(sys,state,{dt,parameters,torque,links,external=Array(15).fill(0),normalLaw='clip',treadMode='relative'}){
  const {M,contacts}=sys,{v:v0,depth:depth0,travel:travel0}=state;
+ if(!['relative','absolute'].includes(treadMode))throw Error('unknown tread mode');
  if(!['clip','stateKV'].includes(normalLaw))throw Error('unknown normal law');
  if(normalLaw==='stateKV'&&(!Array.isArray(state.normalDeflection)||state.normalDeflection.length!==4))throw Error('stateKV requires normalDeflection');
  if(normalLaw==='clip'&&state.normalDeflection!==undefined)throw Error('cannot reinterpret stateKV history as clipped KV');
@@ -37,10 +39,10 @@ export function coupledAffineStep(sys,state,{dt,parameters,torque,links,external
     // during separation when tensile normal force is clipped to zero.
     const normalLoss=nc?nc.damping:d>0?(elastic-N)*vn:0;
     loss+=normalLoss+p.springC*sd*sd;
-    const base=mul(a.J,v),o=a.b.step(dt,dot(base,a.fwd),dot(base,a.axle),a.R*v[11+i],D);
+    const kinematics=tireKinematics(a,v,i,treadMode),o=a.b.step(dt,kinematics.vx,kinematics.vy,kinematics.tread,D);
     const F=add(scale(a.fwd,o.fx),scale(a.axle,o.fy));Q=add(Q,transposeMul(a.full,F));
     loss+=o.viscousPower;
-    return {...o,normalLoss,normalNumerical:nc?.numerical??0,normalGapWork:nc?.gapWork??0,springLoss:p.springC*sd*sd,vn,F};
+    return {...o,kinematics,normalLoss,normalNumerical:nc?.numerical??0,normalGapWork:nc?.gapWork??0,springLoss:p.springC*sd*sd,vn,F};
    });
    const rot=frictionSolve(M,add(v0,solveSPD(M,scale(Q,dt))),links,dt),impulses=rot.rows.map(r=>({...r,slip:dot(r.a,v)}));
    let res=sub(mul(M,sub(v,v0)),scale(Q,dt));

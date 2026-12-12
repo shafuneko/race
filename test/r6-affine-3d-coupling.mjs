@@ -21,13 +21,14 @@ function make(bank,steer){
  return {sys,external};
 }
 const normalLaw=process.argv[2]||'clip';assert.ok(['clip','stateKV'].includes(normalLaw));
+const treadMode=process.argv[3]||'relative';assert.ok(['relative','absolute'].includes(treadMode));
 const initialize=s=>normalLaw==='stateKV'?{...s,normalDeflection:s.depth.map(d=>Math.max(0,d))}:s;
 const params=()=>Array.from({length:4},(_,i)=>({tireK:kt,tireC:1800,springK:k,springC:2500,rest,mu:i===1?.6:1.1}));
 let cases=0,steps=0,maxEnergy=0,maxResidual=0,maxFriction=0,maxIter=0,maxStatic=0,maxLoad=0,airborne=0,recontact=0;
 const noLinks=drivetrainLinks({gear:0,split:0,clutch:0,center:0,front:0,rear:0,brakes:[0,0,0,0]});
 {
  const {sys,external}=make(0,0),parameters=params(),state=initialize({v:Array(15).fill(0),depth:Array(4).fill(dEq),travel:Array(4).fill(sEq)});
- const o=coupledAffineStep(sys,state,{dt:.001,parameters,torque:[0,0,0,0,0],links:noLinks,external,normalLaw});
+ const o=coupledAffineStep(sys,state,{dt:.001,parameters,torque:[0,0,0,0,0],links:noLinks,external,normalLaw,treadMode});
  maxStatic=Math.hypot(...o.v);assert.ok(maxStatic<1e-9);assert.ok(o.loads.every(N=>Math.abs(N-(mass+4*mu)*g/4)<1e-7));cases++;
 }
 for(const dt of [.0005,.001,.002])for(const bank of [0,.1])for(const scenario of ['landing','driveBrake','rollUnload']){
@@ -43,9 +44,12 @@ for(const dt of [.0005,.001,.002])for(const bank of [0,.1])for(const scenario of
  for(let i=0;i<Math.round(.12/dt);i++){
   const t=i*dt,drive=scenario==='driveBrake',torque=[drive?(t<.06?140:-40):0,0,0,0,0];
   const links=drive?drivetrainLinks({gear:6,split:.4,clutch:300,center:100,front:80,rear:100,brakes:t>.08?[400,400,650,650]:[0,0,0,0]}):noLinks;
-  const old=affineStorage(sys,state,parameters),o=coupledAffineStep(sys,state,{dt,parameters,torque,links,external,normalLaw});
+  const old=affineStorage(sys,state,parameters),o=coupledAffineStep(sys,state,{dt,parameters,torque,links,external,normalLaw,treadMode});
   for(let j=0;j<4;j++){
    const p=parameters[j],a=sys.contacts[j],q=o.tire[j],N=o.loads[j],vn=dot(a.n,mul(a.full,o.v));
+   const u=mul(a.full,o.v);
+   assert.ok(Math.abs(q.kinematics.slipX+dot(a.fwd,u))<1e-10&&Math.abs(q.kinematics.slipY+dot(a.axle,u))<1e-10);
+   assert.ok(Math.abs(q.kinematics.tread-a.R*(o.v[11+j]+(treadMode==='absolute'?dot(a.axle,o.v.slice(3,6)):0)))<1e-10);
    assert.ok(N>=0&&q.normalLoss>=-1e-9&&q.springLoss>=0);
    assert.ok(Math.abs(o.depth[j]-(state.depth[j]-dt*vn))<1e-12);
    if(normalLaw==='clip')assert.ok(Math.abs(N-(o.depth[j]>0?Math.max(0,p.tireK*o.depth[j]-p.tireC*vn):0))<1e-8);
@@ -71,5 +75,5 @@ for(const dt of [.0005,.001,.002])for(const bank of [0,.1])for(const scenario of
  console.log(JSON.stringify({case:'affine3DRun',dt,bank,scenario,peak,finalLoads:state.loads}));
 }
 assert.ok(airborne>0&&recontact>0);
-console.log(JSON.stringify({case:'affine15',normalLaw,cases,steps,maxEnergy,maxResidual,maxFriction,maxIter,maxStatic,maxLoad,airborne,recontact}));
+console.log(JSON.stringify({case:'affine15',normalLaw,treadMode,cases,steps,maxEnergy,maxResidual,maxFriction,maxIter,maxStatic,maxLoad,airborne,recontact}));
 console.log('PASS affine 15 velocity coupling with implicit compliant normal loads');

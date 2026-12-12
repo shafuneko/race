@@ -3,6 +3,7 @@
 // Ideal road-tangent wheel axes; axial rotor inertia includes body rotation.
 // Normal force/capacity prescribed. Not a complete moving 3D vehicle.
 import {dot,cross,pointJacobian,mul,transposeMul,massMatrix,solveSPD} from './suspension-jacobian.mjs';
+import {tireKinematics} from './tire-contact-kinematics.mjs';
 const add=(a,b)=>a.map((x,i)=>x+b[i]),sub=(a,b)=>a.map((x,i)=>x-b[i]),scale=(a,s)=>a.map(x=>x*s);
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
 export function makeSystem({mass,inertiaWorld,wheels,engineAxis,engineI}){
@@ -38,8 +39,9 @@ export function frictionSolve(M,free,links,dt){
  }
  throw Error('full mass friction solve did not converge');
 }
-export function coupledFrozenStep(sys,v0,{dt,normal,capacity,torque,links,external=Array(15).fill(0)}){
+export function coupledFrozenStep(sys,v0,{dt,normal,capacity,torque,links,external=Array(15).fill(0),treadMode='relative'}){
  const {M,contacts}=sys;
+ if(!['relative','absolute'].includes(treadMode))throw Error('unknown tread mode');
  const snapshots=contacts.map(({b})=>({x:b.brush.x.slice(),y:b.brush.y.slice(),z:b.brush.z.slice(),qx:b.qx,qy:b.qy,ux:b.lastUx,uy:b.lastUy,fb:b.fallbacks}));
  const restore=()=>contacts.forEach(({b},i)=>{const s=snapshots[i];b.brush.x.set(s.x);b.brush.y.set(s.y);b.brush.z.set(s.z);b.qx=s.qx;b.qy=s.qy;b.lastUx=s.ux;b.lastUy=s.uy;b.fallbacks=s.fb;});
  const ext=external.slice();for(let i=0;i<5;i++)ext[10+i]+=torque[i];
@@ -49,11 +51,11 @@ export function coupledFrozenStep(sys,v0,{dt,normal,capacity,torque,links,extern
   for(let k=1;k<=150;k++){
    restore();let Q=ext.slice();
    const tire=contacts.map((a,i)=>{
-    const base=mul(a.J,v),tread=a.R*v[11+i],lat=a.axle;
-    const o=a.b.step(dt,dot(base,a.fwd),dot(base,lat),tread,capacity[i]);
+    const kinematics=tireKinematics(a,v,i,treadMode),lat=a.axle;
+    const o=a.b.step(dt,kinematics.vx,kinematics.vy,kinematics.tread,capacity[i]);
     const F=add(scale(a.fwd,o.fx),scale(lat,o.fy)),q=transposeMul(a.full,F);
     Q=add(Q,q);
-    return {...o,F,q,pointVelocity:mul(a.full,v)};
+    return {...o,F,q,kinematics,pointVelocity:mul(a.full,v)};
    });
    const rot=frictionSolve(M,add(v0,solveSPD(M,scale(Q,dt))),links,dt);
    const impulses=rot.rows.map(r=>({...r,slip:dot(r.a,v)}));

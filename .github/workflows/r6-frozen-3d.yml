@@ -21,3 +21,9 @@ jobs:
         run: node test/r6-normal-state-contact.mjs
       - name: State-bearing normal contact in original affine suite
         run: node test/r6-affine-3d-coupling.mjs stateKV
+      - name: Independent local wheel advection invariance
+        run: node test/r6-tread-invariance.mjs
+      - name: Frozen absolute tread candidate
+        run: node test/r6-frozen-3d-coupling.mjs absolute
+      - name: Affine stateKV and absolute tread candidate
+        run: node test/r6-affine-3d-coupling.mjs stateKV absolute
