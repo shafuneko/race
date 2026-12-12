@@ -67,3 +67,15 @@ jobs:
           node-version: '22'
       - name: Moving patch space and joint refinement
         run: node test/r6-moving-17-refinement.mjs ${{ matrix.mode }}
+  weakening:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Reproduce the local nonuniqueness counterexample
+        run: node test/r6-weakening-branches.mjs
+      - name: Measure lag and monotonicity bounds in the moving reference
+        run: node test/r6-weakening-screen.mjs
