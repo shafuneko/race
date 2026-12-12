@@ -79,3 +79,5 @@ jobs:
         run: node test/r6-weakening-branches.mjs
       - name: Measure lag and monotonicity bounds in the moving reference
         run: node test/r6-weakening-screen.mjs
+      - name: Two-stage memory, pulse sensitivity and linear stability
+        run: node test/r6-brush-memory.mjs

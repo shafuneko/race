@@ -42,6 +42,12 @@ function validate(p,y,patches,histories,links,dt,torque){
     if(Math.abs(b.p.reduce((x,y)=>x+y,0)/b.n-1)>1e-10)throw Error('invalid pressure normalization');
     for(const key of b.transport==='upwind'?['x','y','z']:['x','y','z','bx','by'])vector(h[key],b.n,'brush '+key);
     if(h.z.some(x=>x<0||x>1+1e-12))throw Error('invalid weakening history');
+    if(!['lagged','cascade'].includes(b.weakening??'lagged'))throw Error('invalid weakening');
+    if(b.weakening==='cascade'){
+      if(!['paths','movingPaths'].includes(b.transport))throw Error('invalid memory transport');
+      vector(h.w,b.n,'activation history');
+      if(h.w.some(w=>w<0||w>1+1e-12))throw Error('invalid activation history');
+    }
     if(b.carcass){
       vector(h.q,2,'carcass q');vector(h.u,2,'carcass rate');
       for(const a of [b.carcass.K,b.carcass.C]){
@@ -131,7 +137,7 @@ export function implicitStep17(p,y,patches,histories,links,dt,torque=zeros(7),op
   const weights=g0.M.map((r,i)=>Math.sqrt(r[i]));
   const a=implicitRoot(evaluate,g0.v,weights,options);
   const {state,v,tire,terms,geometry}=a;
-  for(const key of ['plastic','temporal','upwind','outflow','carcassDamping','carcassTemporal'])
+  for(const key of ['plastic','temporal','release','upwind','outflow','carcassDamping','carcassTemporal'])
     terms[key]=tire.reduce((s,t)=>s+(t[key]??0),0);
   const work=dt*dot(torque,v.slice(10)),loss=sum(terms);
   state[35]+=work;state[36]+=loss;

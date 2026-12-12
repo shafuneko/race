@@ -33,8 +33,8 @@ export function historyImpulse17(p,y,patches,histories,links,dt){
   const residual=Math.hypot(...eq);
   if(residual<1e-9&&frictionResidual<1e-10){
    const kineticNumerical=.5*dot(dv,mom),kineticChange=.5*(dot(v,mul(M,v))-dot(v0,mul(M,v0)));
-   const terms={shaftPhysical,kineticNumerical,plastic:0,temporal:0,upwind:0,outflow:0,carcassDamping:0,carcassTemporal:0};
-   for(const t of tire)for(const key of ['plastic','temporal','upwind','outflow','carcassDamping','carcassTemporal'])terms[key]+=t[key]??0;
+   const terms={shaftPhysical,kineticNumerical,plastic:0,temporal:0,release:0,upwind:0,outflow:0,carcassDamping:0,carcassTemporal:0};
+   for(const t of tire)for(const key of ['plastic','temporal','release','upwind','outflow','carcassDamping','carcassTemporal'])terms[key]+=t[key]??0;
    const loss=Object.values(terms).reduce((s,x)=>s+x,0),energyChange=tire.reduce((s,t,i)=>s+t.energy-totalPatchEnergy(patches[i],histories[i]),0);
    const state=y.slice();state.splice(18,17,...v);state[36]+=loss;
    return {state,histories:tire.map(t=>t.history),tire,rows,terms,residual,frictionResidual,iterations:k,balance:kineticChange+energyChange+loss};

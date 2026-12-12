@@ -21,7 +21,7 @@ export function advanceCarcass(p,h,g,v,load,dt){
   if(a.norm<1e-8){
    const carcassDamping=dt*C.reduce((s,c,i)=>s+c*a.u[i]**2,0),carcassTemporal=.5*dt*dt*K.reduce((s,c,i)=>s+c*a.u[i]**2,0);
    const history={...a.b.history,q:a.q,u:a.u},energy=totalPatchEnergy(p,history),work=a.b.work+dt*dot(a.f,a.u);
-   const balance=energy-totalPatchEnergy(p,h)+a.b.plastic+a.b.temporal+a.b.upwind+a.b.outflow+carcassDamping+carcassTemporal-work;
+   const balance=energy-totalPatchEnergy(p,h)+a.b.plastic+a.b.temporal+(a.b.release??0)+a.b.upwind+a.b.outflow+carcassDamping+carcassTemporal-work;
    return {...a.b,history,energy,work,balance,carcassDamping,carcassTemporal,interfaceResidual:a.norm,interfaceWork:dt*dot(a.r,a.u),evaluations};
   }
   const d=a.u.map(x=>1e-5*Math.max(1,Math.abs(x))),b=evalAt([a.u[0]+d[0],a.u[1]]),c=evalAt([a.u[0],a.u[1]+d[1]]);evaluations+=2;

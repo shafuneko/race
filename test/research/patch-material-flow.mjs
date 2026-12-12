@@ -19,8 +19,9 @@ export function materialFlow(g,v){
 export function lateralSweep(p,h,twist,dt){
   if(twist===0)return {history:h,remap:0,outflow:0};
   const {nx,ny,n,kx,ky}=p,keys=['x','y','bx','by','z'];
+  if(p.weakening==='cascade')keys.push('w');
   const next=Object.fromEntries(keys.map(k=>[k,Array(n)]));
-  const value=(k,i)=>i===-1?(k==='z'?1:0):h[k][i];
+  const value=(k,i)=>i===-1?(k==='z'||k==='w'?1:0):h[k][i];
   function energyDifference(a,b){
     const d=k=>value(k,a)-value(k,b);
     return ((d('x')**2+d('bx')**2/12)/kx+(d('y')**2+d('by')**2/12)/ky)/(2*n);

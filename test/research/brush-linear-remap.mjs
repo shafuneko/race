@@ -81,12 +81,12 @@ export function advanceLinearSubsteps(p,h,g,v,load,dt,rate,advance=advanceLinear
  const n=p.substeps;if(n===1)return advance(p,h,g,v,load,dt,rate);
  let history=h,Q=Z(v.length),F=Z(3),moment=Z(3),maxCap=0,tread=0;
  const terms={plastic:0,temporal:0,upwind:0,remap:0,limiter:0,outflow:0,work:0};
- if(p.transport==='movingPaths'||p.transport==='paths')Object.assign(terms,{lateralRemap:0,lateralOutflow:0});
+ if(p.transport==='movingPaths'||p.transport==='paths')Object.assign(terms,{release:0,lateralRemap:0,lateralOutflow:0});
  for(let i=0;i<n;i++){
   const o=advance(p,history,g,v,load,dt/n,rate);history=o.history;tread=o.tread;
   Q=add(Q,scale(o.Q,1/n));F=add(F,scale(o.F,1/n));moment=add(moment,scale(o.moment,1/n));maxCap=Math.max(maxCap,o.maxCap);
   for(const key of Object.keys(terms))terms[key]+=o[key];
  }
- const energy=linearEnergy(p,history),balance=energy-linearEnergy(p,h)+terms.plastic+terms.temporal+terms.upwind+terms.outflow-terms.work;
+ const energy=linearEnergy(p,history),balance=energy-linearEnergy(p,h)+terms.plastic+terms.temporal+(terms.release??0)+terms.upwind+terms.outflow-terms.work;
  return {history,Q,F,moment,energy,...terms,balance,tread,maxCap};
 }
