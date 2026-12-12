@@ -23,3 +23,5 @@ jobs:
         run: node test/r6-moving-patch-traction.mjs
       - name: Moving drivetrain full mass impulse and split integration
         run: node test/r6-moving-17-shaft-impulse.mjs
+      - name: Moving history patch and shaft implicit impulse
+        run: node test/r6-moving-17-history-impulse.mjs

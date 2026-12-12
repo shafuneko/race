@@ -7,7 +7,13 @@ import {uprightGeometry,uprightStep,uprightInvariants} from './moving-17-upright
 const Z=n=>Array(n).fill(0),clamp=(x,l,h)=>Math.max(l,Math.min(h,x));
 export function shaftImpulse17(p,y,links,dt){
  if(!Number.isFinite(dt)||dt<=0||!Array.isArray(links))throw Error('invalid shaft impulse input');
- const {M,v:before}=uprightGeometry(p,y),v=before.slice();
+ const {M,v:before}=uprightGeometry(p,y),o=solveShaftMetric17(M,before,links,dt),out=y.slice();
+ out.splice(18,17,...o.v);out[36]+=o.physical+o.numerical;
+ return {...o,state:out};
+}
+export function solveShaftMetric17(M,before,links,dt){
+ if(!Number.isFinite(dt)||dt<=0||!Array.isArray(links))throw Error('invalid shaft impulse input');
+ const v=before.slice();
  if(!before.every(Number.isFinite))throw Error('invalid shaft velocity');
  const rows=links.map(l=>{
   if(!l||!Array.isArray(l.a)||l.a.length!==5||!Array.from(l.a).every(Number.isFinite)||!l.a.some(x=>x!==0)||!Number.isFinite(l.capacity)||l.capacity<0)throw Error('invalid shaft link');
@@ -28,12 +34,10 @@ export function shaftImpulse17(p,y,links,dt){
  const dv=sub(v,before),momentum=mul(M,dv);
  let eq=momentum.slice(),physical=0;
  for(const r of rows){r.slip=dot(r.a,v);eq=add(eq,scale(r.a,r.lambda));physical+=r.lambda*r.slip;}
- const numerical=.5*dot(dv,momentum),out=y.slice();
- out.splice(18,17,...v);
+ const numerical=.5*dot(dv,momentum);
  // Existing moving state loss accumulates both physical and numerical
  // impulse dissipation; separately return both to the caller.
- out[36]+=physical+numerical;
- return {state:out,rows,residual,iterations,physical,numerical,momentumResidual:Math.hypot(...eq),kineticChange:.5*dot(v,mul(M,v))-.5*dot(before,mul(M,before))};
+ return {v,rows,residual,iterations,physical,numerical,momentumResidual:Math.hypot(...eq),kineticChange:.5*dot(v,mul(M,v))-.5*dot(before,mul(M,before))};
 }
 export function splitShaftStep(p,y,dt,torque,links){
  const smooth=uprightStep(p,y,dt,torque);
