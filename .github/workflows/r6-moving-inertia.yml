@@ -1,0 +1,17 @@
+name: R6 moving inertia research
+on:
+  push:
+    branches: [research/r5-wheel-coupling]
+permissions:
+  contents: read
+jobs:
+  moving:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Moving 15-velocity mass and gyro invariants
+        run: node test/r6-moving-15-inertia.mjs
