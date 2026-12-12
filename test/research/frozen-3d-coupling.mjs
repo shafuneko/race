@@ -3,6 +3,7 @@
 // Ideal road-tangent wheel axes; axial rotor inertia includes body rotation.
 // Normal force/capacity prescribed. Not a complete moving 3D vehicle.
 import {dot,cross,pointJacobian,mul,transposeMul,massMatrix,solveSPD} from './suspension-jacobian.mjs';
+import {validateStep,vector} from './coupling-validation.mjs';
 import {tireKinematics} from './tire-contact-kinematics.mjs';
 const add=(a,b)=>a.map((x,i)=>x+b[i]),sub=(a,b)=>a.map((x,i)=>x-b[i]),scale=(a,s)=>a.map(x=>x*s);
 const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
@@ -41,6 +42,7 @@ export function frictionSolve(M,free,links,dt){
 }
 export function coupledFrozenStep(sys,v0,{dt,normal,capacity,torque,links,external=Array(15).fill(0),treadMode='relative'}){
  const {M,contacts}=sys;
+ validateStep({dt,v:v0,torque,external,links});vector(normal,4,'normal',{nonnegative:true});vector(capacity,4,'capacity',{nonnegative:true});
  if(!['relative','absolute'].includes(treadMode))throw Error('unknown tread mode');
  const snapshots=contacts.map(({b})=>({x:b.brush.x.slice(),y:b.brush.y.slice(),z:b.brush.z.slice(),qx:b.qx,qy:b.qy,ux:b.lastUx,uy:b.lastUy,fb:b.fallbacks}));
  const restore=()=>contacts.forEach(({b},i)=>{const s=snapshots[i];b.brush.x.set(s.x);b.brush.y.set(s.y);b.brush.z.set(s.z);b.qx=s.qx;b.qy=s.qy;b.lastUx=s.ux;b.lastUy=s.uy;b.fallbacks=s.fb;});

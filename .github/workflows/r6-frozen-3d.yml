@@ -31,3 +31,7 @@ jobs:
         run: node test/r6-brush-energy.mjs
       - name: Full affine energy ledger with stateKV and absolute tread
         run: node test/r6-affine-3d-coupling.mjs stateKV absolute energy
+      - name: Scalar compliant impact continuity and restitution
+        run: node test/r6-normal-impact-hc.mjs
+      - name: Reject invalid step inputs before state mutation
+        run: node test/r6-coupling-validation.mjs

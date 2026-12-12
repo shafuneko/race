@@ -2,6 +2,7 @@
 // signed normal compression and suspension travel are integrated, not prescribed.
 // This is a local linearization, not a moving-orientation vehicle.
 import {dot,mul,transposeMul,solveSPD} from './suspension-jacobian.mjs';
+import {validateStep,validateAffine} from './coupling-validation.mjs';
 import {tireKinematics} from './tire-contact-kinematics.mjs';
 import {stateKV} from './normal-contact-state.mjs';
 import {frictionSolve} from './frozen-3d-coupling.mjs';
@@ -13,6 +14,7 @@ export function affineStorage(sys,state,parameters){
 }
 export function coupledAffineStep(sys,state,{dt,parameters,torque,links,external=Array(15).fill(0),normalLaw='clip',treadMode='relative'}){
  const {M,contacts}=sys,{v:v0,depth:depth0,travel:travel0}=state;
+ validateStep({dt,v:v0,torque,external,links});validateAffine(state,parameters,normalLaw);
  if(!['relative','absolute'].includes(treadMode))throw Error('unknown tread mode');
  if(!['clip','stateKV'].includes(normalLaw))throw Error('unknown normal law');
  if(normalLaw==='stateKV'&&(!Array.isArray(state.normalDeflection)||state.normalDeflection.length!==4))throw Error('stateKV requires normalDeflection');
