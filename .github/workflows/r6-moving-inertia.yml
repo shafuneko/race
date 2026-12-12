@@ -33,3 +33,7 @@ jobs:
         run: node test/r6-brush-linear-remap.mjs
       - name: Linear remap coupled carcass forward and reverse AWD
         run: TRANSPORT=linearRemap SUBSTEPS=4 AWD_ONLY=1 DT=.001 node test/r6-moving-17-carcass.mjs
+      - name: Characteristic impulse, yield and continuum limits
+        run: node test/r6-brush-paths.mjs
+      - name: Characteristic brush with carcass and shafts
+        run: TRANSPORT=paths AWD_ONLY=1 DT=.001 node test/r6-moving-17-carcass.mjs

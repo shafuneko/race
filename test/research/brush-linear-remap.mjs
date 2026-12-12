@@ -39,6 +39,14 @@ export function remapLinear(p,h,shift){
  }
  return {history:a,remap,outflow};
 }
+export function limitSlope(x,y,bx,by,cap){
+  // A linear stress field lies inside the convex circular yield surface if
+  // both endpoints do. Limit slopes only, preserving cell mean/wrench/work.
+  let theta=1;
+  const inside=t=>Math.max(Math.hypot(x-t*bx/2,y-t*by/2),Math.hypot(x+t*bx/2,y+t*by/2))<=cap;
+  if(!inside(1)){let lo=0,hi=1;for(let k=0;k<45;k++){const m=(lo+hi)/2;if(inside(m))lo=m;else hi=m;}theta=lo;}
+  return theta;
+}
 export function advanceLinear(p,h,g,v,load,dt,rate){
  const {n,kx,ky}=p,{rows,fwd,lat,axle,angularJ,R}=g;
  const tread=R*dot(axle,mul(angularJ,v)),a=remapLinear(p,h,tread*dt*p.nx/p.length),old=a.history;
@@ -57,11 +65,7 @@ export function advanceLinear(p,h,g,v,load,dt,rate){
    temporal+=.25*((x-ox)**2/kx+(y-oy)**2/ky)/n;work+=.5*dt*(x*sx+y*sy)/n;
   }
   const [l,u]=values,x=(l[0]+u[0])/2,y=(l[1]+u[1])/2,bx=(u[0]-l[0])/(2*G),by=(u[1]-l[1])/(2*G);
-  // A linear stress field lies inside the convex circular yield surface if
-  // both endpoints do. Limit slopes only, preserving cell mean/wrench/work.
-  let theta=1;
-  const inside=t=>Math.max(Math.hypot(x-t*bx/2,y-t*by/2),Math.hypot(x+t*bx/2,y+t*by/2))<=cap;
-  if(!inside(1)){let lo=0,hi=1;for(let k=0;k<45;k++){const m=(lo+hi)/2;if(inside(m))lo=m;else hi=m;}theta=lo;}
+  const theta=limitSlope(x,y,bx,by,cap);
   limiter+=(1-theta*theta)*(bx*bx/kx+by*by/ky)/(24*n);
   next.x[i]=x;next.y[i]=y;next.bx[i]=theta*bx;next.by[i]=theta*by;next.z[i]=(l[2]+u[2])/2;
   maxCap=Math.max(maxCap,Math.hypot(x-theta*bx/2,y-theta*by/2)-cap,Math.hypot(x+theta*bx/2,y+theta*by/2)-cap);
@@ -73,12 +77,12 @@ export function advanceLinear(p,h,g,v,load,dt,rate){
 // Fixed substep count independent of trial velocity, to avoid adding
 // discrete iteration-count switches to the nonlinear velocity residual.
 // Returned force and wrench are time averages, NOT terminal forces.
-export function advanceLinearSubsteps(p,h,g,v,load,dt,rate){
- const n=p.substeps;if(n===1)return advanceLinear(p,h,g,v,load,dt,rate);
+export function advanceLinearSubsteps(p,h,g,v,load,dt,rate,advance=advanceLinear){
+ const n=p.substeps;if(n===1)return advance(p,h,g,v,load,dt,rate);
  let history=h,Q=Z(v.length),F=Z(3),moment=Z(3),maxCap=0,tread=0;
  const terms={plastic:0,temporal:0,upwind:0,remap:0,limiter:0,outflow:0,work:0};
  for(let i=0;i<n;i++){
-  const o=advanceLinear(p,history,g,v,load,dt/n,rate);history=o.history;tread=o.tread;
+  const o=advance(p,history,g,v,load,dt/n,rate);history=o.history;tread=o.tread;
   Q=add(Q,scale(o.Q,1/n));F=add(F,scale(o.F,1/n));moment=add(moment,scale(o.moment,1/n));maxCap=Math.max(maxCap,o.maxCap);
   for(const key of Object.keys(terms))terms[key]+=o[key];
  }
