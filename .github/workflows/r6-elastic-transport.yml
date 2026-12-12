@@ -1,0 +1,17 @@
+name: R6 elastic transport research
+on:
+  push:
+    branches: [research/r5-wheel-coupling]
+permissions:
+  contents: read
+jobs:
+  transport:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Characteristic elastic transport analytic comparison
+        run: node test/r6-elastic-transport.mjs
