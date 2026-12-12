@@ -1,6 +1,7 @@
 // Planar rigid body + four tire histories + five-rotor drivetrain.
 // Frozen geometry per step, prescribed normal capacities and actuator capacities.
 // All accepted tire and rotor forces share one end-step velocity solution.
+import {solveDense} from './solve-dense.mjs';
 import {solveRotors} from './drivetrain-rotors.mjs';
 const dot=(a,b)=>a.reduce((s,x,i)=>s+x*b[i],0);
 export function coupledDrivetrainStep(wheels,{dt,m,J,vx,vy,yawRate,inertia,omega,torque,links,Fx=0,Fy=0,M=0,method='fixed'}){
@@ -81,20 +82,4 @@ export function coupledDrivetrainStep(wheels,{dt,m,J,vx,vy,yawRate,inertia,omega
   }else throw Error('unknown solver method');
   throw Error('drivetrain/tire/body coupling did not converge: '+method);
  }catch(e){restore();throw e;}
-}
-
-// Partial-pivoted linear solve for the 8-dimensional scaled Newton increment.
-// Singular numerical Jacobians trigger the residual-descent fallback.
-function solveDense(A,b){
- const n=b.length,M=A.map((r,i)=>[...r,b[i]]);
- for(let k=0;k<n;k++){
-  let p=k;for(let i=k+1;i<n;i++)if(Math.abs(M[i][k])>Math.abs(M[p][k]))p=i;
-  if(!Number.isFinite(M[p][k])||Math.abs(M[p][k])<1e-12)return null;
-  [M[p],M[k]]=[M[k],M[p]];
-  for(let i=k+1;i<n;i++){
-   const a=M[i][k]/M[k][k];for(let j=k;j<=n;j++)M[i][j]-=a*M[k][j];
-  }
- }
- const x=Array(n).fill(0);for(let i=n-1;i>=0;i--){let a=M[i][n];for(let j=i+1;j<n;j++)a-=M[i][j]*x[j];x[i]=a/M[i][i];}
- return x.every(Number.isFinite)?x:null;
 }

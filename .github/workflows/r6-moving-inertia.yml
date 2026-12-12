@@ -39,3 +39,31 @@ jobs:
         run: TRANSPORT=paths AWD_ONLY=1 DT=.001 node test/r6-moving-17-carcass.mjs
       - name: Moving rim support and two-dimensional material flow
         run: node test/r6-patch-material-flow.mjs
+  simultaneous:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Impacts, equilibrium, free flight and root comparison
+        run: node test/r6-moving-17-implicit.mjs
+      - name: Coupled time refinement and banked stress
+        run: |
+          node test/r6-moving-17-refinement.mjs time
+          node test/r6-moving-17-refinement.mjs stress
+  resolution:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [space, joint]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Moving patch space and joint refinement
+        run: node test/r6-moving-17-refinement.mjs ${{ matrix.mode }}
