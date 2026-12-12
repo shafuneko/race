@@ -17,3 +17,7 @@ jobs:
         run: node test/r6-frozen-3d-coupling.mjs
       - name: Affine 15-velocity implicit normal contact audit
         run: node test/r6-affine-3d-coupling.mjs
+      - name: Independent normal contact no-root counterexamples
+        run: node test/r6-normal-state-contact.mjs
+      - name: State-bearing normal contact in original affine suite
+        run: node test/r6-affine-3d-coupling.mjs stateKV

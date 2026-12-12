@@ -20,12 +20,14 @@ function make(bank,steer){
  for(let i=0;i<4;i++){const a=wheels[i],G=[0,-mu*g,0],M=cross(a.center,G);for(let j=0;j<3;j++){external[j]+=G[j];external[3+j]+=M[j];}external[6+i]+=dot(a.axis,G);}
  return {sys,external};
 }
+const normalLaw=process.argv[2]||'clip';assert.ok(['clip','stateKV'].includes(normalLaw));
+const initialize=s=>normalLaw==='stateKV'?{...s,normalDeflection:s.depth.map(d=>Math.max(0,d))}:s;
 const params=()=>Array.from({length:4},(_,i)=>({tireK:kt,tireC:1800,springK:k,springC:2500,rest,mu:i===1?.6:1.1}));
 let cases=0,steps=0,maxEnergy=0,maxResidual=0,maxFriction=0,maxIter=0,maxStatic=0,maxLoad=0,airborne=0,recontact=0;
 const noLinks=drivetrainLinks({gear:0,split:0,clutch:0,center:0,front:0,rear:0,brakes:[0,0,0,0]});
 {
- const {sys,external}=make(0,0),parameters=params(),state={v:Array(15).fill(0),depth:Array(4).fill(dEq),travel:Array(4).fill(sEq)};
- const o=coupledAffineStep(sys,state,{dt:.001,parameters,torque:[0,0,0,0,0],links:noLinks,external});
+ const {sys,external}=make(0,0),parameters=params(),state=initialize({v:Array(15).fill(0),depth:Array(4).fill(dEq),travel:Array(4).fill(sEq)});
+ const o=coupledAffineStep(sys,state,{dt:.001,parameters,torque:[0,0,0,0,0],links:noLinks,external,normalLaw});
  maxStatic=Math.hypot(...o.v);assert.ok(maxStatic<1e-9);assert.ok(o.loads.every(N=>Math.abs(N-(mass+4*mu)*g/4)<1e-7));cases++;
 }
 for(const dt of [.0005,.001,.002])for(const bank of [0,.1])for(const scenario of ['landing','driveBrake','rollUnload']){
@@ -36,16 +38,23 @@ for(const dt of [.0005,.001,.002])for(const bank of [0,.1])for(const scenario of
  if(scenario==='rollUnload'){v[3]=.3;v[5]=.5;v[6]=.25;}
  let state={v,depth:Array(4).fill(scenario==='landing'?-.015:dEq),travel:Array(4).fill(sEq)};
  if(scenario==='rollUnload')state.depth[0]=-.01;
+ state=initialize(state);
  const initial=affineStorage(sys,state,parameters);let work=0,loss=0,wasAir=state.depth.map(d=>d<=0),peak=0;
  for(let i=0;i<Math.round(.12/dt);i++){
   const t=i*dt,drive=scenario==='driveBrake',torque=[drive?(t<.06?140:-40):0,0,0,0,0];
   const links=drive?drivetrainLinks({gear:6,split:.4,clutch:300,center:100,front:80,rear:100,brakes:t>.08?[400,400,650,650]:[0,0,0,0]}):noLinks;
-  const old=affineStorage(sys,state,parameters),o=coupledAffineStep(sys,state,{dt,parameters,torque,links,external});
+  const old=affineStorage(sys,state,parameters),o=coupledAffineStep(sys,state,{dt,parameters,torque,links,external,normalLaw});
   for(let j=0;j<4;j++){
    const p=parameters[j],a=sys.contacts[j],q=o.tire[j],N=o.loads[j],vn=dot(a.n,mul(a.full,o.v));
    assert.ok(N>=0&&q.normalLoss>=-1e-9&&q.springLoss>=0);
    assert.ok(Math.abs(o.depth[j]-(state.depth[j]-dt*vn))<1e-12);
-   assert.ok(Math.abs(N-(o.depth[j]>0?Math.max(0,p.tireK*o.depth[j]-p.tireC*vn):0))<1e-8);
+   if(normalLaw==='clip')assert.ok(Math.abs(N-(o.depth[j]>0?Math.max(0,p.tireK*o.depth[j]-p.tireC*vn):0))<1e-8);
+   else {
+    const d0=state.normalDeflection[j],d=o.normalDeflection[j],rate=(d-d0)/dt;
+    assert.ok(d>=Math.max(0,o.depth[j])-1e-12&&Math.abs(N-(p.tireK*d+p.tireC*rate))<1e-8);
+    const balance=.5*p.tireK*(d*d-d0*d0)+dt*q.normalLoss+q.normalNumerical+q.normalGapWork+dt*N*vn;
+    assert.ok(Math.abs(balance)<1e-8&&q.normalNumerical>=0&&q.normalGapWork>=-1e-9);
+   }
    assert.ok(Math.hypot(q.fx,q.fy)<=p.mu*N+1e-6);
    if(N===0){assert.equal(Math.hypot(q.fx,q.fy),0);airborne++;}else if(wasAir[j])recontact++;
    wasAir[j]=N===0;peak=Math.max(peak,N);
@@ -62,5 +71,5 @@ for(const dt of [.0005,.001,.002])for(const bank of [0,.1])for(const scenario of
  console.log(JSON.stringify({case:'affine3DRun',dt,bank,scenario,peak,finalLoads:state.loads}));
 }
 assert.ok(airborne>0&&recontact>0);
-console.log(JSON.stringify({case:'affine15',cases,steps,maxEnergy,maxResidual,maxFriction,maxIter,maxStatic,maxLoad,airborne,recontact}));
+console.log(JSON.stringify({case:'affine15',normalLaw,cases,steps,maxEnergy,maxResidual,maxFriction,maxIter,maxStatic,maxLoad,airborne,recontact}));
 console.log('PASS affine 15 velocity coupling with implicit compliant normal loads');
