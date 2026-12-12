@@ -17,3 +17,5 @@ jobs:
         run: node test/r6-moving-15-inertia.mjs
       - name: Thin disk support and moving normal contact
         run: node test/r6-moving-disk-normal.mjs
+      - name: Moving upright and steering inertial reference
+        run: node test/r6-moving-17-upright.mjs
