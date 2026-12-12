@@ -25,3 +25,7 @@ jobs:
         run: node test/r6-moving-17-shaft-impulse.mjs
       - name: Moving history patch and shaft implicit impulse
         run: node test/r6-moving-17-history-impulse.mjs
+      - name: Carcass analytical limits
+        run: node test/r6-moving-patch-carcass-local.mjs
+      - name: Coupled moving carcass and shaft impulse
+        run: node test/r6-moving-17-carcass.mjs

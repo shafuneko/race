@@ -24,7 +24,7 @@ export function patchRows(p,wheel,normal){
  }
  return {rows,fwd,lat,axle,angularJ:rotor.J,R:wheel.radius};
 }
-export function advancePatch(p,h,geometry,v,load,dt){
+export function advancePatch(p,h,geometry,v,load,dt,carcassRate=[0,0]){
  if(!Number.isFinite(load)||load<0||!Number.isFinite(dt)||dt<=0)throw Error('invalid patch step');
  const {nx,ny,n,kx,ky}=p,{rows,fwd,lat,axle,angularJ,R}=geometry;
  const tread=R*dot(axle,mul(angularJ,v)),c=dt*Math.abs(tread)*nx/p.length,he=dt/(1+c);
@@ -32,7 +32,7 @@ export function advancePatch(p,h,geometry,v,load,dt){
  for(let j=0;j<ny;j++){
   let ux=0,uy=0,uz=1;
   for(let l=0;l<nx;l++){
-   const i=j*nx+(tread<0?nx-1-l:l),r=rows[i],sx=-dot(r.x,v),sy=-dot(r.y,v);
+   const i=j*nx+(tread<0?nx-1-l:l),r=rows[i],sx=-dot(r.x,v)-carcassRate[0],sy=-dot(r.y,v)-carcassRate[1];
    const tx=(h.x[i]+dt*kx*sx+c*ux)/(1+c),ty=(h.y[i]+dt*ky*sy+c*uy)/(1+c),az=(h.z[i]+c*uz)/(1+c);
    const cap=p.mu*load*p.p[i]*(p.ratio+(1-p.ratio)*az);
    let x=tx,y=ty;
