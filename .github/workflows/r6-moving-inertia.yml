@@ -21,3 +21,5 @@ jobs:
         run: node test/r6-moving-17-upright.mjs
       - name: Moving distributed tangent traction and twist audit
         run: node test/r6-moving-patch-traction.mjs
+      - name: Moving drivetrain full mass impulse and split integration
+        run: node test/r6-moving-17-shaft-impulse.mjs
