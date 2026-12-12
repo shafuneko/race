@@ -32,3 +32,24 @@ Four coupled runs, 128 steps, ±8 m/s, 8×3, 1 ms, flat with one substep and .08
 ## Stability is still a separate issue
 
 Linearization about positive scalar sliding with A=B(1−r)/(Kτ) gives trace −2(1+A g'(s)) and determinant one in units t*. For s=.125 m/s a small activation disturbance decays at B=4800 N but grows at B=15000 N. Predicted real parts −195.2 and +240 per second. With 128/256/512/1024 steps over 5 ms a 1e-6 perturbation approached the independently calculated response. At high load the maximum normalized error fell from .1650 to .02143. This is a continuous instability of this candidate, even though the instantaneous equations have unique rates. Review transient tests with controlled normal loads, shear rate steps, reversals and recovery before choosing a constitutive law. Do not ship this candidate on the strength of the pulse test.
+
+## Follow-up — a coarse step hides a growing mode at nominal wheel load
+
+Run `node test/r6-sliding-stability.mjs`. This screen samples **constant local pressures** equal to cell means of the face interpolant. The wheel load is 3188.25 N (1300 kg at 9.81 m/s² shared equally). With imposed lateral sliding at s=v₀/√3, use K=1e6 N/m and no transport. This is slip at a prescribed load, not a parked vehicle at rest.
+
+Let T=τ/2, β=B(1−r)|g′(s)|/(Kτ)−1. The continuous growth rate for |β|<1 is β/T. Local critical B=7698.004 N. The 8×3, 16×3 and 16×8 mean pressures have no samples above the boundary. At 32×16, 8/512 are above it, rising to 36/2048 and 160/8192 in the two finer screens. For the 32×16 maximum B=7837.105 N the continuous rate is **+7.228 per second**. The two stages avoid the old instantaneous ambiguity, yet the old critical slope appears in the stability boundary. This happens at a much lower B than the original 15000 N pulse example.
+
+There is an additional temporal effect. Write a=1−exp(−h/T) and b=a² B(1−r)|g′(s)|/(K h). In coordinates (w,z), the implemented one-step Jacobian on the positive sliding surface has rows (1−a+b, −b) and (a, 1−a). Trace 2(1−a)+b, determinant (1−a)²+b. For complex conjugate multipliers, the log-amplitude rate is log(det)/(2h). The sign changes with the numerical step.
+
+| h ms | Predicted rate per second | Direct perturbation per second |
+|---:|---:|---:|
+| 4 | −20.11488 | −20.11488 |
+| 2 | −6.66516 | −6.66516 |
+| 1 | +1.29494 | +1.29494 |
+| .5 | +4.83121 | +4.83122 |
+| .125 | +6.79177 | +6.79177 |
+| .03125 | +7.13148 | +7.13148 |
+
+The test differentiates the integrated 80 ms flow by symmetric perturbations of w and z on the yield surface. Two perturbation magnitudes (1e−6 and 5e−7), eight step sizes, 40800 material updates. The maximum absolute difference between the measured area-based growth rate and the analytical discrete prediction was 3.95e−5 per second. The observed decay at 2 ms is a **false indication of stability** for this law. Do not choose dt to suppress the mode.
+
+This is a constitutive test, not a prediction that a rolling tire will oscillate. Finite residence, pressure gradients, changing slip direction and coupling can alter growth. Independent review and controlled measurements of the direct rate response, weakening and recovery are needed before selecting the material law.

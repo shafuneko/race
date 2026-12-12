@@ -68,3 +68,16 @@ The review's rolled 0.62 m, −1 m/s, .12 rad initial state already has two load
 | −8 | .5 ms | 68 / 64 | 1271.922 | 1273.431 |
 
 Both estimates include plastic work and suspension, normal and carcass damping. Both exclude release, numerical remap and outflow. Only shaft quadrature differs. The endpoint definition from the audit changes by .692% and .683%, above .5%. The discrete work based on mean slip changes by .177% and .0703%. Passing the latter comparison does not certify the physical split. The macro steps are not uniformly the accepted steps. The constitutive instability, repeated remap losses, changing footprint, objective transport and real-world measurements remain open. Independent review of the contact secant, shaft sign transitions and work partition is needed before any adoption.
+
+## Longer observation window
+
+Run `node test/r6-moving-17-gradient.mjs long` locally. This optional diagnostic extends the free x case to 12 s at 5 ms on 8×3. In 2400 steps the maximum instantaneous energy deviation was 3.31e−10 J, P drift 3.20e−12 N s and L drift 1.01e−9 N m s. The driven case uses the original flat 8×3 synthetic vehicle, +8 m/s, torque split .4 and the same commands as drive. The switch occurs at .4 s in an .8 s trajectory. The actual accepted counts differ from the nominal counts because of the shaft work test.
+
+| dt ms | Accepted / requested | End estimate J | Mean work J | Plastic J | Remap and limiter J |
+|---:|---:|---:|---:|---:|---:|
+| 4 | 205 / 200 | 30723.86 | 30818.52 | 13837.92 | 6.85 |
+| 2 | 401 / 400 | 30614.44 | 30661.35 | 13598.31 | 8.94 |
+| 1 | 802 / 800 | 30412.36 | 30435.48 | 13230.85 | 22.68 |
+| .5 | 1600 / 1600 | 30303.74 | 30315.19 | 13054.07 | 36.45 |
+
+The cumulative energy residual is at most 2.42e−9 J. Nevertheless the 4 versus .5 ms differences are **1.386%** on end-slip estimates, **1.660%** using mean-slip work, and **6.005%** on the plastic component. Neither estimate passes .5% over this longer interval. The absolute mean-work differences on successive refinements are 157.16, 225.88 and 120.29 J. There is no established convergence order. These trajectories use the original split lateral transport and fixed-grid reconstruction with face pressure. The persistent one-row comparison is not coupled here. The growing remap term accounts for only a fraction of the change in plastic work. Separating feedback through speed, steering, normal load and activation from constitutive and integration errors requires further tests at prescribed and coupled slips.

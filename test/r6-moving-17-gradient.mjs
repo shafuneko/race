@@ -227,6 +227,29 @@ if(mode==='landing'){
   assert.deepEqual([q,links,T],before);
   patches[0].right[0]*=.9;
   assert.throws(()=>step({}),/face pressure/);
+}else if(mode==='long'){
+  // Keep the original geometry, materials, normal loads and torque split.
+  // Only the observation horizon and time of the drive/brake switch change.
+  const f=free(example(8,8,3));
+  f.y.fill(0,18,35);
+  f.y.fill(.02,21,24);f.y[21]=1.5;
+  for(let i=0;i<4;i++)f.y[7+i]=f.p.wheels[i].rest;
+  const spin=trajectory(f,.005,12,unforced);
+  out({case:'longFlight',steps:spin.steps,P:spin.P,L:spin.L,dE:spin.dE,energy:spin.energy});
+  assert.ok(spin.P<1e-7&&spin.L<1e-7&&spin.energy<.01);
+  const runs=[];
+  for(const dt of [.004,.002,.001,.0005]){
+    const t=trajectory(example(8),dt,.8,time=>inputs(8,.4,time>=.4));
+    runs.push(t);
+    out({case:'longDrive',dt,N:t.N,steps:t.steps,velocity:t.y.slice(18,21),energy:t.energy,
+      endEstimate:t.endEstimate,meanWork:t.meanWork,terms:t.terms});
+  }
+  const fine=runs.at(-1);
+  for(const key of ['endEstimate','meanWork']){
+    const change=Math.abs(runs[0][key]/fine[key]-1);
+    const successive=runs.slice(1).map((t,j)=>Math.abs(t[key]-runs[j][key]));
+    out({case:'longSensitivity',key,successive,change,withinHalfPercent:change<.005});
+  }
 }else if(mode==='stress'){
   for(const speed of [-45,-.01,0,.01,45])for(const split of [0,.4,1])for(const dt of [.001,.004,.008]){
     const f=example(speed),bank=split===.4?.08:-.06;

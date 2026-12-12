@@ -81,6 +81,8 @@ jobs:
         run: node test/r6-weakening-screen.mjs
       - name: Two-stage memory, pulse sensitivity and linear stability
         run: node test/r6-brush-memory.mjs
+      - name: Detect false stability of the two-stage sliding map
+        run: node test/r6-sliding-stability.mjs
       - name: Continuous pressure, passive reconstruction and parabolic reference
         run: node test/r6-brush-faces.mjs
       - name: Persistent quadrature and independent weakening trajectories
