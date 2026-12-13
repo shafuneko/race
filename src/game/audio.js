@@ -42,7 +42,7 @@ export class CarAudio {
       const split = ctx.createChannelSplitter(mech ? 5 : 2);
       node.connect(split);
       this.camLP = ctx.createBiquadFilter(); this.camLP.type = 'lowpass'; this.camLP.frequency.value = 18000; this.camLP.Q.value = 0.5;
-      this.receiverSpec = null;
+      this.receiverSpec = null; this.receiverExterior = false;
       if (mech) {
         const stereo = ctx.createChannelMerger(2);
         split.connect(stereo, 0, 0); split.connect(stereo, 1, 1); stereo.connect(this.conv);
@@ -354,8 +354,13 @@ export class CarAudio {
       P('rpm').setTargetAtTime(rpm * dop, t, 0.012);
       if (this.receiver) {
         const nearBumper = L.nearBumper === true, cabin = mechanismCabinListener(car.spec, onb, nearBumper);
+        const exterior = cabin ? null : L.exterior;
+        if (exterior || this.receiverExterior) {
+          this.receiver.applyExteriorPosition(exterior, t);
+          this.receiverExterior = !!exterior;
+        }
         this.receiver.applyInletPosition(
-          L.inletM, L.tailM, t, cabin && this.inletBuild === 'tuned-blocked-return', nearBumper);
+          L.inletM, L.tailM, t, cabin && this.inletBuild === 'tuned-blocked-return', nearBumper, exterior);
         if (this.receiverSpec !== car.spec || this.receiverOnboard !== cabin) {
           this.receiver.apply(cabinTransfer(car.spec, cabin), t);
           this.receiverSpec = car.spec; this.receiverOnboard = cabin;

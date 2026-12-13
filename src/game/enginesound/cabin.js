@@ -65,8 +65,9 @@ export function connectCabinTransfer(ctx, tail, dry, out, inlet = null, isg = nu
   const dryLP = ctx.createBiquadFilter(); dryLP.type = 'lowpass'; dryLP.Q.value = 0.45;
   const dryCabG = ctx.createGain();
   const mode = ctx.createBiquadFilter(); mode.type = 'peaking'; mode.Q.value = 1.45;
-  tail.connect(exLP).connect(exG).connect(mode);
-  dry.connect(dryG).connect(mode);
+  const exPosition = ctx.createGain(), dryPosition = ctx.createGain();
+  tail.connect(exPosition).connect(exLP).connect(exG).connect(mode);
+  dry.connect(dryG).connect(dryPosition).connect(mode);
   dry.connect(dryLP).connect(dryCabG).connect(mode);
   // Estimate an effective ~0.42 m acoustic hose (c / 4L ≈ 205 Hz),
   // not an OEM length. A damped band stands in for the resonant membrane.
@@ -89,8 +90,13 @@ export function connectCabinTransfer(ctx, tail, dry, out, inlet = null, isg = nu
   const inletDistance = ctx.createGain();
   if (inlet) { inlet.connect(inletDistance); inletDistance.connect(dryG); inletDistance.connect(dryLP); }
   mode.connect(out);
-  function applyInletPosition(inletM, tailM, t = ctx.currentTime, tunedCockpit = false, nearBumper = false) {
-    inletDistance.gain.setTargetAtTime(inletDistanceGain(inletM, tailM, tunedCockpit, nearBumper), t, 0.08);
+  function applyInletPosition(inletM, tailM, t = ctx.currentTime, tunedCockpit = false, nearBumper = false, exterior = null) {
+    const gain = exterior ? exterior.inletReference : inletDistanceGain(inletM, tailM, tunedCockpit, nearBumper);
+    inletDistance.gain.setTargetAtTime(gain, t, 0.08);
+  }
+  function applyExteriorPosition(exterior, t = ctx.currentTime) {
+    exPosition.gain.setTargetAtTime(exterior?.tail ?? 1, t, 0.08);
+    dryPosition.gain.setTargetAtTime(exterior?.induction ?? 1, t, 0.08);
   }
   function apply(v, t = ctx.currentTime, tau = 0.15) {
     const set = (p, val) => tau ? p.setTargetAtTime(val, t, tau) : p.setValueAtTime(val, t);
@@ -100,5 +106,5 @@ export function connectCabinTransfer(ctx, tail, dry, out, inlet = null, isg = nu
     if (isgGain) set(isgGain.gain, v.m840ISG ?? 0);
   }
   apply(cabinTransfer(null, false), ctx.currentTime, 0);
-  return { exLP, exG, dryG, dryLP, dryCabG, mode, apply, applyInletPosition };
+  return { exLP, exG, dryG, dryLP, dryCabG, mode, apply, applyInletPosition, applyExteriorPosition };
 }
