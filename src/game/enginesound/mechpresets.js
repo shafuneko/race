@@ -80,14 +80,22 @@ const atLift = (dur, f) => dur / (1 - 2 * Math.asin(Math.sqrt(f)) / Math.PI);
 const CAMS = {
   // LS3: 204/211 deg @0.050", lift .551/.525", ~117 deg LSA, intake centre ~120 deg ATDC (GM cam card as quoted on corvetteforum)
   V8_CROSS: camC(120, 234 - 120, atLift(204, 0.050 / 0.551), atLift(211, 0.050 / 0.525)),
+  // Dual cams: the base events are at idle; shifts are crank degrees, not
+  // camshaft degrees. Only the FA20 limits / operating directions are from
+  // Toyota. Interior targets and M840T timing are estimates (docs/audio/mech-cam.md).
+  F4_NA: { ivo: 384, ivc: 639, evo: 98, evc: 350,
+    dualVvt: { inAdvance: 40, exRetard: 28, highInRetard: 14, highExAdvance: 10 } },
+  // Keep the previous 112/112 centre lines under medium load. No OEM map.
+  V8_FLAT_TT: { ...camC(142, 118, 250, 250),
+    dualVvt: { inAdvance: 30, exRetard: 6, highInRetard: 6, highExAdvance: 4 } },
   // the rest: class-typical estimates (full window ~ advertised duration)
   I4_NA: camC(104, 106, 266, 260), I4_TURBO: camC(110, 112, 248, 240), I6_NA: camC(106, 108, 262, 256), I6_TURBO: camC(112, 112, 236, 236),
-  V6_60: camC(110, 110, 244, 240), V8_FLAT: camC(104, 106, 272, 266), V8_FLAT_TT: camC(112, 112, 250, 250), V10: camC(104, 104, 276, 270),
-  V12: camC(106, 106, 262, 260), F6_NA: camC(104, 104, 272, 266), F4_NA: camC(110, 110, 246, 244),
+  V6_60: camC(110, 110, 244, 240), V8_FLAT: camC(104, 106, 272, 266), V10: camC(104, 104, 276, 270),
+  V12: camC(106, 106, 262, 260), F6_NA: camC(104, 104, 272, 266), F4_EJ: camC(110, 110, 246, 244),
 };
 // intake cam phaser: idle/light-load retard of the intake events [deg crank] (estimates)
-const VVT = { I4_NA: 30, I6_TURBO: 30, V8_FLAT: 35, V8_FLAT_TT: 30, V10: 35, V12: 30, F6_NA: 35, F4_NA: 30 };
-const P4 = (k) => ({ ...S[k], ...(CAMS[k] || {}), ...(VVT[k] ? { vvt: { idleRetard: VVT[k] } } : {}) });
+const VVT = { I4_NA: 30, I6_TURBO: 30, V8_FLAT: 35, V10: 35, V12: 30, F6_NA: 35, F4_EJ: 30 };
+const P4 = (k, gas = k) => ({ ...S[gas], ...(CAMS[k] || {}), ...(VVT[k] ? { vvt: { idleRetard: VVT[k] } } : {}) });
 
 const B = {};
 // stock-type mufflers; valve opening points are estimates except the LFA (opens above 3000 rpm)
@@ -284,7 +292,7 @@ B.F4_NA = () => { const b = net(); b.headers([0.62, 0.62, 0.62, 0.62], 0.04);
 B.F4_EJ = () => { const b = net(); b.headers([0.42, 0.42, 0.42, 0.42], 0.04);
   b.pipe('bR', 0.3, 0.05, 's'); b.pipe('bL', 0.95, 0.05, 's'); b.join(['h0', 'h2'], 'bR'); b.join(['h1', 'h3'], 'bL');
   b.pipe('c', 2.2, 0.057, 's'); b.join(['bR', 'bL'], 'c'); b.muffler('M', 'c', 0.15, { ...R4, first: true, rzHz: drone(4) });
-  return { ...P4('F4_NA'), name: '水平対向4（EJ20型 不等長）', topo: b.topo([[1], [2], [3], [4]]), itopo: intake(4, { rl: 0.32, rd: 0.04 }), intakeRad: IR_F, intakeLP: LP_F }; };
+  return { ...P4('F4_EJ', 'F4_NA'), name: '水平対向4（EJ20型 不等長）', topo: b.topo([[1], [2], [3], [4]]), itopo: intake(4, { rl: 0.32, rd: 0.04 }), intakeRad: IR_F, intakeLP: LP_F }; };
 // 2ローター (13B型): 2 rotors x 3 faces = 6 chambers, 1 firing per rotor per eccentric-shaft rev;
 // the 3 faces of a rotor share one peripheral exhaust port, opened abruptly by the apex seal
 const rotary = (bridge) => { const b = net(); b.headers([0.42, 0.42], 0.055);

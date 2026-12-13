@@ -129,6 +129,11 @@ export function mechWorkletMain() {
     }
   }
 
+  // Dual profiles have non-wrapping IVC and EVO well inside (0,720).
+  // Compare against the previous edge too: a moving cam can otherwise
+  // skip or repeat an event. A crank wrap cannot reach either edge in one tick.
+  const camCrossed = (prev, th, oldEdge, edge) => prev >= 0 && prev < oldEdge && th >= edge;
+
   class EngineDSP {
     constructor(sr) { this.sr = sr; this.p = null; this.s = { rpm: 900, load: 0, thr: 0, cut: 0 }; this.theta = 0; }
 
@@ -271,6 +276,22 @@ export function mechWorkletMain() {
       if (this.voices.length < 16) this.voices.push({ node, A: st, T, t: 0, type });
     }
 
+    phaseCams(v, rpmN, load, dt) {
+      // Two independent first-order actuators shared across the banks.
+      // Warm idle/light: little overlap. Mid load: earlier intake, later
+      // exhaust. High rpm AND high load: reduce overlap again. Thresholds
+      // and actuator lags are acoustic estimates, not calibration data.
+      const mid = clamp((load - 0.15) / 0.35, 0, 1);
+      const high = clamp((load - 0.65) / 0.35, 0, 1) * clamp((rpmN - 0.6) / 0.3, 0, 1);
+      const ia = v.inAdvance * mid - v.highInRetard * high;
+      const er = v.exRetard * mid - v.highExAdvance * high;
+      const p = this.p, cam = this.camLo;
+      cam.ivc += (p.ivc - ia - cam.ivc) * dt / 0.30;
+      cam.ivo = p.ivo + (cam.ivc - p.ivc);
+      cam.evo += (p.evo + er - cam.evo) * dt / 0.20;
+      cam.evc = p.evc + (cam.evo - p.evo);
+    }
+
     tick(tg) {
       const P = this.p, sr = this.sr, s = this.s, dt = 1 / sr;
       if (this.popGate > 0) this.popGate--;
@@ -347,7 +368,10 @@ export function mechWorkletMain() {
       if (P.mvalve) { const V = P.mvalve, want = (s.rpm > V.rpm || (V.thr != null && s.thr > V.thr && s.rpm > (V.minRpm ?? 0))) ? 1 : 0; this.mv += (want - this.mv) * dt / 0.25; }   // muffler bypass valve (vacuum/servo actuator)
       if (P.egcv) { const V = P.egcv; if (!this.egcvCmd && s.rpm > V.on && s.load > V.minLoad) this.egcvCmd = 1; else if (this.egcvCmd && (s.rpm < V.off || s.load < V.minLoad * 0.6)) this.egcvCmd = 0;
         this.egcv += (this.egcvCmd - this.egcv) * dt / 0.12; }
-      if (P.vvt) this.vvtOff += ((P.vvt.idleRetard * (1 - Math.min(1, s.load / 0.5))) - this.vvtOff) * dt / 0.3;   // intake cam phaser: retarded (little overlap) at light load
+      const dual = P.dualVvt, prevIvc = this.camLo.ivc, prevEvo = this.camLo.evo;
+      // Slow the hydraulic actuators at cranking speeds; stop with the shaft.
+      if (dual) this.phaseCams(dual, rpmN, s.load, dt * clamp(degPerS / 600, 0, 1));
+      else if (P.vvt) this.vvtOff += ((P.vvt.idleRetard * (1 - Math.min(1, s.load / 0.5))) - this.vvtOff) * dt / 0.3;   // intake cam phaser: retarded (little overlap) at light load
       for (const pp of this.dynPipes) {
         if (pp.dyn === 'thr') { pp.A = pp.A0 * (0.02 + 0.98 * Math.pow(s.thr, 1.5)); pp.g = 0.08 + 0.92 * Math.sqrt(s.thr); }   // throttle plate = constriction; a nearly shut plate chokes the pulses
         else if (pp.dyn === 'mv') { pp.A = pp.A0 * (0.01 + 0.99 * this.mv); pp.g = Math.exp(-0.05 * pp.L) * (0.05 + 0.95 * this.mv); }
@@ -369,7 +393,7 @@ export function mechWorkletMain() {
         { const w = pres(g) * (V - cy.lastV); g.E -= w; cy.work = (cy.work || 0) + w; this.Wt += w; } g.V = V; cy.lastV = V;
         const crossed = (a) => cy.prevTh >= 0 && (cy.prevTh < th ? (cy.prevTh < a && th >= a) : (cy.prevTh < a || th >= a));
         const io = this.vvtOff;
-        if (crossed((cy.ci.ivc + io) % cyc)) cy.mTrap = g.m;
+        if (dual ? camCrossed(cy.prevTh, th, prevIvc, cy.ci.ivc) : crossed((cy.ci.ivc + io) % cyc)) cy.mTrap = g.m;
         if (crossed(sparkAt)) {
           const dfco = ovOn;
           let burn = s.cut > 0.5 ? 0 : 1, retard = 0;
@@ -401,7 +425,8 @@ export function mechWorkletMain() {
           const mRun = this.man.p * (P.runnerVol ?? 4e-4) / (R * 330);
           if (dmi < 0) { const b = -dmi * cy.mb / Math.max(1e-9, m0); cy.mb = Math.max(0, cy.mb - b); cy.rb = Math.min(mRun, (cy.rb || 0) + b); }
           else if (dmi > 0 && cy.rb > 0) { const b = Math.min(cy.rb, dmi * cy.rb / mRun); cy.rb -= b; cy.mb += b; } } }
-        if (crossed(cy.ce.evo) && cy.unb > 0 && this.heat > 0.05) {
+        // Afterfire eligibility and the blowdown area below use the same phased EVO.
+        if (cy.unb > 0 && this.heat > 0.05 && (dual ? camCrossed(cy.prevTh, th, prevEvo, cy.ce.evo) : crossed(cy.ce.evo))) {
           const pA = O.rate * cy.unb * this.heat * (s.cut > 0.5 ? 0.035 : 0.13) * (0.4 + rpmN);
           if (rnd() < pA) {
             const w = O.crack + O.bang + O.soft || 1, r = rnd() * w, type = r < O.crack ? 0 : r < O.crack + O.bang ? 1 : 2;
