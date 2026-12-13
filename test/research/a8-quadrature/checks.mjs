@@ -22,18 +22,24 @@ function manufactured(values){
 
 export function checks(){
   const variants=Object.values(jobs()).flat();
-  const ids=new Set();
+  const ids=new Set(),kink={};
   for(const v of variants){
     assert.ok(!ids.has(v.id));ids.add(v.id);
     const {patches,h}=initial(8,v),y=h[0].Y.map(z=>2*z/patches[0].width);
     assert.equal(y.length,v.points);
     assert.notEqual(h[0].x,h[1].x);
+    // Non-smooth witness, not a material law. This pressure-weighted hinge
+    // has exact mean 1/8 under uniform y in [-1,1].
+    if(['transverse-16x12','equal4-16x12'].includes(v.id)){
+      kink[v.id]=y.reduce((sum,u)=>sum+Math.max(0,u)*(1-u*u),0)/y.length-1/8;
+    }
     const degree={grid:1,transverse:3,interlaced:3,stretch:3,equal4:5,discrepancy:1}[v.layout];
     for(let i=0;i<=degree;i++){
       const moment=y.reduce((a,b)=>a+b**i,0)/y.length;
       assert.ok(Math.abs(moment-(i%2?0:1/(i+1)))<1e-13,v.id+' y^'+i);
     }
   }
+  assert.ok(Math.abs(kink['transverse-16x12'])<1e-13&&kink['equal4-16x12']<0);
   const r=manufactured([[[2,1,1],[1,-2,-1]],[[1,-1,-1]]]);
   const a=manufactured([[[3,3,4],[1,-3,-1]],[[1,-3,-1]]]);
   const same=compare(r,r),shift=compare(a,r);
@@ -83,5 +89,5 @@ export function checks(){
   assert.throws(()=>reference(bytes,'0'.repeat(64),commit,tree),/SHA-256/);
   assert.throws(()=>reference(bytes,hash,tree,tree),/commit/);
   assert.throws(()=>reference(bytes,hash,commit,commit),/tree/);
-  return {variants:ids.size,rejected:bad.length+4,checks:'moments, self, known bias, cancellation, small/zero denominators, missing J, incompatible references'};
+  return {variants:ids.size,kink,rejected:bad.length+4,checks:'moments, self, known bias, cancellation, small/zero denominators, missing J, incompatible references'};
 }
