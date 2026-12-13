@@ -49,7 +49,13 @@ function groundMaterial(detail, stripes) {
         float n1 = rrFbm(wp / 48.0), n2 = rrFbm(wp / 11.0 + 7.0), n3 = rrNoise(wp / 2.3), n0 = rrFbm(wp / 160.0 + 3.0);
         float grass = smoothstep(1.12, 1.31, vColor.g / max(vColor.r, 0.01));
         float gravel = (1.0 - grass) * smoothstep(1.10, 1.29, vColor.r / max(vColor.b, 0.01));
-        float g = (closeDetail.r - ${detail.userData.mean.toFixed(3)}) * 0.55 * (1.0 - smoothstep(13.0, 70.0, camD)) + (mottling.r - ${detail.userData.mean.toFixed(3)}) * 0.21 * (1.0 - smoothstep(50.0, 220.0, camD));
+        // Near grass needs the original blade contrast and a faint broken
+        // second scale; the other atlas channels must not wash it out.
+        float grassMean = ${detail.userData.mean.toFixed(3)};
+        float fineBlades = closeDetail.r / grassMean - 1.0;
+        float grassClumps = mottling.r / grassMean - 1.0;
+        float g = 1.16 * fineBlades * (1.0 - smoothstep(16.0, 82.0, camD))
+                 + 0.49 * grassClumps * (1.0 - smoothstep(25.0, 140.0, camD));
         float stones = (closeDetail.g - 0.54) * 0.72 * (1.0 - smoothstep(12.0, 65.0, camD)) + (mottling.g - 0.54) * 0.64 * (1.0 - smoothstep(40.0, 120.0, camD));
         float grit = (closeDetail.b - 0.51) * 0.25 * (1.0 - smoothstep(11.0, 58.0, camD));
         float det = 1.0 + mix(mix(grit, stones, gravel), g, grass);
@@ -67,7 +73,7 @@ function groundMaterial(detail, stripes) {
       { float dd = abs(vStripeU) * 4.0; float w = fwidth(dd);
         float st = smoothstep(0.5 - w / 6.4, 0.5 + w / 6.4, abs(fract(dd / 6.4) - 0.5) * 2.0);
         float grassS = step(vColor.r * 1.2, vColor.g);
-        diffuseColor.rgb *= mix(1.0, mix(0.93, 1.07, st), grassS); }` : '');
+        diffuseColor.rgb *= mix(1.0, mix(0.981, 1.019, st), grassS); }` : '');
   };
   mat.customProgramCacheKey = () => 'ground' + (stripes ? 's' : '');
   return mat;
