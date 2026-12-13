@@ -596,7 +596,7 @@ const ui = createUI({
   deleteRecords: () => { delete store.bests[curCode()]; if (store.splits) delete store.splits[curCode()]; history = history.filter((h) => (h.code || 'FR') !== curCode()); store.history = history; saveStore(store); bestGhost = null; bestReplayX = null; world.timing.best = null; },
   toTitle: () => { clearRace(); started = false; if (!CITY) world.respawn(track.layout.spawnS); resetRun(); },
   startRace, quitRace: () => quitRace(), isRacing: () => !!raceMode, raceResult,
-  course: () => ({ id: settings.course, name: LAY.name, jp: LAY.jp, length: CITY ? 0 : track.length, tag: courseInfo(settings.course).tag }),
+  course: () => ({ id: settings.course, name: LAY.name, jp: LAY.jp, length: CITY ? 0 : track.raceLength, tag: courseInfo(settings.course).tag }),
   courseList: () => [...COURSE_ORDER.map((id) => ({ id, name: LAYOUTS[id].name, jp: LAYOUTS[id].jp, length: coursePreview(id).length, desc: courseInfo(id).desc, real: !!LAYOUTS[id].real }))],
   city: CITY, cityIndex: null,
   cityPos: () => (CITY ? { x: car.pos.x, z: car.pos.z, yaw: Math.atan2(car.fwd.x, car.fwd.z) } : null),
