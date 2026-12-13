@@ -24,7 +24,7 @@ export function load(stem){
   return {log,receipt};
 }
 
-export function baseline(log,data){
+export function baseline(log,data,control){
   const b=data.results.find(r=>r.original);
   assert.equal(data.hash,log.meta.inputSha256);
   assert.equal(data.mode,'aligned');
@@ -34,7 +34,16 @@ export function baseline(log,data){
   assert.equal(b.visits,log.totals.segments);
   assert.deepEqual(b.impulse,log.totals.I);
   for(let i=0;i<4;i++)assert.deepEqual(b.series[i],log.frames.map(f=>f.wheels[i].I));
-  return {P:b.plastic,I:b.impulse,segments:b.visits,matchedYawIntervals:4*data.steps};
+  // Last entry is a known 12x8 diagnostic control, not a solution.
+  const c=data.results.at(-1);
+  assert.ok(c.layout==='grid'&&c.nx===12&&c.ny===8&&c.offset==='nominal');
+  assert.equal(c.plastic,control.totals.P);
+  assert.deepEqual(c.impulse,control.totals.I);
+  const {trace,force}=compare(log,control,false);
+  const checks={yawL1:trace.absolute-b.momentError,forceL1:force.absolute-b.forceError,
+    forceScale:force.denominator-b.forceScale};
+  assert.ok(Object.values(checks).every(d=>Math.abs(d)<1e-9),'base impulse cross-check');
+  return {P:b.plastic,I:b.impulse,segments:b.visits,matchedYawIntervals:4*data.steps,checks};
 }
 
 function ledger({frames,totals,settings},rec){
@@ -79,7 +88,7 @@ export function audit(directory,target,baselineFile,speed,jobs){
     runs[v.id]={code:receipt.code,rawSha256:receipt.rawSha256,
       settingsSha256:log.settingsSha256,settings:log.settings,totals:log.totals,ledger:ledger(log,source.rec)};
   }
-  const original=baseline(read('grid-16x6').log,JSON.parse(readFileSync(baselineFile)));
+  const original=baseline(read('grid-16x6').log,JSON.parse(readFileSync(baselineFile)),read('grid-12x8').log);
   function pair(axis,left,right){
     const a=read(left).log,b=read(right).log;
     if(axis==='common clock')for(const [k,f] of a.frames.entries()){
