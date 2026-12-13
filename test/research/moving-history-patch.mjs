@@ -6,27 +6,32 @@ import {dot,cross,mul,transposeMul} from './suspension-jacobian.mjs';
 import {add,scale} from './suspension-dynamics-3d.mjs';
 import {advanceLinearSubsteps,linearEnergy} from './brush-linear-remap.mjs';
 import {facePressure} from './brush-faces.mjs';
+import {materialPositions,materialTrial} from './brush-material.mjs';
 import {advancePaths} from './brush-paths.mjs';
 import {returnMultiplier} from './brush-return-fast.mjs';
 const Z=n=>Array(n).fill(0);
 export function brushPatch({length=.15,width=.19,nx=16,ny=3,Cx=90000,Cy=75000,ratio=.75,v0=.25,tau=.005,mu=1.1,transport='upwind',substeps=1,weakening='lagged',pressure='cell'}={}){
  if(![length,width,Cx,Cy,v0,tau].every(x=>Number.isFinite(x)&&x>0)||![nx,ny].every(x=>Number.isInteger(x)&&x>0)||!Number.isFinite(mu)||mu<0||!Number.isFinite(ratio)||ratio<=0||ratio>1)throw Error('invalid history patch');
- if(!['upwind','linearRemap','paths','movingPaths'].includes(transport)||!Number.isInteger(substeps)||substeps<1||(transport==='upwind'&&substeps!==1))throw Error('invalid transport');
- if(!['lagged','cascade'].includes(weakening)||(weakening==='cascade'&&!['paths','movingPaths'].includes(transport)))throw Error('invalid weakening');
- if(!['cell','faces'].includes(pressure)||(pressure==='faces'&&weakening!=='cascade'))throw Error('invalid pressure law');
+ if(!['upwind','linearRemap','paths','movingPaths','material'].includes(transport)||!Number.isInteger(substeps)||substeps<1||(transport==='upwind'&&substeps!==1))throw Error('invalid transport');
+ if(transport==='material'){
+  if(pressure!=='parabolic'||nx<2||ny<2||!(weakening==='cascade'||weakening==='none'&&ratio===1))
+   throw Error('invalid persistent material model');
+ }else if(!['lagged','cascade'].includes(weakening)||(weakening==='cascade'&&!['paths','movingPaths'].includes(transport)))throw Error('invalid weakening');
+ if(transport!=='material'&&!['cell','faces'].includes(pressure)||(pressure==='faces'&&weakening!=='cascade'))throw Error('invalid pressure law');
  const n=nx*ny,p=[],kx=2*Cx/length,ky=2*Cy/length;
  if(pressure==='faces'){
   const {left,right,mean}=facePressure(nx,ny);
   return {length,width,nx,ny,n,kx,ky,ratio,v0,tau,mu,transport,substeps,weakening,pressure,left,right,p:mean};
  }
  for(let j=0;j<ny;j++)for(let i=0;i<nx;i++){const t=(i+.5)/nx,u=(j+.5)/ny;p.push(36*t*(1-t)*u*(1-u));}
- const sum=p.reduce((s,x)=>s+x,0);return {length,width,nx,ny,n,kx,ky,ratio,v0,tau,mu,transport,substeps,weakening,p:p.map(x=>n*x/sum)};
+ const sum=p.reduce((s,x)=>s+x,0);return {length,width,nx,ny,n,kx,ky,ratio,v0,tau,mu,transport,substeps,weakening,pressure,p:p.map(x=>n*x/sum)};
 }
 const hasSlopes=p=>['linearRemap','paths','movingPaths'].includes(p.transport);
-export function freshHistory(p){return {x:Z(p.n),y:Z(p.n),z:Array(p.n).fill(1),...(p.weakening==='cascade'?{w:Array(p.n).fill(1)}:{}),...(hasSlopes(p)?{bx:Z(p.n),by:Z(p.n)}:{})};}
+export function freshHistory(p){return {...(p.transport==='material'?materialPositions(p):{}),x:Z(p.n),y:Z(p.n),z:Array(p.n).fill(1),...(p.weakening==='cascade'||p.transport==='material'?{w:Array(p.n).fill(1)}:{}),...(hasSlopes(p)?{bx:Z(p.n),by:Z(p.n)}:{})};}
 export function historyEnergy(p,h){if(hasSlopes(p))return linearEnergy(p,h);return h.x.reduce((s,x,i)=>s+.5*(x*x/p.kx+h.y[i]**2/p.ky)/p.n,0);}
 export function patchRows(p,wheel,normal){
  const {contact,axle,rotor}=wheel,t=cross(axle,normal),fwd=scale(t,1/Math.hypot(...t)),lat=cross(normal,fwd),rows=[];
+ if(p.transport==='material')return {J:contact.J,fwd,lat,axle,angularJ:rotor.J,R:wheel.radius,d0:contact.d0,d1:contact.d1};
  for(let j=0;j<p.ny;j++)for(let i=0;i<p.nx;i++){
   const r=add(scale(fwd,p.length*(.5-(i+.5)/p.nx)),scale(lat,p.width*((j+.5)/p.ny-.5)));
   const J=contact.J.map(a=>a.slice());
@@ -37,6 +42,7 @@ export function patchRows(p,wheel,normal){
 }
 export function advancePatch(p,h,geometry,v,load,dt,carcassRate=[0,0]){
  if(!Number.isFinite(load)||load<0||!Number.isFinite(dt)||dt<=0)throw Error('invalid patch step');
+ if(p.transport==='material')return materialTrial(p,h,geometry,v,load,dt)(carcassRate);
  if(p.transport==='paths'||p.transport==='movingPaths')return advanceLinearSubsteps(p,h,geometry,v,load,dt,carcassRate,advancePaths);
  if(p.transport==='linearRemap')return advanceLinearSubsteps(p,h,geometry,v,load,dt,carcassRate);
  const {nx,ny,n,kx,ky}=p,{rows,fwd,lat,axle,angularJ,R}=geometry;

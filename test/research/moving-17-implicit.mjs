@@ -33,17 +33,24 @@ export function validateImplicit17(p,y,patches,histories,links,dt,torque){
        ![w.k,w.c,w.hcAlpha].every(x=>Number.isFinite(x)&&x>=0)||
        ![w.camber,w.gain,w.rest].every(Number.isFinite))throw Error('invalid wheel');
     vector(w.guide,3,'guide');vector(w.base,3,'base');
-    if(!['upwind','linearRemap','paths','movingPaths'].includes(b.transport)||
+    if(!['upwind','linearRemap','paths','movingPaths','material'].includes(b.transport)||
        ![b.nx,b.ny,b.substeps].every(k=>Number.isInteger(k)&&k>0)||b.n!==b.nx*b.ny||
        (b.transport==='upwind'&&b.substeps!==1)||
        ![b.length,b.width,b.kx,b.ky,b.tau,b.v0,b.ratio].every(positive)||
        b.ratio>1||!Number.isFinite(b.mu)||b.mu<0)throw Error('invalid patch law');
     vector(b.p,b.n,'pressure',{nonnegative:true});
     if(Math.abs(b.p.reduce((x,y)=>x+y,0)/b.n-1)>1e-10)throw Error('invalid pressure normalization');
-    for(const key of b.transport==='upwind'?['x','y','z']:['x','y','z','bx','by'])vector(h[key],b.n,'brush '+key);
+    const material=b.transport==='material';
+    for(const key of material||b.transport==='upwind'?['x','y','z']:['x','y','z','bx','by'])vector(h[key],b.n,'brush '+key);
     if(h.z.some(x=>x<0||x>1+1e-12))throw Error('invalid weakening history');
-    if(!['lagged','cascade'].includes(b.weakening??'lagged'))throw Error('invalid weakening');
-    if(!['cell','faces'].includes(b.pressure??'cell'))throw Error('invalid pressure model');
+    if(material){
+      if(b.nx<2||b.ny<2||b.pressure!=='parabolic'||!(b.weakening==='cascade'||b.weakening==='none'&&b.ratio===1))
+        throw Error('invalid material model');
+      vector(h.X,b.n,'material X');vector(h.Y,b.n,'material Y');
+      if(h.X.some(x=>Math.abs(x)>b.length/2)||h.Y.some(y=>Math.abs(y)>b.width/2))
+        throw Error('invalid material position');
+    }else if(!['lagged','cascade'].includes(b.weakening??'lagged'))throw Error('invalid weakening');
+    if(!material&&!['cell','faces'].includes(b.pressure??'cell'))throw Error('invalid pressure model');
     if(b.pressure==='faces'){
       if(b.weakening!=='cascade'||b.nx<2)throw Error('invalid face pressure');
       vector(b.left,b.n,'left pressure',{nonnegative:true});vector(b.right,b.n,'right pressure',{nonnegative:true});
@@ -52,8 +59,8 @@ export function validateImplicit17(p,y,patches,histories,links,dt,torque){
            ((j+1)%b.nx===0&&b.right[j]!==0))throw Error('inconsistent face pressure');
       }
     }
-    if(b.weakening==='cascade'){
-      if(!['paths','movingPaths'].includes(b.transport))throw Error('invalid memory transport');
+    if(material||b.weakening==='cascade'){
+      if(!['paths','movingPaths','material'].includes(b.transport))throw Error('invalid memory transport');
       vector(h.w,b.n,'activation history');
       if(h.w.some(w=>w<0||w>1+1e-12))throw Error('invalid activation history');
     }

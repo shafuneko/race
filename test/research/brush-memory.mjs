@@ -37,7 +37,7 @@ export function memorySegment(p,ox,oy,z,w,sx,sy,base,T,endBase=base,depth=0){
   const {kx,ky,ratio,tau,v0}=p,blend=-Math.expm1(-2*T/tau);
   // Lie update of the triangular state law. The endpoint capacity and
   // the stored z use the SAME value. w affects the next derivative.
-  const z1=z+blend*(w-z);
+  const fixed=p.weakening==='none',z1=fixed?1:z+blend*(w-z);
   const D=base*(ratio+(1-ratio)*z),cap=endBase*(ratio+(1-ratio)*z1);
   const [ax,ay]=projectStress(p,ox,oy,D);
   // Zero-duration release at a load jump has no assigned heat source.
@@ -49,7 +49,7 @@ export function memorySegment(p,ox,oy,z,w,sx,sy,base,T,endBase=base,depth=0){
   const [x,y]=slide?projectStress(p,tx,ty,cap):[tx,ty];
   const px=(tx-x)/kx,py=(ty-y)/ky;
   const vp=Math.hypot(px,py)/T,target=1/(1+(vp/v0)**2);
-  if(p.pressure==='faces'){
+  if(p.pressure==='faces'||p.pressure==='parabolic'){
     // Chord through the sliding tail. Integrating its affine stress
     // exactly and using the same mean in plastic work gives the discrete
     // chain rule for quadratic storage. Collinear sliding is exact for
@@ -63,10 +63,10 @@ export function memorySegment(p,ox,oy,z,w,sx,sy,base,T,endBase=base,depth=0){
       return {...b,ix:a.ix+b.ix,iy:a.iy+b.iy,release:a.release+b.release,plastic:a.plastic+b.plastic};
     }
     const fx=(ex+x)/2,fy=(ey+y)/2;
-    return {x,y,z:z1,w:w+blend*(target-w),cap,release,temporal:0,plastic:fx*px+fy*py,
+    return {x,y,z:z1,w:fixed?1:w+blend*(target-w),cap,release,temporal:0,plastic:fx*px+fy*py,
       ix:T*(e*(ax+ex)/2+(1-e)*fx),iy:T*(e*(ay+ey)/2+(1-e)*fy)};
   }
   const ix=T*(e*(ax+ex)/2+(1-e)*x),iy=T*(e*(ay+ey)/2+(1-e)*y);
-  return {x,y,z:z1,w:w+blend*(target-w),cap,ix,iy,release,
+  return {x,y,z:z1,w:fixed?1:w+blend*(target-w),cap,ix,iy,release,
     plastic:x*px+y*py,temporal:U(p,x-ex,y-ey)};
 }

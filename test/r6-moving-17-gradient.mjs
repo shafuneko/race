@@ -65,6 +65,7 @@ function trajectory(f,dt,T,control,observe=()=>{}){
   let {y,h}=f;
   const start=measure(p,y,patches,h),N=Math.round(T/dt),terms={};
   let prev=start,peak=0,postPeak=0,elapsed=0,steps=0,energy=0,P=0,L=0;
+  let secantPeak=0,pressureReturn=0,alignedPeak=0,visits=0;
   const sample=y=>Math.max(...uprightGeometry(p,y).wheels.map(w=>w.contact.N));
   const initial=sample(y);
   peak=initial;
@@ -85,14 +86,20 @@ function trajectory(f,dt,T,control,observe=()=>{}){
       for(const [k,x] of Object.entries({...o.terms,shaftQuadrature:o.shaftQuadrature}))
         terms[k]=(terms[k]??0)+x;
       peak=Math.max(peak,sample(y));
+      secantPeak=Math.max(secantPeak,...o.wheels.map(w=>w.contact.N));
+      for(const t of o.tire){
+        pressureReturn+=t.pressureReturn??0;
+        visits+=t.count??0;
+      }
       observe(elapsed,y);
     }
     postPeak=Math.max(postPeak,sample(y));
+    if((j+1)*dt>=.001)alignedPeak=Math.max(alignedPeak,sample(y));
   }
   check(stats,'duration',elapsed-T,1e-12);
   check(stats,'cumulative',energy,1e-6);
   const endEstimate=terms.suspensionDamping+terms.normalDamping+terms.carcassDamping+terms.shaftEnd+terms.plastic;
-  return {y,dt,N,steps,initial,peak,postPeak,P,L,energy,dE:prev.E-start.E,
+  return {y,dt,N,steps,initial,peak,postPeak,alignedPeak,secantPeak,pressureReturn,visits,P,L,energy,dE:prev.E-start.E,
     endEstimate,meanWork:endEstimate+terms.shaftQuadrature,terms};
 }
 const unforced=()=>({links:[],torque:zeros(7)});
@@ -111,9 +118,13 @@ if(mode==='landing'){
       y[1]=height;y[19]=vy;y[5]=Math.sin(roll/2);y[6]=Math.cos(roll/2);
       const depth=uprightGeometry(f.p,y).wheels.map(w=>w.contact.depth);
       if(name!=='preloaded')assert.ok(Math.max(...depth)<0);
-      const {N,steps,initial,peak,postPeak,energy}=trajectory(f,dt,.12,()=>inputs(8,.4,false));
-      peaks.push(peak);
-      out({name,height,dt,N,steps,initial,peak,postPeak,energy});
+      const {N,steps,initial,peak,postPeak,alignedPeak,secantPeak,energy}=trajectory(f,dt,.12,()=>inputs(8,.4,false));
+      // Compare the same physical observation window on both grids.
+      // Exclude the initial preload. Never substitute a secant load.
+      if(name==='preloaded')assert.ok(initial>postPeak&&postPeak>=alignedPeak);
+      else assert.ok(initial===0&&postPeak>0);
+      peaks.push(name==='preloaded'?alignedPeak:postPeak);
+      out({name,height,dt,N,steps,initial,peak,postPeak,alignedPeak,secantPeak,energy});
     }
     assert.ok(peaks.at(-1)>0&&Math.abs(peaks.at(-2)/peaks.at(-1)-1)<.02);
   }
@@ -227,6 +238,34 @@ if(mode==='landing'){
   assert.deepEqual([q,links,T],before);
   patches[0].right[0]*=.9;
   assert.throws(()=>step({}),/face pressure/);
+}else if(mode==='material'||mode==='constant'||mode==='material-space'){
+  const law=mode==='constant'?'none':'cascade';
+  const run=(speed,nx,ny,dt,substeps,T)=>{
+    const f=fixture(speed,nx,ny,law,'parabolic',{transport:'material',ratio:law==='none'?1:.75,substeps});
+    const a=trajectory(f,dt,T,t=>inputs(speed,.4,t>=T/2));
+    const {N,steps,visits,pressureReturn,terms,energy,meanWork}=a;
+    assert.ok(terms.upwind===0&&terms.outflow===0&&terms.temporal===0&&terms.release===0);
+    assert.ok(terms.plastic>0&&pressureReturn>=0&&pressureReturn<=terms.plastic);
+    out({mode,speed,nx,ny,dt,substeps,T,N,steps,visits,velocity:a.y.slice(18,21),
+      energy,meanWork,plastic:terms.plastic,pressureReturn,shaftQuadrature:terms.shaftQuadrature});
+    return a;
+  };
+  if(mode==='material-space'){
+    for(const speed of [8,-8])for(const [nx,ny] of [[8,3],[16,6],[32,12]]){
+      run(speed,nx,ny,.001,4,.032);
+      run(speed,nx,ny,.008/nx,4,.032);
+    }
+  }else{
+    const m=Number(process.argv[3]??2);
+    assert.ok(Number.isSafeInteger(m)&&m>0);
+    const runs=[8,4,2,1].map(k=>run(8,8,3,.0005*k,k*m,.8));
+    for(const key of ['plastic','meanWork']){
+      const values=runs.map(a=>key==='plastic'?a.terms.plastic:a.meanWork);
+      const change=Math.abs(values[0]/values.at(-1)-1);
+      out({mode,key,change,successive:values.slice(1).map((v,i)=>v-values[i])});
+      assert.ok(change<.005);
+    }
+  }
 }else if(mode==='long'){
   // Keep the original geometry, materials, normal loads and torque split.
   // Only the observation horizon and time of the drive/brake switch change.

@@ -89,6 +89,7 @@ jobs:
         run: |
           node test/r6-material-row.mjs
           node test/r6-material-load.mjs
+          node test/r6-brush-material.mjs
           node test/r6-memory-transport.mjs
       - name: Coupled continuous pressure refinement
         run: node test/r6-moving-17-refinement.mjs time faces
@@ -98,7 +99,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mode: [smooth, mechanics, drive, landing, stress]
+        mode: [smooth, mechanics, drive, landing, stress, long, material, constant, material-space]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4

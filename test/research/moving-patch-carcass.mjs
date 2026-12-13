@@ -1,5 +1,6 @@
 // Uniform two-axis carcass translation, co-rotating patch frame.
 // End-step brush force = K*q1+C*u, q1=q0+dt*u. No torsional carcass mode.
+import {materialTrial} from './brush-material.mjs';
 import {advancePatch,historyEnergy} from './moving-history-patch.mjs';
 import {dot} from './suspension-jacobian.mjs';
 export function carcassPatch(p,{Kx=180000,Ky=140000,Cx=5000,Cy=5000}={}){
@@ -14,8 +15,9 @@ export function advanceCarcass(p,h,g,v,load,dt,midpoint=false){
  if(!p.carcass)return advancePatch(p,h,g,v,load,dt);
  const {K,C}=p.carcass;
  if(![...(h.q??[]),...(h.u??[])].every(Number.isFinite)||h.q?.length!==2||h.u?.length!==2)throw Error('invalid carcass history');
+ const prepared=p.transport==='material'?materialTrial(p,h,g,v,load,dt):null;
  const evalAt=u=>{
-  const b=advancePatch(p,h,g,v,load,dt,u),f=[dot(b.F,g.fwd),dot(b.F,g.lat)],q=h.q.map((x,i)=>x+dt*u[i]);
+  const b=prepared?prepared(u):advancePatch(p,h,g,v,load,dt,u),f=[dot(b.F,g.fwd),dot(b.F,g.lat)],q=h.q.map((x,i)=>x+dt*u[i]);
   const r=f.map((x,i)=>x-K[i]*(midpoint?(q[i]+h.q[i])/2:q[i])-C[i]*u[i]);return {b,u,q,f,r,norm:Math.hypot(...r)};
  };
  let a=evalAt(h.u),evaluations=1;
