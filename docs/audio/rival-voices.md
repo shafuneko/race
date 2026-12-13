@@ -32,3 +32,20 @@ worklet fallback, player synthesis, and replay logic are not given new
 mechanical behavior. This is a kinematic tonal approximation at the
 present displayed location, not delayed simulation of multiple rival sound
 fields. Existing replay is a solo lap and records no rival histories.
+
+## Slot reassignment
+
+Each of the same three lightweight slots fades its outgoing owner for 10 ms
+before setting the new owner's two oscillator pitches, filter and pan at
+zero output. It stays silent another 12 ms to let the reused filter settle,
+then resumes the existing gain smoothing at the new source's target. The
+oscillators stay alive; neither their audio phase nor the filter's stored
+samples are force-cleared. Nothing is interpolated across different audible
+owners, and the other two slots do not duck.
+
+The nearest-three selection still defines eligible owners. Active eligible
+owners keep their slots before future reservations. A returning old owner
+can cancel a pending handoff without a hard volume step. Replacements
+within an unfinished fade use the same deadline. Pause or exit cancels
+unheard pending pitch and gain changes. This does not introduce a physical
+intake/exhaust split, occlusion, or a separate vehicle sound model.

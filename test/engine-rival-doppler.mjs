@@ -26,7 +26,8 @@ assert.equal(data.sample([w(id,NaN)],z(0),2.3,1).length,0);
 assert.equal(data.sample([w(id,261)],z(0),2.4,1).length,0);
 
 const a=new CarAudio();
-const param=()=>({value:0,target:null,setTargetAtTime(v){this.target=v;}});
+const param=()=>({value:0,target:null,setTargetAtTime(v){this.target=v;},
+  setValueAtTime(v){this.target=v;},linearRampToValueAtTime(v){this.target=v;},cancelScheduledValues(){}});
 const node=()=>({Q:param(),frequency:param(),pan:param(),gain:param(),start(){},connect(n){return n;}});
 a.ctx={currentTime:0,createOscillator:node,createGain:node,createBiquadFilter:node,createStereoPanner:node};
 a.master=node();
@@ -37,12 +38,14 @@ const voice=id=>a.oppV.find(v=>v.id===id);
 const vp=voice(p),vq=voice(q),vs=voice(s);
 equal(vp.o1.frequency.target,180);
 const oldLP=vq.lp.frequency.target;
+a.ctx.currentTime=.1;
 a.opps([w(u,40),w(s,30),w(q,18),w(p,22)],c,right,.1,0);
 assert.equal(voice(p),vp);assert.equal(voice(q),vq);assert.equal(voice(s),vs);
 equal(vq.o1.frequency.target,180*C/(C-70));
 const d=18, expectedLP=(300+180*(1.2+2.2*.5))/(1+d/120);
 equal(vq.lp.frequency.target,expectedLP);assert.notEqual(oldLP,expectedLP);
 equal(vp.o1.frequency.target,180*C/(C+20));
+a.ctx.currentTime=.2;
 a.opps([w(p,24),w(q,21),w(s,35),w(u,10)],c,right,.2,0);
 assert.equal(voice(u),vs);assert.equal(voice(p),vp);assert.equal(voice(q),vq);
 assert.equal(voice(s),undefined);equal(voice(u).o1.frequency.target,180); // range-entry teleport

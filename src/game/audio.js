@@ -5,6 +5,7 @@ import { mechWorkletMain } from './enginesound/mech.js';
 import { MECH } from './enginesound/mechpresets.js';
 import { connectTvPropagation, makeTvReplayClockGuard, tvPathCapGain } from './enginesound/tv-propagation.js';
 import { makeRivalObservations } from './enginesound/rivals.js';
+import { assignRivalVoices, rivalVoiceControl } from './enginesound/rival-voice.js';
 import { engineAudioCut, makeReplayCutOutput } from './enginesound/replay-cut.js';
 import { audioPeakTorque, engineAudioLoad } from './enginesound/replay-source.js';
 import { cabinTransfer, connectCabinTransfer, mechanismCabinListener } from './enginesound/cabin.js';
@@ -338,33 +339,32 @@ export class CarAudio {
         o1.connect(lp); o2.connect(g2).connect(lp); lp.connect(g);
         if (pan) g.connect(pan).connect(this.master); else g.connect(this.master);
         o1.start(); o2.start();
-        this.oppV.push({ o1, o2, lp, g, pan, id: null });
+        const slot={o1,o2,lp,g,pan,id:null};
+        slot.control=rivalVoiceControl(slot);
+        this.oppV.push(slot);
       }
     }
     const near=this.rivalObservations.sample(list,cam,wallTime,cameraKey,listenerEpoch,transport);
-    const ids=new Set(near.map(n=>n.car.id));
-    // A nearest-three swap need not swap two already active oscillator
-    // voices. Reassign only departed slots, keeping stable source history.
-    for (const V of this.oppV) if (!ids.has(V.id)) V.id=null;
+    assignRivalVoices(this.oppV,near,t);
     for (const {car:c,d:range,doppler} of near) {
-      const V=this.oppV.find(v=>v.id===c.id) || this.oppV.find(v=>v.id===null);
-      V.id=c.id;
+      const V=this.oppV.find(v=>v.id===c.id);
       const dx = c.pos.x - cam.x, dz = c.pos.z - cam.z, d = Math.max(1, range);
       const rpm = Math.max(800, Math.min(11000, c.rpm || 1000)), cyl = c.cyl || 6;
       const emitted = rpm / 60 * cyl / 2, heard=emitted*doppler;
-      V.o1.frequency.setTargetAtTime(heard, t, 0.03); V.o2.frequency.setTargetAtTime(heard * 0.5 * 1.004, t, 0.03);
       const thr = Math.max(0, Math.min(1, c.thr || 0));
-      V.lp.frequency.setTargetAtTime(Math.min(9000, 300 + emitted * (1.2 + 2.2 * thr)) / (1 + d / 120), t, 0.05);
-      const vol = (0.05 + 0.1 * thr) / (1 + d / 9) * (this.muted ? 0 : 1);
-      V.g.gain.setTargetAtTime(vol, t, 0.05);
-      if (V.pan) V.pan.pan.setTargetAtTime(Math.max(-0.9, Math.min(0.9, (dx * right.x + dz * right.z) / d)), t, 0.05);
+      V.control.update(c.id,{
+        primary:heard,secondary:heard * 0.5 * 1.004,
+        cutoff:Math.min(9000,300 + emitted * (1.2 + 2.2 * thr)) / (1 + d / 120),
+        level:(0.05 + 0.1 * thr) / (1 + d / 9) * (this.muted ? 0 : 1),
+        pan:Math.max(-0.9,Math.min(0.9,(dx * right.x + dz * right.z) / d)),
+      },t);
     }
-    for (const V of this.oppV) if (V.id===null) V.g.gain.setTargetAtTime(0, t, 0.1);
+    for (const V of this.oppV) if (V.id===null) V.control.release(t);
   }
   oppsOff(leaveRace = false) {
     this.rivalObservations?.reset();
     if (this.oppV) for (const V of this.oppV) {
-      V.g.gain.setTargetAtTime(0, this.ctx.currentTime, 0.05);
+      V.control.release(this.ctx.currentTime,leaveRace,.05);
       if (leaveRace) V.id=null;
     }
   }
