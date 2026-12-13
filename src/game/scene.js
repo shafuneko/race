@@ -778,7 +778,7 @@ export function buildWorld(scene, track, quality) {
   // Fictional layouts keep their hand-placed spots (s 40..460, pits left). Real circuits are built from the
   // straight at the start line (= the real pit straight; on Suzuka the line sits at the end of a bend, so look
   // a little past it), with the pit building on the side the real pit lane is on (pipeline/courses/pits.json).
-  const PIT_SIDE = { suzuka: -1, fuji: -1, motegi: -1, sugo: -1 };   // +1 left, -1 right of the driving direction (from pits.json)
+  const PIT_SIDE = { suzuka: -1, suzuka_east: -1, fuji: -1, motegi: -1, sugo: -1 };   // +1 left, -1 right of the driving direction (from pits.json)
   // a building footprint (local x +-hw, z from z0 to z1, rotated by yaw) must not reach any part of the road
   const clearOfRoad = (x, z, yaw, hw, z0, z1) => {
     const c = Math.cos(yaw), sn = Math.sin(yaw);
