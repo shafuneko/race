@@ -327,7 +327,10 @@ function medalFor(t) { for (const [name, mt] of medalSet) if (t <= mt) return na
 function applyLayout() {
   if (raceMode) clearRace();
   if (!CARS[settings.car]) settings.car = DEFAULT_CAR;
+  const previousSound = car.spec?.sound;
   car.setSpec(buildSpec(settings.engine, settings.drive, store.setups[curCode()] || null, settings.motor, settings.car));
+  // Garage can change the engine while paused; resolve before resuming.
+  if (car.spec?.sound !== previousSound) prepareEngineAudio();
   car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
   buildViews();
   loadBest();

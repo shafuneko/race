@@ -420,7 +420,7 @@ export function createUI(ctx) {
     if (key === 'line') ctx.buildLineMesh();
     if (key === 'post') ctx.setupPost();
     if (key === 'quality') { location.reload(); return; }
-    if (key === 'style' || key === 'wheelMode') { renderSettings(); return; }
+    if (key === 'style' || key === 'wheelMode' || key === 'engineSynth') { renderSettings(); return; }
     for (const s of b.parentElement.children) s.classList.toggle('on', s === b);
   });
 

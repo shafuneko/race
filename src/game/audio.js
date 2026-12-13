@@ -21,7 +21,14 @@ export class CarAudio {
   // engine node + its exhaust chain. Rebuilt by the watchdog if it ever goes silent or non-finite.
   _buildSim(ctx) {
     {
-      if (this.sim) { try { this.sim.disconnect(); this.simGain.disconnect(); } catch (e) { /* already gone */ } }
+      if (this.sim) {
+        // Disconnection alone doesn't retire an active zero-input worklet.
+        this.sim.port.postMessage({ type: 'stop' });
+        this.sim.port.onmessage = null;
+        this.sim.onprocessorerror = null;
+        this.sim.disconnect();
+        this.simGain.disconnect();
+      }
       const mech = this.mech = this.synth !== 'classic' && !!this._mechOK;
       const node = mech ? new AudioWorkletNode(ctx, 'engine-mech', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [5], processorOptions: { div: this.synth === 'lite' ? 2 : 1 } })
         : new AudioWorkletNode(ctx, 'engine-sim', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });

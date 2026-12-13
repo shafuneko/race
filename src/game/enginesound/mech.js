@@ -693,9 +693,11 @@ export function mechWorkletMain() {
           const m = e.data;
           if (m.type === 'preset') this.dsp.setPreset(m.p);
           else if (m.type === 'pop') this.dsp.pop(m.s);
+          else if (m.type === 'stop') this.stopped = true;
         };
       }
       process(inputs, outputs, params) {
+        if (this.stopped) return false;
         const out = outputs[0], o0 = out[0], o1 = out[1], o2 = out[2], o3 = out[3], o4 = out[4];
         if (!this.dsp.p) { for (const c of out) c.fill(0); return true; }
         const tg = { rpm: params.rpm[0], load: params.load[0], thr: params.throttle[0], cut: params.cut[0], boost: params.boost[0] };

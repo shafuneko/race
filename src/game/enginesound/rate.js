@@ -5,6 +5,6 @@ export function resolveEngineAudioMode(choice, sound, touch, logicalCores) {
   const lowCore = Number.isFinite(logicalCores) && logicalCores > 0 && logicalCores <= 4;
   // The exact full worklet repeatedly exceeded a 128-frame deadline here.
   // Treat these larger cylinder-network families conservatively, even on PCs.
-  const heavy = sound === 'V8_FLAT_TT' || sound === 'V10';
+  const heavy = sound === 'V8_FLAT_TT' || sound === 'V10' || sound === 'V12';
   return touch || lowCore || heavy ? 'lite' : 'mech';
 }

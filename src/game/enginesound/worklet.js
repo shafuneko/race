@@ -327,9 +327,11 @@ export function engineWorkletMain() {
           const m = e.data;
           if (m.type === 'preset') this.dsp.setPreset(m.p);
           else if (m.type === 'pop') this.dsp.pop(m.s);
+          else if (m.type === 'stop') this.stopped = true;
         };
       }
       process(inputs, outputs, params) {
+        if (this.stopped) return false;
         const o0 = outputs[0][0], o1 = outputs[0][1];
         if (!this.dsp.p) { o0.fill(0); if (o1) o1.fill(0); return true; }
         const tg = { rpm: params.rpm[0], load: params.load[0], thr: params.throttle[0], cut: params.cut[0], ext: params.ext[0], boost: params.boost[0] };
