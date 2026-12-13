@@ -418,10 +418,14 @@ export function mechWorkletMain() {
           const Aeff = 0.7 * (n.At * gt + n.Awg * (tc ? tc.wg : 0)), a = 0.5 * rU / (Aeff * Aeff), Zd = rD * cD / n.down.p.A, pd2 = 2 * pin(n.down);
           let Y = 0, S = 0; for (const pe of n.ups) { const y = pe.p.A / (rU * cU); Y += y; S += 2 * pin(pe) * y; }
           const K = 1.4 * pBack / n.Vv * dt;
-          const qo = (pv) => { const C = pv - pd2; return 2 * C / (Zd + Math.sqrt(Zd * Zd + 4 * a * Math.abs(C))); };
-          let lo = n.pv - 2e5, hi = n.pv + 2e5;
-          const gt2 = (m) => m - n.pv - K * (S - Y * m - qo(m));
-          n.pv = root(gt2, lo, hi, gt2(lo), gt2(hi), 0.02); n.q = qo(n.pv);
+          // Eliminate the volute pressure: pv = (pv_old + K*S - K*q) / (1 + K*Y).
+          // Inserting it in pv - 2*p_in = Zd*q + a*q*abs(q) gives a signed
+          // quadratic for q. Its rationalized root avoids cancellation near zero
+          // and replaces an iterative solve at every audio sample and every scroll.
+          const D = 1 + K * Y, drive = (n.pv + K * S) / D;
+          const B = Zd + K / D, C = drive - pd2;
+          n.q = 2 * C / (B + Math.sqrt(B * B + 4 * a * Math.abs(C)));
+          n.pv = drive - K * n.q / D;
           for (const pe of n.ups) send(pe, n.pv - pin(pe));
           send(n.down, pd2 + Zd * n.q - pin(n.down) + n.inj);
         } else if (n.t === 'closed') {
