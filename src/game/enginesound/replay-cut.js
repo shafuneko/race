@@ -1,7 +1,21 @@
-// Preserve only the binary cut command already dispatched by the live
-// synthesis front end. Do not infer it from RPM/throttle or from blips.
+import { engineShiftCut } from './live-cut.js';
+
+// The cut tape records the gearbox and limiter's modeled decisions on the
+// lap's physics clock, not the bits which happened to reach live audio.
+export function engineCutFlags(car) {
+  return (car.limiterCut ? 1 : 0) | (engineShiftCut(car) ? 2 : 0);
+}
 export function engineAudioCut(car) {
-  return car.limiterCut || (car.shiftTimer > 0 && car.shiftTarget > car.gear) ? 1 : 0;
+  return +(engineCutFlags(car) !== 0);
+}
+
+// The in-step automatic shift and limiter decisions apply at the start of
+// that physics tick. The gear ratio change commits at the end of the tick.
+// A source reset must not backdate a new state's cut into its predecessor.
+export function captureReplayCutStep(events, begin, end, before, after, sameSource) {
+  const during = sameSource ? (before & 2) | after : before;
+  captureCutTransition(events, begin, +(during !== 0));
+  captureCutTransition(events, end, +(after !== 0));
 }
 
 export function captureCutTransition(events, time, cut) {

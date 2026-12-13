@@ -8,7 +8,7 @@ import { barrierCameraPan } from './enginesound/barrier-camera.js';
 import { exteriorSourceGains, hasExteriorSources } from './enginesound/exterior.js';
 import { recordedSourceDelay } from './enginesound/tv-propagation.js';
 import { checkReplayBoost, recordedReplayBoost, readReplayBoost, replayBoostAt, checkReplayCuts, recordedReplayCuts, readReplayCuts, writeReplayStore, audioPeakTorque, engineAudioLoad, checkReplayLoad, recordedReplayLoad, readReplayLoad, replayLoadAt } from './enginesound/replay-source.js';
-import { captureCutTransition, engineAudioCut } from './enginesound/replay-cut.js';
+import { captureCutTransition, captureReplayCutStep, engineCutFlags, engineAudioCut } from './enginesound/replay-cut.js';
 import { buildWorld, buildSkyAndLights, grassTime } from './scene.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -490,6 +490,7 @@ function onEvent(e) {
   if (e.type === 'start') {
     hud.resetSectors();
     rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recNext = 0;
+    captureCutTransition(recCut, 0, engineAudioCut(car));
     if (tm.lapCount === 1) hud.message('計測開始', '', 1.2);
   } else if (e.type === 'sector') {
     hud.sector(e.k, e.time, tm.best, (store.splits || {})[curCode()]);
@@ -759,8 +760,17 @@ function frame(now) {
     const manualShiftEpoch = car.controlEpoch;
     for (let i = 0; i < n; i++) {
       controls.apply(car, DT);
+      const tm = world.timing, recordCut = !raceMode && tm.lapActive;
+      const from = tm.lapTime, lapStart = tm.lapStartT, cutEpoch = car.controlEpoch;
+      const beforeCut = recordCut ? engineCutFlags(car) : 0;
       world.step();
-      const tm = world.timing;
+      // Capture a completed tick before lap/Best/start events can replace
+      // the current tape. The ordinary per-picture live audio is unchanged.
+      if (recordCut) {
+        const sameLap = tm.lapActive && tm.lapStartT === lapStart;
+        const to = sameLap ? tm.lapTime : world.t - lapStart;
+        captureReplayCutStep(recCut, from, to, beforeCut, engineCutFlags(car), car.controlEpoch === cutEpoch);
+      }
       if (!raceMode && tm.lapActive && tm.lapTime >= recNext) {
         recNext += 1 / GHOST_HZ;
         rec.push(car.pos.x, car.pos.y, car.pos.z, car.q.x, car.q.y, car.q.z, car.q.w, car.wheels[0].steer);
@@ -872,7 +882,6 @@ function frame(now) {
       const i = world.proj.i | 0;
       (audio.listen ||= {}).barrierPan = barrierCameraPan(wallListener.side, track.lx[i], track.lz[i], f.x, f.z);
     }
-    if (!paused && !raceMode && !cityPending && world.timing.lapActive) captureCutTransition(recCut, world.timing.lapTime, engineAudioCut(car));
     audio.update(car, paused, !cityPending, DT);
   }
   updateProbe(false);
