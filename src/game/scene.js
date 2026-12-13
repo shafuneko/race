@@ -43,22 +43,31 @@ function groundMaterial(detail, stripes) {
       {
         vec2 wp = vWPos.xz;
         float camD = length(vWPos - cameraPosition);
-        float d1 = texture2D(map, wp / 1.9).r, d2 = texture2D(map, wp / 7.7 + 0.37).r;
-        float det = mix(d1 * d2 * ${(1 / (detail.userData.mean * detail.userData.mean)).toFixed(3)}, 1.0, smoothstep(40.0, 260.0, camD));
+        // Two existing texture fetches; channels describe blades, stone and fine minerals.
+        vec3 closeDetail = texture2D(map, wp / 1.9).rgb;
+        vec3 mottling = texture2D(map, wp / 7.7 + 0.37).rgb;
         float n1 = rrFbm(wp / 48.0), n2 = rrFbm(wp / 11.0 + 7.0), n3 = rrNoise(wp / 2.3), n0 = rrFbm(wp / 160.0 + 3.0);
-        float grass = step(vColor.r * 1.2, vColor.g);
-        vec3 tint = mix(vec3(1.2, 1.04, 0.72), vec3(0.8, 1.0, 0.96), smoothstep(0.25, 0.75, n1 * 0.6 + n0 * 0.4));
+        float grass = smoothstep(1.12, 1.31, vColor.g / max(vColor.r, 0.01));
+        float gravel = (1.0 - grass) * smoothstep(1.10, 1.29, vColor.r / max(vColor.b, 0.01));
+        float g = (closeDetail.r - ${detail.userData.mean.toFixed(3)}) * 0.55 * (1.0 - smoothstep(13.0, 70.0, camD)) + (mottling.r - ${detail.userData.mean.toFixed(3)}) * 0.21 * (1.0 - smoothstep(50.0, 220.0, camD));
+        float stones = (closeDetail.g - 0.54) * 0.72 * (1.0 - smoothstep(12.0, 65.0, camD)) + (mottling.g - 0.54) * 0.64 * (1.0 - smoothstep(40.0, 120.0, camD));
+        float grit = (closeDetail.b - 0.51) * 0.25 * (1.0 - smoothstep(11.0, 58.0, camD));
+        float det = 1.0 + mix(mix(grit, stones, gravel), g, grass);
+        // Dry patches blend into olive in the open, deeper green on well-kept grass.
+        float dry = smoothstep(0.32, 0.70, n1 * 0.76 + n0 * 0.24);
+        vec3 tint = mix(vec3(0.91, 1.02, 1.06), vec3(1.28, 1.02, 0.77), dry);
         tint = mix(vec3(1.0), tint, grass);
-        float bright = (0.72 + 0.5 * n2) * (0.8 + 0.4 * n0) + 0.1 * (n3 - 0.5);
-        vec3 earth = vec3(0.36, 0.30, 0.22);
-        float slope = smoothstep(0.86, 0.7, vWNrm.y) * grass;
-        vec3 base = mix(vColor.rgb * tint * bright, earth * (0.8 + 0.4 * n2), slope * 0.8);
+        float bright = 1.0 + (n2 - 0.5) * mix(0.17 + gravel * 0.20, 0.50, grass) + (n0 - 0.5) * mix(0.10, 0.27, grass)
+                           + (n3 - 0.5) * mix(0.12 + gravel * 0.10, 0.08, grass);
+        vec3 earth = vec3(0.32, 0.27, 0.19);
+        float slope = (1.0 - smoothstep(0.50, 0.84, vWNrm.y)) * grass;
+        vec3 base = mix(vColor.rgb * tint * bright, earth * (0.81 + 0.35 * n2), slope * 0.69);
         vec3 gcol = base * det * 0.56; float gl = dot(gcol, vec3(0.3, 0.59, 0.11)); diffuseColor.rgb *= mix(vec3(gl), gcol, 0.8);
       }`).replace('#include <color_fragment>', stripes ? `
       { float dd = abs(vStripeU) * 4.0; float w = fwidth(dd);
         float st = smoothstep(0.5 - w / 6.4, 0.5 + w / 6.4, abs(fract(dd / 6.4) - 0.5) * 2.0);
         float grassS = step(vColor.r * 1.2, vColor.g);
-        diffuseColor.rgb *= mix(1.0, mix(0.9, 1.1, st), grassS); }` : '');
+        diffuseColor.rgb *= mix(1.0, mix(0.93, 1.07, st), grassS); }` : '');
   };
   mat.customProgramCacheKey = () => 'ground' + (stripes ? 's' : '');
   return mat;
@@ -203,6 +212,33 @@ function makeTextures(venue = 'KIRISHIMA RING') {
       }
     }
   });
+  // Pack distinct mineral detail into the same texture. A periodically
+  // jittered stone grid gives irregular granular pieces without hard tiling.
+  {
+    const c = grassDet.image, ctx = c.getContext('2d'), w = c.width, h = c.height;
+    const id = ctx.getImageData(0, 0, w, h), d = id.data, stone = rand(1907);
+    const noise = new Float32Array(64 * 64);
+    for (let i = 0; i < noise.length; i++) noise[i] = stone();
+    const tile = (x, y) => noise[(y & 63) * 64 + (x & 63)];
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const sx = x / 8, sy = y / 8, ix = Math.floor(sx), iy = Math.floor(sy);
+      let nearest = 100, face = 0;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+        const a = ix + dx, b = iy + dy;
+        const ox = sx - a - 0.18 - 0.64 * tile(a, b);
+        const oy = sy - b - 0.18 - 0.64 * tile(a + 29, b + 17);
+        const dist = ox * ox + oy * oy * 0.81;
+        if (dist >= nearest) continue;
+        nearest = dist;
+        face = (tile(a + 13, b + 37) - 0.5) * 36 - ox * 24;
+      }
+      const p = (y * w + x) * 4;
+      const grain = (stone() - 0.5) * 33;
+      d[p + 1] = 100 + Math.max(0, 1 - nearest / 0.8) * 57 + face + grain;
+      d[p + 2] = 130 + grain * 1.2 + (tile(ix, iy) - 0.5) * 21;
+    }
+    ctx.putImageData(id, 0, 0);
+  }
   grassDet.anisotropy = 8; grassDet.colorSpace = THREE.NoColorSpace;
   const meanOf = (t) => { const c = t.image, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let a = 0; for (let i = 0; i < d.length; i += 4) a += d[i]; return a / (d.length / 4) / 255; };
   grassDet.userData.mean = meanOf(grassDet);
@@ -383,7 +419,7 @@ export function buildWorld(scene, track, quality, terrain) {
   }
 
   // ---------- runoff (grass / gravel / paved) ----------
-  const runColor = (t) => t === SURF.GRAVEL ? [0.74, 0.67, 0.53] : t === SURF.PAVED ? [0.33, 0.34, 0.36] : [0.29, 0.44, 0.17];
+  const runColor = (t) => t === SURF.GRAVEL ? [0.66, 0.59, 0.47] : t === SURF.PAVED ? [0.30, 0.31, 0.33] : [0.285, 0.435, 0.205];
   const runMat = groundMaterial(tex.grassDet, true);
   for (const side of [1, -1]) {
     const curb = side > 0 ? track.curbL : track.curbR, wall = side > 0 ? track.wallL : track.wallR, run = side > 0 ? track.runL : track.runR;
