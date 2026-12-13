@@ -7,6 +7,7 @@ import {patchRows} from './moving-history-patch.mjs';
 import {advanceCarcass,totalPatchEnergy} from './moving-patch-carcass.mjs';
 import {solveShaftMetric17} from './moving-17-shaft-impulse.mjs';
 import {implicitRoot} from './implicit-root.mjs';
+import {validateResolution} from './brush-material.mjs';
 import {vector} from './coupling-validation.mjs';
 
 const zeros=n=>Array(n).fill(0),sum=obj=>Object.values(obj).reduce((s,x)=>s+x,0);
@@ -43,6 +44,7 @@ export function validateImplicit17(p,y,patches,histories,links,dt,torque){
     const material=b.transport==='material';
     for(const key of material||b.transport==='upwind'?['x','y','z']:['x','y','z','bx','by'])vector(h[key],b.n,'brush '+key);
     if(h.z.some(x=>x<0||x>1+1e-12))throw Error('invalid weakening history');
+    if(b.resolution!==undefined)validateResolution(b,h);
     if(material){
       if(b.nx<2||b.ny<2||b.pressure!=='parabolic'||!(b.weakening==='cascade'||b.weakening==='none'&&b.ratio===1))
         throw Error('invalid material model');

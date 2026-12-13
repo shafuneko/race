@@ -6,14 +6,56 @@ import {cross,dot,mul,transposeMul} from './suspension-jacobian.mjs';
 import {add,scale} from './suspension-dynamics-3d.mjs';
 import {materialFlow} from './patch-material-flow.mjs';
 import {memorySegment} from './brush-memory.mjs';
+import {objectiveVisit} from './brush-objective.mjs';
+
+// Solver tolerances are deliberately separate from tire properties.
+// "normal" isolates the change of return mapping in the old frame.
+export function validateResolution(p,h){
+  const r=p.resolution;
+  if(!r||p.transport!=='material'||!['chord','normal','tread'].includes(r.scheme)||
+     !['grid','lattice'].includes(r.layout??'grid')||
+     !['secant','continuous'].includes(r.load??'secant')||
+     (r.scheme!=='chord'&&p.weakening!=='none')||
+     ![r.seconds,r.travel,r.angle].every(x=>Number.isFinite(x)&&x>0)||
+     r.travel>.5||r.angle>1||
+     (r.layout==='lattice'&&(!Number.isSafeInteger(p.n/4)||p.n<8)))throw Error('invalid material resolution');
+  if(h&&r.scheme==='tread'&&(h.angle?.length!==p.n||!h.angle.every(Number.isFinite)))
+    throw Error('missing material orientation');
+}
+
+// Equal-weight rank-one lattice, reflected in both axes. A low Fourier
+// mode (j,l) aliases the constant iff j+a*l=0 mod m. Maximize the shortest
+// such wave number without looking at the pressure or vehicle response.
+export function latticeGenerator(m){
+  if(!Number.isSafeInteger(m)||m<2)throw Error('invalid lattice size');
+  let best=0,generator=0;
+  for(let a=1;a<=m/2;a++){
+    let x=a,y=m;
+    while(y)[x,y]=[y,x%y];
+    if(x!==1)continue;
+    let min=m*m;
+    for(let l=1;l*l<min;l++){
+      const j=a*l%m;
+      min=Math.min(min,l*l+Math.min(j,m-j)**2);
+    }
+    if(min>best){best=min;generator=a;}
+  }
+  return generator;
+}
 
 export function materialPositions(p){
   const X=[],Y=[];
-  for(let j=0;j<p.ny;j++)for(let i=0;i<p.nx;i++){
+  if(p.resolution?.layout==='lattice'){
+    const m=p.n/4,a=latticeGenerator(m);
+    for(let i=0;i<m;i++)for(const u of [-1,1])for(const v of [-1,1]){
+      X.push(u*p.length*(i+.5)/(2*m));
+      Y.push(v*p.width*((i*a)%m+.5)/(2*m));
+    }
+  }else for(let j=0;j<p.ny;j++)for(let i=0;i<p.nx;i++){
     X.push(p.length*(.5-(i+.5)/p.nx));
     Y.push(p.width*((j+.5)/p.ny-.5));
   }
-  return {X,Y};
+  return {X,Y,...(p.resolution?.scheme==='tread'?{angle:Array(p.n).fill(0)}:{})};
 }
 
 // The interior has A*r²+B*r+C <= 0. Find the first outward crossing,
@@ -86,20 +128,50 @@ export function normalPath({d0,d1},N,count){
   return times.map(t=>({t,N:t===crossing?0:N*Math.max(0,(1-t)*d0+t*d1)/mean}));
 }
 
+// Interpolate the actual endpoint loads, retaining exactly the mean
+// impulse used by the normal equation. Contact occupies only the positive
+// depth chord. The two endpoint triangles take at most half the
+// integral. Allow the longest such ramps, with a common plateau.
+export function continuousPath(g,N,count){
+  const {d0,d1,N0,N1}=g;
+  if(![d0,d1,N0,N1,N].every(Number.isFinite)||Math.min(N0,N1,N)<0)
+    throw Error('invalid continuous loads');
+  if(N===0)return normalPath(g,N,count);
+  const from=d0<0?d0/(d0-d1):0,to=d1<0?d0/(d0-d1):1;
+  if(!(from>=0&&to>from&&to<=1&&Math.max(d0,d1)>0))throw Error('invalid contact duration');
+  const left=d0>0?N0:0,right=d1>0?N1:0;
+  const mean=N/(to-from),sum=left+right;
+  const width=sum<=2*mean ? .5 : mean/sum;
+  const level=(mean-width*sum/2)/(1-width);
+  const a=from+width*(to-from),b=width===.5?a:to-width*(to-from);
+  if(!(a>from&&b<to))throw Error('unresolved normal load ramp');
+  const times=new Set([from,a,b,to]);
+  for(let i=0;i<=count;i++)times.add(i/count);
+  const value=t=>t<from||t>to?0:t===from?left:t===to?right:
+    t<a?left+(level-left)*((t-from)/(a-from)):
+    t>b?right+(level-right)*((to-t)/(to-b)):level;
+  return [...times].sort((a,b)=>a-b).map(t=>({t,N:value(t)}));
+}
+
 // Geometry and pressure are independent of the carcass translation rate.
 // Cache only within this evaluation of the outer velocity residual.
 export function materialTrial(p,h,g,v,N,dt){
   if(!(Number.isFinite(N)&&N>=0&&Number.isFinite(dt)&&dt>0))throw Error('invalid material load');
+  if(p.resolution)validateResolution(p,h);
   const {tread,twist}=materialFlow(g,v),{n,length,width}=p;
   const normal=cross(g.fwd,g.lat),omega=dot(mul(g.angularJ,v),normal);
   const vel=mul(g.J,v),sx=-dot(vel,g.fwd),sy=-dot(vel,g.lat);
   // Resolve at least two samples per traversal and stay within one
   // tangent-half-angle chart. Extra resolution is prescribed explicitly.
+  const r=p.resolution,objective=r?.scheme==='tread',second=objective||r?.scheme==='normal';
+  const travel=r?.travel??.5,limit=r?.angle??1;
   const count=Math.max(p.substeps,Math.ceil(dt*Math.max(
-    2*(Math.abs(tread)+Math.abs(twist)*width/2)/length,
-    Math.abs(twist)*length/width,Math.abs(twist))));
+    (Math.abs(tread)+Math.abs(twist)*width/2)/(travel*length),
+    Math.abs(twist)*length/(2*travel*width),Math.abs(twist)/limit,
+    r?Math.abs(omega)/limit:0,r?1/r.seconds:0)));
   if(!Number.isSafeInteger(count))throw Error('invalid material resolution');
-  const knots=normalPath(g,N,count),plan=[];
+  const knots=r?.load==='continuous'?continuousPath(g,N,count):normalPath(g,N,count),plan=[];
+  const angle=objective?h.angle.slice():null;
   let {X,Y}=h,base=pressure(p,X,Y,knots[0].N),exits=0;
   for(let j=1;j<knots.length;j++){
     const T=dt*(knots[j].t-knots[j-1].t);
@@ -109,7 +181,10 @@ export function materialTrial(p,h,g,v,N,dt){
     const end=pressure(p,X,Y,knots[j].N);
     for(let i=0;i<n;i++){
       for(const arc of paths[i].parts){
-        plan.push({i,arc,duration:T*arc.T,start:base[i],end:arc.exit?0:end[i]});
+        const duration=T*arc.T;
+        const phi=objective?angle[i]+twist*duration/2:0;
+        plan.push({i,arc,duration,start:base[i],end:arc.exit?0:end[i],c:Math.cos(phi),s:Math.sin(phi)});
+        if(objective)angle[i]=arc.exit?0:angle[i]+twist*duration;
         if(arc.exit){base[i]=0;exits++;}
       }
     }
@@ -119,12 +194,17 @@ export function materialTrial(p,h,g,v,N,dt){
   return rate=>{
     const x=h.x.slice(),y=h.y.slice(),z=h.z.slice(),w=h.w.slice();
     let ix=0,iy=0,mz=0,plastic=0,release=0,maxCap=0,work=0;
-    for(const {i,arc,start,end,duration} of plan){
+    let spinImpulse=0;
+    for(const {i,arc,start,end,duration,c,s} of plan){
       if(duration>0){
         const vx=sx+omega*arc.y-rate[0],vy=sy-omega*arc.x-rate[1];
-        const q=memorySegment(p,x[i],y[i],z[i],w[i],vx,vy,start,duration,end);
-        ix+=q.ix;iy+=q.iy;mz+=arc.x*q.iy-arc.y*q.ix;
-        work+=vx*q.ix+vy*q.iy;
+        const q=second?objectiveVisit(p,x[i],y[i],c*vx+s*vy,c*vy-s*vx,start,duration,end,objective?omega:0):
+          memorySegment(p,x[i],y[i],z[i],w[i],vx,vy,start,duration,end);
+        const fx=c*q.ix-s*q.iy,fy=s*q.ix+c*q.iy;
+        const couple=objective?q.couple:0;
+        ix+=fx;iy+=fy;mz+=arc.x*fy-arc.y*fx+couple;
+        spinImpulse+=couple;
+        work+=vx*fx+vy*fy-omega*couple;
         plastic+=q.plastic;release+=q.release;
         maxCap=Math.max(maxCap,Math.hypot(q.x,q.y)-q.cap);
         x[i]=q.x;y[i]=q.y;w[i]=q.w;z[i]=q.z;
@@ -137,7 +217,7 @@ export function materialTrial(p,h,g,v,N,dt){
     const F=add(scale(g.fwd,ix/(n*dt)),scale(g.lat,iy/(n*dt)));
     const moment=scale(normal,mz/(n*dt));
     const Q=add(transposeMul(g.J,F),transposeMul(g.angularJ,moment));
-    const history={X,Y,x,y,z,w},energy=storage(p,history);
+    const history={X,Y,x,y,z,w,...(objective?{angle}:{})},energy=storage(p,history);
     // The return on entry to the next normal-speed chord is performed
     // at fixed total displacement on the SAME points. There is no
     // reconstruction. Count the spring drop once as mechanical plastic
@@ -146,7 +226,8 @@ export function materialTrial(p,h,g,v,N,dt){
     plastic=plastic/n+pressureReturn;work/=n;
     const balance=energy-initial+plastic-work;
     if(!Number.isFinite(balance))throw Error('invalid material balance');
-    return {history,Q,F,moment,energy,plastic,pressureReturn,release:0,work,balance,tread,maxCap,exits,count,
+    return {history,Q,F,moment,energy,plastic,pressureReturn,release:0,work,balance,tread,maxCap,exits,count:knots.length-1,
+      spinWork:-omega*spinImpulse/n,
       temporal:0,upwind:0,outflow:0,remap:0,limiter:0};
   };
 }
