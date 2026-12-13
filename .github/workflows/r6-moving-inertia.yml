@@ -21,6 +21,8 @@ jobs:
         run: |
           node test/r6-material-objectivity.mjs
           node test/r6-hidden-yield.mjs
+          node test/r6-shear-footprint.mjs
+          node test/r6-road-solutions.mjs
           node test/r6-material-solution.mjs
           node test/r6-actuator-timeline.mjs
           node test/r6-resolution-drive.mjs '{"speed":25,"fixed":true,"alignExits":true,"T":0.032,"sw":0.01548}'
@@ -35,6 +37,13 @@ jobs:
         run: |
           node test/r6-resolution-replay.mjs 25 16 8,16,32
           node test/r6-resolution-replay.mjs 25 16 8,16,32 common
+      - name: Fixed steering, recorded inputs and independent quadrature
+        run: |
+          record="$RUNNER_TEMP/record.json"
+          node test/r6-resolution-drive.mjs fixed '{"speed":25,"T":0.032,"sw":0.01548}' "$record"
+          node test/r6-fixed-replay.mjs "$record" '[{"offset":"shear"},{"layout":"discrepancy"},{"layout":"interlaced"},{}]'
+          node test/r6-frozen-road.mjs "$record" 64 > "$RUNNER_TEMP/road.json"
+          node test/r6-mixed-replay.mjs "$record" 16 2 > "$RUNNER_TEMP/mixed.json"
       - name: Independent steady inflow, component error below one percent
         run: node test/r6-material-inflow.mjs tread grid ${{ matrix.cases }} 128 48
       - name: Material time sensitivity on a fixed coarse grid

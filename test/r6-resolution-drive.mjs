@@ -1,17 +1,34 @@
 // Independent resolution controls. A completed run establishes the
 // balance checks ONLY. Use multiple runs for cross-resolution comparisons.
 import assert from 'node:assert/strict';
+import {writeFileSync} from 'node:fs';
+import {patchRows} from './research/moving-history-patch.mjs';
+import {uprightGeometry} from './research/moving-17-upright.mjs';
+import {dot} from './research/suspension-jacobian.mjs';
 import {fixture,inputs,measure} from './research/implicit-fixture.mjs';
 import {auditGradient} from './research/gradient-balance.mjs';
 import {actuatorInterval} from './research/actuator-interval.mjs';
 
+// Fixed rig for the resolution study. Keep the old positional JSON
+// invocation for the free-joint stress and historical comparisons.
+const study=process.argv[2]==='fixed';
 const cfg={speed:8,nx:8,ny:3,dt:.001,T:.8,sw:.4,fixed:false,scheme:'tread',layout:'grid',
   load:'continuous',seconds:.00025,travel:.08,angle:.1,phase:0,split:.4,probes:0,bank:0,
-  ...JSON.parse(process.argv[2]??'{}')};
+  massFactor:1,offset:'nominal',
+  ...(study?{nx:16,ny:6,fixed:true,seconds:.000125,alignExits:true}:{}),
+  ...JSON.parse(process.argv[study?3:2]??'{}')};
+if(study)assert.equal(cfg.fixed,true);
+const record=process.argv[study?4:3],rec=[];
 const {speed,nx,ny,dt,T,sw,fixed,scheme,layout,load,seconds,travel,angle,phase,split,probes,bank}=cfg;
 const law=cfg.law??(scheme==='chord'?'cascade':'none');
+if(record)assert.ok(fixed&&!phase&&scheme==='tread'&&load==='continuous'&&law==='none',
+  'recording requires the fixed tread replay fixture');
 const {p,patches,y:initial,h:seed}=fixture(speed,nx,ny,law,'parabolic',
-  {transport:'material',resolution:{scheme,layout,load,seconds,travel,angle,alignExits:cfg.alignExits},ratio:law==='none'?1:.75});
+  {transport:'material',resolution:{scheme,layout,load,seconds,travel,angle,alignExits:cfg.alignExits},
+    carcassOptions:{offset:cfg.offset},ratio:law==='none'?1:.75});
+assert.ok(Number.isFinite(cfg.massFactor)&&cfg.massFactor>0);
+p.mass*=cfg.massFactor;
+p.inertia=p.inertia.map(x=>x*cfg.massFactor);
 if(bank)p.road.n=[Math.sin(bank),Math.cos(bank),0];
 assert.ok(phase>=0&&phase<1);
 assert.equal(typeof fixed,'boolean');
@@ -44,6 +61,8 @@ assert.ok(requested>0&&Math.abs(requested*dt-T)<1e-14);
 let y=initial,h=seed,elapsed=0,plastic=0,pressureReturn=0,spinWork=0,peakReaction=0,visits=0,drift=0;
 const start=measure(p,y,patches,h);
 let prev=start;
+let previous=record?uprightGeometry(p,y).wheels:null;
+const wheels=patches.map(()=>({min:Infinity,max:-Infinity,stopped:0,reverse:0,impulse:0,absolute:0,peakOffset:0}));
 for(let j=0;j<requested;j++){
   const a=actuatorInterval(p,y,patches,h,commands,j*frame,(j+1)*frame,
     {shaftProbes:probes,accuracy:cfg.accuracy},ticks);
@@ -61,6 +80,13 @@ for(let j=0;j<requested;j++){
     stats.rejected+=result.rejected;
     for(const o of result.steps){
       prev=auditGradient(stats,p,patches,y,prev,o,torque);
+      if(record){
+        const end=uprightGeometry(p,o.state).wheels;
+        rec.push({t:elapsed,dt:o.dt,mid:o.mid,wheels:o.wheels.map((w,i)=>({
+          g:{...patchRows(patches[i],w,p.road.n),N0:previous[i].contact.N,N1:end[i].contact.N},
+          N:w.contact.N,u:o.tire[i].history.u}))});
+        previous=end;
+      }
       elapsed+=o.dt;
       y=o.state;h=o.histories;
       if(fixed){
@@ -71,6 +97,12 @@ for(let j=0;j<requested;j++){
       drift=Math.max(drift,Math.abs(prev.E-start.E+prev.loss-start.loss-prev.work+start.work));
       plastic+=o.terms.plastic;
       for(const [i,t] of o.tire.entries()){
+        const r=wheels[i],spin=y[29+i],mz=dot(p.road.n,t.moment);
+        r.min=Math.min(r.min,spin);r.max=Math.max(r.max,spin);
+        if(Math.abs(spin)<1e-9)r.stopped+=o.dt;
+        if(spin*Math.sign(speed)<-1e-9)r.reverse+=o.dt;
+        r.impulse+=mz*o.dt;r.absolute+=Math.abs(mz)*o.dt;
+        r.peakOffset=Math.max(r.peakOffset,Math.hypot(...t.history.q));
         const gap=patches[i].mu*o.wheels[i].contact.N*o.dt-t.capacityImpulse;
         capacityGap+=gap;
         peakGap=Math.max(peakGap,Math.abs(gap));
@@ -85,5 +117,6 @@ for(let j=0;j<requested;j++){
 }
 assert.ok(Math.abs(elapsed-T)<1e-12&&drift<1e-6);
 assert.equal((cfg.accuracy?2*refinement.pairs:stats.segments)+stats.rejected,stats.steps);
+if(record)writeFileSync(record,JSON.stringify({opts:cfg,law,rec,plastic}));
 console.log(JSON.stringify({cfg,law,requested,stats,refinement,visits,elapsed,plastic,pressureReturn,spinWork,peakReaction,capacityGap,peakGap,
-  drift,velocity:y.slice(18,21),steering:y.slice(16,18),engine:y[28],wheels:y.slice(29,33)}));
+  drift,velocity:y.slice(18,21),steering:y.slice(16,18),engine:y[28],wheels:y.slice(29,33),wheelHistory:wheels}));
