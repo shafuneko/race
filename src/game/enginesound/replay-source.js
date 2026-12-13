@@ -36,6 +36,44 @@ export function replayBoostAt(history, i, mix, turbo, throttle) {
     ? a+(b-a)*mix : throttle; // explicitly retain the legacy replay proxy
 }
 
+// The exact production audio load is torque relative to the base curve's
+// peak, not throttle or boost. Both the recorder and live update use this
+// definition even if the Worklet hasn't started or is muted.
+export function audioPeakTorque(spec) {
+  return spec?.torqueCurve ? Math.max(...spec.torqueCurve.map(q=>q[1])) : 400;
+}
+
+export function engineAudioLoad(torque, peak) {
+  const x=(torque || 0)/(peak || 400);
+  return Number.isFinite(x) ? Math.max(0,Math.min(1,x)) : 0;
+}
+
+const validLoad=x=>Number.isFinite(x) && x>=0 && x<=1;
+export function checkReplayLoad(history, key, pose, x) {
+  const n=frameCount(pose,x), samples=history?.samples;
+  if(!n || !key || history?.key!==key || !(samples instanceof Float32Array) || samples.length!==n) return null;
+  for(const v of samples) if(!validLoad(v)) return null;
+  return history;
+}
+
+export function recordedReplayLoad(samples, key, pose, x) {
+  const n=frameCount(pose,x);
+  if(!n || samples?.length!==n) return null;
+  return checkReplayLoad({key,samples:new Float32Array(samples)},key,pose,x);
+}
+
+export function readReplayLoad(sidecar, key, pose, x, decode) {
+  const n=frameCount(pose,x),encoded=sidecar?.data;
+  if(!n || sidecar?.key!==key || typeof encoded!=='string' || encoded.length!==4*Math.ceil(4*n/3)) return null;
+  try {return checkReplayLoad({key,samples:decode(encoded)},key,pose,x);}
+  catch {return null;}
+}
+
+export function replayLoadAt(history,i,mix) {
+  const a=history?.samples?.[i],b=history?.samples?.[i+1];
+  return validLoad(a) && validLoad(b) && Number.isFinite(mix) && mix>=0 && mix<=1 ? a+(b-a)*mix : null;
+}
+
 // v1 cut lists alternate on/off, from an initial clear cut flag. They
 // use seconds on the existing lap/pose clock, not audio samples or gear IDs.
 export function checkReplayCuts(history, key, pose, x, hz) {
@@ -75,7 +113,7 @@ function storeQuota(e) {
   return e?.name === 'QuotaExceededError' || e?.name === 'NS_ERROR_DOM_QUOTA_REACHED';
 }
 
-export function writeReplayStore(storage, key, store, optionalBoostRecord) {
+export function writeReplayStore(storage, key, store, optionalRecord) {
   const write = value => storage.setItem(key,JSON.stringify(value));
   let error;
   try { write(store); return; }
@@ -84,12 +122,12 @@ export function writeReplayStore(storage, key, store, optionalBoostRecord) {
   // Camera/source personalization and the original lap bytes aren't
   // involved. On quota only, try the just-added optional audio sidecar
   // before older optional history, even on a later ordinary settings save.
-  const optionalFields=['xb1','xc1'];
+  const optionalFields=['xb1','xc1','xl1'];
   const stamp=r=>Math.min(...optionalFields.map(k=>r[k] ? r[k].savedAt || 0 : Infinity));
   const optional=Object.entries(store.bests || {})
     .filter(([,r])=>r && optionalFields.some(k=>Object.prototype.hasOwnProperty.call(r,k)));
   optional.sort(([,a],[,b])=>{
-    const incoming=Number(b===optionalBoostRecord)-Number(a===optionalBoostRecord);
+    const incoming=Number(b===optionalRecord)-Number(a===optionalRecord);
     return incoming || (stamp(a)-stamp(b));
   });
   if (!optional.length) throw error;

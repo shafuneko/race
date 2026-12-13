@@ -6,6 +6,7 @@ import { MECH } from './enginesound/mechpresets.js';
 import { connectTvPropagation, makeTvReplayClockGuard, tvPathCapGain } from './enginesound/tv-propagation.js';
 import { makeRivalObservations } from './enginesound/rivals.js';
 import { engineAudioCut, makeReplayCutOutput } from './enginesound/replay-cut.js';
+import { audioPeakTorque, engineAudioLoad } from './enginesound/replay-source.js';
 import { cabinTransfer, connectCabinTransfer, mechanismCabinListener } from './enginesound/cabin.js';
 // Procedural car audio (WebAudio): engine (firing-order harmonics + load-dependent distortion),
 // intake, tire squeal, road/curb rumble, surface crunch, wind, impacts, gear shifts.
@@ -122,7 +123,7 @@ export class CarAudio {
     const key = (spec.sound || DEFAULT_ENGINE_SOUND) + ':' + spec.redline + ':' + (this.mech ? 'm' + idle : 'c');
     if (key === this.simKey) return;
     this.simKey = key;
-    this.peakT = spec.torqueCurve ? Math.max(...spec.torqueCurve.map((q) => q[1])) : 400;
+    this.peakT = audioPeakTorque(spec);
     if (this.mech) {   // the engine as built: gas cycle + real exhaust/intake layout (mechpresets.js)
       const mk = MECH[spec.sound] || MECH[DEFAULT_ENGINE_SOUND];
       const p = { ...mk(), redline: spec.redline, idle, levelMax: 24 };
@@ -376,7 +377,7 @@ export class CarAudio {
       this.setEngine(car.spec);
       this._watchdog(t);
       const P = this.P;
-      const load = fin((car.engineT || 0) / (this.peakT || 400), 0, 1, 0);
+      const load = car.replayLoad ?? engineAudioLoad(car.engineT,this.peakT);
       P('load').setTargetAtTime(load, t, 0.012);
       P('throttle').setTargetAtTime(fin(car.throttleEff, 0, 1, 0), t, 0.02);
       const cutParam=P('cut');
