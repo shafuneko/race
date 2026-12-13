@@ -27,7 +27,9 @@ jobs:
           node test/r6-resolution-drive.mjs '{"speed":-8,"layout":"lattice","alignExits":true,"T":0.032,"sw":0.01548}'
       - name: Scalar steady solution and common pressure knots
         if: matrix.cases == 'BDF'
-        run: node test/r6-steady-analytic.mjs
+        run: |
+          node test/r6-steady-analytic.mjs
+          node test/r6-material-quadrature.mjs
       - name: Replay fixed slip, pressure and carcass histories
         if: matrix.cases == 'HI'
         run: |

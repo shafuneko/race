@@ -7,19 +7,20 @@ import {add,scale} from './suspension-dynamics-3d.mjs';
 import {materialFlow} from './patch-material-flow.mjs';
 import {memorySegment} from './brush-memory.mjs';
 import {objectiveVisit} from './brush-objective.mjs';
+import {quadrantRule} from './material-quadrature.mjs';
 
 // Solver tolerances are deliberately separate from tire properties.
 // "normal" isolates the change of return mapping in the old frame.
 export function validateResolution(p,h){
   const r=p.resolution;
   if(!r||p.transport!=='material'||!['chord','normal','tread'].includes(r.scheme)||
-     !['grid','lattice'].includes(r.layout??'grid')||
+     !['grid','lattice','discrepancy'].includes(r.layout??'grid')||
      !['secant','continuous'].includes(r.load??'secant')||
      (r.alignExits!==undefined&&typeof r.alignExits!=='boolean')||
      (r.scheme!=='chord'&&p.weakening!=='none')||
      ![r.seconds,r.travel,r.angle].every(x=>Number.isFinite(x)&&x>0)||
      r.travel>.5||r.angle>1||
-     (r.layout==='lattice'&&(!Number.isSafeInteger(p.n/4)||p.n<8)))throw Error('invalid material resolution');
+     (['lattice','discrepancy'].includes(r.layout)&&(!Number.isSafeInteger(p.n/4)||p.n<8)))throw Error('invalid material resolution');
   if(h&&r.scheme==='tread'&&(h.angle?.length!==p.n||!h.angle.every(Number.isFinite)))
     throw Error('missing material orientation');
 }
@@ -46,11 +47,12 @@ export function latticeGenerator(m){
 
 export function materialPositions(p){
   const X=[],Y=[];
-  if(p.resolution?.layout==='lattice'){
-    const m=p.n/4,a=latticeGenerator(m);
+  const layout=p.resolution?.layout;
+  if(layout==='lattice'||layout==='discrepancy'){
+    const m=p.n/4,{a,shift}=layout==='lattice'?{a:latticeGenerator(m),shift:0}:quadrantRule(m);
     for(let i=0;i<m;i++)for(const u of [-1,1])for(const v of [-1,1]){
       X.push(u*p.length*(i+.5)/(2*m));
-      Y.push(v*p.width*((i*a)%m+.5)/(2*m));
+      Y.push(v*p.width*((i*a+shift)%m+.5)/(2*m));
     }
   }else for(let j=0;j<p.ny;j++)for(let i=0;i<p.nx;i++){
     X.push(p.length*(.5-(i+.5)/p.nx));
