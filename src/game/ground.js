@@ -23,6 +23,14 @@ export function gridOf(arr, nx, nz) {
       const A = Y(ix, iz), B = Y(ix, iz + 1), C = Y(ix + 1, iz + 1), D = Y(ix + 1, iz);
       return u + v <= 1 ? A + (D - A) * u + (B - A) * v : C + (B - C) * (1 - u) + (D - C) * (1 - v);
     },
+    // Each terrain triangle interpolates its vertices. The lowest corner of any cell touching
+    // this rectangle is a conservative lower bound, including troughs between sample points.
+    minUnder(x, z, rx, rz) {
+      const [ix0, iz0] = cellOf(x - rx, z - rz), [ix1, iz1] = cellOf(x + rx, z + rz);
+      let lo = Infinity;
+      for (let j = iz0; j <= iz1 + 1; j++) for (let i = ix0; i <= ix1 + 1; i++) lo = Math.min(lo, Y(i, j));
+      return lo;
+    },
     // make the drawn triangle at (x, z) no higher than y. Corners are lowered nearest first, each by the least that
     // does it and never below y, so the grid dips under a ribbon without hollowing out the ground beyond its edge.
     // Corners only ever go down, so a point already fixed stays fixed.
@@ -85,4 +93,17 @@ export function flatten(grid, pose, halfX, z0, z1, y, pad = 3) {
     const lx = -halfX - pad + (2 * halfX + 2 * pad) * u / nx, lz = z0 - pad + (z1 - z0 + 2 * pad) * v / nz;
     grid.cap(pose.x + lx * c + lz * s, pose.z - lx * s + lz * c, y);
   }
+}
+
+// Grade every building before sizing its concrete footing: lowering one pad can also lower a
+// neighbour's edge. The poses here use the actual mesh yaw, independent of the pit-lane side.
+export function fitPaddock(grid, pads) {
+  for (const p of pads) {
+    flatten(grid, { x: p.x, z: p.z, yaw: p.yaw - Math.PI / 2 }, p.width / 2, -p.depth / 2, p.depth / 2, p.y - 0.12);
+  }
+  return pads.map((p) => {
+    const c = Math.abs(Math.cos(p.yaw)), s = Math.abs(Math.sin(p.yaw));
+    const rx = (c * p.width + s * p.depth) / 2, rz = (s * p.width + c * p.depth) / 2;
+    return grid.minUnder(p.x, p.z, rx, rz) - 0.1;
+  });
 }

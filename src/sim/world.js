@@ -1,6 +1,6 @@
 // Fixed-step simulation wrapper (1000 Hz). Deterministic given input sequence.
 import { Car } from './car.js';
-import { Track } from './track.js';
+import { Track } from './track-core.js';
 import { Timing } from './timing.js';
 import { FR20 } from './carspec.js';
 import { V3 } from './dmath.js';
