@@ -37,7 +37,7 @@ function net() {
         b.pipe(p + 'm', o.len ?? 0.5, td * 1.05, 't', { loss: 0.15, fc: o.fc ?? 700 });
         nodes.push({ t: 'junc', name: nm ? 'mufIn' : undefined, ports: [[inp, 'b'], [p + 'm', 'a']] }); b.tails(p, p + 'm', pans, td, o.tail, nm ? 'mufOut' : undefined);
       } else if (ty === 'reactive') {
-        const out = b.reactive(p, inp, { ...o, td }, nm); b.tails(p, out, pans, td, o.tail, nm ? 'mufOut' : undefined);
+        const out = b.reactive(p, inp, { ...o, td }, nm); b.tails(p, out, pans, o.outletTd ?? td, o.tail, nm ? 'mufOut' : undefined);
       } else {   // valved
         b.pipe(p + 'in', 0.1, td, 't'); b.join([inp], p + 'in', nm ? 'mufIn' : undefined);
         b.pipe(p + 'ra', 0.05, td, 't'); b.pipe(p + 'by', o.byLen ?? 0.6, td, 't', { valve: 'mv' }); b.split(p + 'in', [p + 'ra', p + 'by']);
@@ -273,10 +273,12 @@ B.F6_NA = () => { const b = net(); b.headers([0.7, 0.74, 0.78, 0.7, 0.74, 0.78],
   b.pipe('c', 0.4, 0.07, 's'); b.join(['cL', 'cR'], 'c'); b.muffler('M', 'c', 0, { type: 'valved', first: true, td: 0.07, pans: [-0.1, 0.1], rzHz: drone(6) });
   return { ...P4('F6_NA'), topo: b.topo([[1], [2], [3], [4], [5], [6]]), itopo: kazeAPath(intake(6, { rl: 0.3, rd: 0.044, pld: 0.14, plL: 0.5 }), 'F6_NA'), intakeRad: IR_M, intakeLP: LP_M,
     mvalve: { rpm: 3500, thr: 0.7, minRpm: 2500 } }; };
-// 水平対向4 (FA20): equal-length 4-2-1 pairing across the banks (1&2, 3&4 are 360° apart)
+// 水平対向4 (FA20): OEM 4-2-1; equal lengths and cross-bank 360° pairs are model estimates
 B.F4_NA = () => { const b = net(); b.headers([0.62, 0.62, 0.62, 0.62], 0.04);
   b.pipe('sA', 0.4, 0.05, 's'); b.pipe('sB', 0.4, 0.05, 's'); b.join(['h0', 'h1'], 'sA'); b.join(['h2', 'h3'], 'sB');
-  b.pipe('c', 2.2, 0.057, 's'); b.join(['sA', 'sB'], 'c'); b.muffler('M', 'c', 0.15, { ...R4, first: true, rzHz: drone(4) });
+  b.pipe('c', 2.2, 0.057, 's'); b.join(['sA', 'sB'], 'c'); // The stock car has a single rear muffler and two lateral exits.
+  // Preserve the existing total outlet area and all upstream dimensions.
+  b.muffler('M', 'c', 0, { ...R4, first: true, rzHz: drone(4), pans: [-0.6, 0.6], outletTd: (R4.td ?? 0.06) / Math.SQRT2 });
   return { ...P4('F4_NA'), topo: b.topo([[1], [2], [3], [4]]), itopo: intake(4, { rl: 0.32, rd: 0.04 }), intakeRad: IR_F, intakeLP: LP_F }; };
 // 水平対向4 (EJ20型): bank pairs (1&3 / 2&4, 180° apart) and banks of unequal length -> pulses reach the collector unevenly
 B.F4_EJ = () => { const b = net(); b.headers([0.42, 0.42, 0.42, 0.42], 0.04);

@@ -22,7 +22,7 @@ export const CARS = {
     ride: [2.8, 3.0], rsd: 0.43, rollK: 900000, biasAdd: 0.16, lsd: { preload: 25, powerRamp: 0.25, coastRamp: 0.1 },   // open diff + brake vectoring in the real car
   },
   NIS_S15: {
-    name: 'シルビア S15', short: 'S15', desc: 'FRの2.0L 直4ターボ（SR20DETチューン）。軽く素直で、2wayのLSDとロック量の多いステアでドリフトも思いのまま',
+    name: 'シルビア S15', short: 'S15', desc: 'FRの2.0L 直4ターボ（SR20DETチューン）。吸気音は純正リサーキュレーションを塞いだ改造仕様。軽く素直で、2wayのLSDとロック量の多いステアでドリフトも思いのまま',
     model: './s15.json', paint: 'light', dims: [4.45, 1.70], aiCap: 0.95,
     engine: 'F', drive: 'RWD', motor: 'SR20_TUNED',
     mass: 1190, frontWeight: 0.55, cgHeight: 0.46, wheelbase: 2.525, trackF: 1.52, trackR: 1.51, wheelRadius: 0.32,

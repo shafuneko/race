@@ -22,6 +22,16 @@ for (const [name, preset] of Object.entries(MECH)) {
   close(e.volumeAt(stroke * 3), e.Vc + e.Vd);
   close(e.volumeAt(stroke * 4), e.Vc);
 }
+const fa = MECH.F4_NA(), faEngine = new Engine(24000);
+faEngine.setPreset(fa);
+assert.deepEqual(fa.order,[1,3,2,4]);
+close(Math.abs(faEngine.fire[0] - faEngine.fire[1]), 360);
+close(Math.abs(faEngine.fire[2] - faEngine.fire[3]), 360);
+const tails = fa.topo.nodes.filter(n => n.t === 'open');
+assert.deepEqual(tails.map(n => n.pan),[-0.6,0.6]);
+assert.deepEqual(tails.map(n => n.at[0]),['Mt0','Mt1']);
+assert.deepEqual(fa.topo.nodes.find(n=>n.name==='mufOut').ports,[['Mm2','b'],['Mt0','a'],['Mt1','a']]);
+close(fa.topo.pipes.Mt0.d ** 2 + fa.topo.pipes.Mt1.d ** 2, 0.06 ** 2);
 const m = MECH.V8_FLAT_TT(), e = new Engine(24000);
 e.setPreset(m);
 assert.equal(e.turbines.length, 4, 'two independent acoustic scrolls per turbo');

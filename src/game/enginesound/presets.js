@@ -98,7 +98,7 @@ export const ENGINE_SOUNDS = {
     ov: { mode: 'crackle', time: 0.7, rate: 0.6, cool: 1.3, crack: 0.25, bang: 0.9, soft: 0.45, bov: 'recirc', gain: 0.6 },
   },
   F4_NA: {
-    // FA20 boxer: equal-length headers, so not the old unequal-length rumble; sound creator boosts intake
+    // FA20 boxer: near-equal primary delays are a synthesis estimate, not measured headers.
     name: '水平対向4気筒 2.0L', cyl: 4, cycle: 720, order: [1, 3, 2, 4], bank: [0, 1, 0, 1],
     bore: 0.086, stroke: 0.086, cr: 12.5, ...V4, exValveArea: 1.5e-3, inValveArea: 1.8e-3, spark: 26, burnDur: 56,
     headers: [0.62, 0.66, 0.64, 0.6], primaryDia: 0.04, exhaustLen: 3.2, collectorArea: 2.6e-3, outletArea: 1.4e-3,
