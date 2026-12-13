@@ -81,9 +81,31 @@ function makeTextures(venue = 'KIRISHIMA RING') {
     for (let k = 0; k < 400; k++) { g.fillStyle = `rgba(255,255,255,${R() * 0.15})`; g.fillRect(R() * w, R() * h, 2 + R() * 6, 1 + R() * 3); }
   });
   const curb = canvasTex(64, 256, (g, w, h) => {
-    g.fillStyle = '#d42020'; g.fillRect(0, 0, w, h / 2);
-    g.fillStyle = '#f2f2f2'; g.fillRect(0, h / 2, w, h / 2);
-    g.fillStyle = 'rgba(0,0,0,0.12)'; for (let y = 0; y < h; y += 16) g.fillRect(0, y, w, 3);
+    // Painted concrete: dedicate a seed so the other atlases remain unchanged.
+    const R = rand(212), image = g.createImageData(w, h), data = image.data;
+    const scuff = Array.from({ length: h }, () => 0.6 + 0.4 * R());
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const p = (y * w + x) * 4, t = x / (w - 1);
+      const paint = y < h / 2 ? [190, 42, 37] : [225, 222, 212];
+      const exposed = R() < 0.019 + 0.025 * Math.pow(Math.abs(t - 0.5) * 2, 4);
+      const grain = (R() - 0.5) * 26 + 6 * Math.sin(2 * Math.PI * (3 * y / h + t));
+      const bevel = 1 - 0.21 * Math.pow(1 - t, 19) - 0.23 * Math.pow(t, 17);
+      const rubber = 1 - 0.09 * Math.exp(-Math.pow((t - 0.32) / 0.21, 2)) * scuff[y];
+      const joint = y % (h / 2);
+      const mortar = joint < 2 ? 0.63 : joint === 2 ? 0.82 : joint === h / 2 - 1 ? 1.08 : 1;
+      for (let c = 0; c < 3; c++) data[p + c] =
+        ((exposed ? 139 - 5 * c : paint[c]) + grain) * bevel * rubber * mortar;
+      data[p + 3] = 255;
+    }
+    g.putImageData(image, 0, 0);
+    for (let i = 0; i < 118; i++) {
+      const x = R() * w, y = R() * h, edge = Math.abs(x / w - 0.5) * 2;
+      if (R() > 0.23 + 0.7 * edge) continue;
+      g.globalAlpha = 0.25 + R() * 0.5;
+      g.fillStyle = '#807a70';
+      g.fillRect(x, y, 0.6 + R() * 2.5, 0.7 + R() * 2.2);
+    }
+    g.globalAlpha = 1;
   });
   // trackside boards: printed vinyl panels for fictional sponsors, each with its own layout
   const barrier = canvasTex(4096, 128, (g, w, h) => {
@@ -313,7 +335,7 @@ export function buildWorld(scene, track, quality, terrain) {
   }
 
   // ---------- curbs ----------
-  const curbMat = new THREE.MeshStandardMaterial({ map: tex.curb, roughness: 0.6 });
+  const curbMat = new THREE.MeshStandardMaterial({ map: tex.curb, roughness: 0.83 });
   for (const [arr, side] of [[track.curbL, 1], [track.curbR, -1]]) {
     const ranges = [];
     let st = -1;
@@ -339,7 +361,12 @@ export function buildWorld(scene, track, quality, terrain) {
         const c = runColor(run[i]);
         let k = 0.93 + 0.1 * Math.sin(i * 0.013 + f * 3);
         k *= 1 - 0.32 * Math.pow(f, 10); // contact shadow at the barrier base
-
+        if (!touge && !hwy) {
+          // A subtle contact seam on existing runoff vertices, measured in metres.
+          const edgeDist = Math.max(0, Math.abs(d) - track.hw[i] - curb[i]);
+          const seam = Math.max(0, 1 - edgeDist / 0.9);
+          k *= 1 - (run[i] === SURF.PAVED ? 0.075 : 0.14) * seam * seam;
+        }
         return [c[0] * k, c[1] * k, c[2] * k];
       },
     });
