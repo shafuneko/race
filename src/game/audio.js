@@ -146,10 +146,14 @@ export class CarAudio {
     this.irId = id;
     if (!this.conv) return;
     const ir = EXHAUST_IRS[id] || EXHAUST_IRS.D;
+    const ctx = this.ctx;
+    // Native automatic normalization is off. Remove gain from the higher
+    // tap density above the authored rate; do not boost lower-rate mixes.
+    const rateGain = Math.min(1, ir.sr / ctx.sampleRate);
     const bin = atob(ir.b64), n = bin.length >> 1, src = new Float32Array(n);
-    for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v > 32767) v -= 65536; src[i] = v / 32767 * ir.scale * 0.8; }
+    for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v > 32767) v -= 65536; src[i] = v / 32767 * ir.scale * 0.8 * rateGain; }
     const conv = this.conv;
-    const ctx = this.ctx, outN = Math.ceil(n * ctx.sampleRate / ir.sr);
+    const outN = Math.ceil(n * ctx.sampleRate / ir.sr);
     const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     const off = new OAC(1, outN, ctx.sampleRate);
     const b = off.createBuffer(1, n, ir.sr); b.copyToChannel(src, 0);
