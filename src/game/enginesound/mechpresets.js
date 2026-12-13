@@ -139,7 +139,7 @@ const v8cross = (cross, muf = 'valved') => { const b = net(); b.headers([0.78, 0
   else { b.pipe('hb', 0.3, 0.05, 't'); b.nodes.push({ t: 'junc', ports: [['sL1', 'b'], ['sL2', 'a'], ['hb', 'a']] }); b.nodes.push({ t: 'junc', ports: [['sR1', 'b'], ['sR2', 'a'], ['hb', 'b']] }); }
   // C6 Corvette NPP-type dual-mode mufflers: bypass valves open at high rpm or a hard throttle (opening point estimated)
   b.muffler('L', 'sL2', -0.85, { type: muf, first: true, td: 0.064, rzHz: drone(8) }); b.muffler('R', 'sR2', 0.85, { type: muf, td: 0.064, rzHz: drone(8) });
-  return { ...P4('V8_CROSS'), order: [1, 8, 7, 2, 6, 5, 4, 3], topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8]]),
+  return { ...P4('V8_CROSS'), bore: 0.10325, order: [1, 8, 7, 2, 6, 5, 4, 3], topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8]]),
     itopo: intake(8, { rl: 0.36, rd: 0.048, pld: 0.15, plL: 0.45, thd: 0.09, tbd: 0.09, snd: 0.09 }), intakeRad: IR_F, intakeLP: LP_F, mvalve: { rpm: 3500, thr: 0.6, minRpm: 2000 } }; };
 B.V8_CROSS = () => v8cross('H');
 B.V8_CROSS_X = () => ({ ...v8cross('X'), name: 'V8クロスプレーン（Xパイプ）' });
@@ -153,12 +153,27 @@ B.V8_FLAT = () => { const b = net(); b.headers(Array(8).fill(0.62), 0.042);
   b.muffler('L', 'cL', -0.3, { type: 'valved', first: true, rzHz: drone(8) }); b.muffler('R', 'cR', 0.3, { type: 'valved', rzHz: drone(8) });
   return { ...P4('V8_FLAT'), topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8]]), itopo: intake(8, { rl: 0.26, rd: 0.044, pld: 0.15, plL: 0.5, thd: 0.085, tbd: 0.085 }), intakeRad: IR_M, intakeLP: LP_M,
     mvalve: { rpm: 3500, thr: 0.7, minRpm: 2500 } }; };
-// V8 フラットプレーン ツインターボ (F154型): each bank 4-1 into its own turbo
+// M840T / 720S: McLaren specifies two electrically actuated twin-scroll turbochargers.
+// Represent each scroll as its own acoustic volute/nozzle. The paired cylinders on
+// a bank fire 360 shaft degrees apart, so the neighbouring pulses enter the other
+// scroll rather than the same collector. Pairing and acoustic dimensions are model
+// estimates, not measured McLaren components. Each pair sums to the previous
+// per-turbine area and volute volume; the twin outlets share the existing downpipe.
 B.V8_FLAT_TT = () => { const b = net(); b.headers(Array(8).fill(0.3), 0.04);
-  b.pipe('cL', 0.1, 0.055, 'p'); b.pipe('cR', 0.1, 0.055, 'p'); b.join(['h0', 'h1', 'h2', 'h3'], 'cL'); b.join(['h4', 'h5', 'h6', 'h7'], 'cR');
-  b.pipe('dL', 0.8, 0.065, 's'); b.pipe('dR', 0.8, 0.065, 's'); b.turbine(['cL'], 'dL', { At: 8e-4, Awg: 4e-4, Vv: 4e-4 }); b.turbine(['cR'], 'dR', { At: 8e-4, Awg: 4e-4, Vv: 4e-4 });
+  for (const [side, pairs] of [['L', [[0, 3], [1, 2]]], ['R', [[4, 7], [5, 6]]]]) {
+    const outlets = pairs.map((pair, j) => {
+      const inlet = b.pipe('c' + side + j, 0.1, 0.055 / Math.SQRT2, 'p');
+      b.join(pair.map(i => 'h' + i), inlet);
+      // One short numerical merger section behind the shared turbine wheel.
+      const outlet = b.pipe('o' + side + j, 0.05, 0.065 / Math.SQRT2, 's');
+      b.turbine([inlet], outlet, { At: 4e-4, Awg: 2e-4, Vv: 2e-4 });
+      return outlet;
+    });
+    const down = b.pipe('d' + side, 0.75, 0.065, 's');
+    b.join(outlets, down);
+  }
   b.muffler('L', 'dL', -0.5, { type: 'valved', first: true, td: 0.065, rzHz: drone(8) }); b.muffler('R', 'dR', 0.5, { type: 'valved', td: 0.065, rzHz: drone(8) });
-  return { ...P4('V8_FLAT_TT'), topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8]]), itopo: intake(8, { rl: 0.24, rd: 0.042, turbo: true, pld: 0.15, plL: 0.5 }), intakeRad: IR_F, intakeLP: LP_F,
+  return { ...P4('V8_FLAT_TT'), name: 'V8 ツインスクロール 4.0L（M840T型）', topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8]]), itopo: intake(8, { rl: 0.24, rd: 0.042, turbo: true, pld: 0.15, plL: 0.5 }), intakeRad: IR_M, intakeLP: LP_M,
     wgOpen: 0.52, turbPhys: true, comp: { d: 0.046, L: 0.6, V: 0.010, Utip: 430 }, mvalve: { rpm: 3500, thr: 0.7, minRpm: 2500 } }; };
 // V10 72° (LFA型): equal-length 5-into-1 per bank (bank fires every 144°), banks meet at one titanium silencer:
 //   below 3000 rpm the gas goes through its chambers, above 3000 rpm a valve sends it straight to one resonance chamber, out of three stacked tips
