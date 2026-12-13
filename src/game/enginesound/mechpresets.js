@@ -1,5 +1,6 @@
 // Engines as built: gas-cycle data from the game's presets, exhaust layout rebuilt per engine type.
 import { ENGINE_SOUNDS as S } from './presets.js';
+import { kazeAPath } from './kaze-a-paths.js';
 
 function net() {
   const pipes = {}, nodes = [];
@@ -101,7 +102,7 @@ const drone = (cyl, rpm = 2200) => rpm / 60 * cyl / 2;   // firing frequency at 
 B.I4_NA = () => { const b = net(); b.headers([0.72, 0.74, 0.74, 0.72], 0.042);
   b.pipe('s14', 0.45, 0.05, 's'); b.pipe('s23', 0.45, 0.05, 's'); b.join(['h0', 'h3'], 's14'); b.join(['h1', 'h2'], 's23');
   b.pipe('c', 1.6, 0.057, 's'); b.join(['s14', 's23'], 'c'); b.muffler('M', 'c', 0, { ...R4, first: true, rzHz: drone(4) });
-  return { ...P4('I4_NA'), topo: b.topo([[1], [2], [3], [4]]), itopo: intake(4, { rl: 0.3, rd: 0.042 }), intakeRad: IR_F, intakeLP: LP_F }; };
+  return { ...P4('I4_NA'), topo: b.topo([[1], [2], [3], [4]]), itopo: kazeAPath(intake(4, { rl: 0.3, rd: 0.042 }), 'I4_NA'), intakeRad: IR_F, intakeLP: LP_F }; };
 // 直4ターボ (SR20DET): short cast 4-1 manifold -> turbine (volute + nozzle, internal wastegate) -> downpipe
 B.I4_TURBO = (inletBuild = 'tuned-blocked-return') => { const b = net(); b.headers([0.26, 0.24, 0.24, 0.26], 0.038);
   b.pipe('cm', 0.12, 0.05, 'p'); b.join(['h0', 'h1', 'h2', 'h3'], 'cm');
@@ -116,7 +117,7 @@ B.I4_TURBO = (inletBuild = 'tuned-blocked-return') => { const b = net(); b.heade
 B.I6_NA = () => { const b = net(); b.headers([0.82, 0.8, 0.84, 0.81, 0.83, 0.8], 0.044);
   b.pipe('cA', 0.35, 0.058, 's'); b.pipe('cB', 0.35, 0.058, 's'); b.join(['h0', 'h1', 'h2'], 'cA'); b.join(['h3', 'h4', 'h5'], 'cB');
   b.pipe('c', 1.5, 0.065, 's'); b.join(['cA', 'cB'], 'c'); b.muffler('M', 'c', 0, { ...R4, first: true, td: 0.065, rzHz: drone(6) });
-  return { ...P4('I6_NA'), topo: b.topo([[1], [2], [3], [4], [5], [6]]), itopo: intake(6, { rl: 0.34, rd: 0.042, pld: 0.13, plL: 0.45 }), intakeRad: IR_F, intakeLP: LP_F }; };
+  return { ...P4('I6_NA'), topo: b.topo([[1], [2], [3], [4], [5], [6]]), itopo: kazeAPath(intake(6, { rl: 0.34, rd: 0.042, pld: 0.13, plL: 0.45 }), 'I6_NA'), intakeRad: IR_F, intakeLP: LP_F }; };
 // 直6ターボ (2JZ-GTE型 シーケンシャルツイン): front 3 / rear 3 manifolds meet, feed turbo 1 and turbo 2;
 //   below ~4000 rpm the exhaust control valve keeps turbo 2 shut (only the bypass valve's trickle pre-spools it), then both run
 B.I6_TURBO = () => { const b = net(); b.headers([0.3, 0.28, 0.3, 0.29, 0.3, 0.28], 0.04);
@@ -125,14 +126,14 @@ B.I6_TURBO = () => { const b = net(); b.headers([0.3, 0.28, 0.3, 0.29, 0.3, 0.28
   b.pipe('d1', 0.3, 0.06, 's'); b.pipe('d2', 0.4, 0.06, 's'); b.turbine(['f1'], 'd1', { At: 5e-4, Awg: 4e-4, Vv: 3e-4 }); b.turbine(['f2'], 'd2', { At: 5e-4, Awg: 0, Vv: 3e-4, gate: 'egcv' });
   b.pipe('dp', 0.8, 0.075, 's'); b.join(['d1', 'd2'], 'dp'); b.pipe('c', 1.8, 0.075, 's'); b.join(['dp'], 'c');
   b.muffler('M', 'c', 0, { ...R4, first: true, td: 0.08, rzHz: drone(6) });
-  return { ...P4('I6_TURBO'), topo: b.topo([[1], [2], [3], [4], [5], [6]]), itopo: intake(6, { rl: 0.3, rd: 0.04, turbo: true, pld: 0.13, plL: 0.45 }), intakeRad: IR_F, intakeLP: LP_F,
+  return { ...P4('I6_TURBO'), topo: b.topo([[1], [2], [3], [4], [5], [6]]), itopo: kazeAPath(intake(6, { rl: 0.3, rd: 0.04, turbo: true, pld: 0.13, plL: 0.45 }), 'I6_TURBO'), intakeRad: IR_F, intakeLP: LP_F,
     wgOpen: 0.5, turbPhys: true, comp: { d: 0.042, L: 0.7, V: 0.009, Utip: 400 }, egcv: { on: 4000, off: 3600, minLoad: 0.5 } }; };
 // V6 60° (VQ型): each bank 3-1 (bank fires every 240°), Y-pipe, then split to two mufflers
 B.V6_60 = () => { const b = net(); b.headers([0.7, 0.7, 0.68, 0.72, 0.7, 0.71], 0.042);
   b.pipe('cL', 0.5, 0.055, 's'); b.pipe('cR', 0.65, 0.055, 's'); b.join(['h0', 'h2', 'h4'], 'cL'); b.join(['h1', 'h3', 'h5'], 'cR');
   b.pipe('y', 1.2, 0.065, 's'); b.join(['cL', 'cR'], 'y'); b.pipe('yL', 0.5, 0.055, 't'); b.pipe('yR', 0.5, 0.055, 't'); b.split('y', ['yL', 'yR']);
   b.muffler('L', 'yL', -0.7, { ...R4, first: true, rzHz: drone(6) }); b.muffler('R', 'yR', 0.7, { ...R4, rzHz: drone(6) });
-  return { ...P4('V6_60'), topo: b.topo([[1], [2], [3], [4], [5], [6]]), itopo: intake(6, { rl: 0.38, rd: 0.04, pld: 0.12, plL: 0.4 }), intakeRad: IR_F, intakeLP: LP_F }; };
+  return { ...P4('V6_60'), topo: b.topo([[1], [2], [3], [4], [5], [6]]), itopo: kazeAPath(intake(6, { rl: 0.38, rd: 0.04, pld: 0.12, plL: 0.4 }), 'V6_60'), intakeRad: IR_F, intakeLP: LP_F }; };
 // V8 クロスプレーン (LS型 6.2, firing order 1-8-7-2-6-5-4-3, odd cylinders on one bank): long-tube 4-1 per bank (bank fires 90/180/270° apart), true dual with an H balance pipe
 const v8cross = (cross, muf = 'valved') => { const b = net(); b.headers([0.78, 0.95, 0.7, 0.88, 0.85, 0.74, 0.92, 0.8], 0.046);
   b.pipe('cL', 0.3, 0.076, 's'); b.pipe('cR', 0.3, 0.076, 's'); b.join(['h0', 'h2', 'h4', 'h6'], 'cL'); b.join(['h1', 'h3', 'h5', 'h7'], 'cR');
@@ -197,7 +198,7 @@ B.V12 = () => { const b = net(); b.headers(Array(12).fill(0.6), 0.04);
 B.F6_NA = () => { const b = net(); b.headers([0.7, 0.74, 0.78, 0.7, 0.74, 0.78], 0.044);
   b.pipe('cL', 0.9, 0.06, 's'); b.pipe('cR', 0.9, 0.06, 's'); b.join(['h0', 'h1', 'h2'], 'cL'); b.join(['h3', 'h4', 'h5'], 'cR');
   b.pipe('c', 0.4, 0.07, 's'); b.join(['cL', 'cR'], 'c'); b.muffler('M', 'c', 0, { type: 'valved', first: true, td: 0.07, pans: [-0.1, 0.1], rzHz: drone(6) });
-  return { ...P4('F6_NA'), topo: b.topo([[1], [2], [3], [4], [5], [6]]), itopo: intake(6, { rl: 0.3, rd: 0.044, pld: 0.14, plL: 0.5 }), intakeRad: IR_M, intakeLP: LP_M,
+  return { ...P4('F6_NA'), topo: b.topo([[1], [2], [3], [4], [5], [6]]), itopo: kazeAPath(intake(6, { rl: 0.3, rd: 0.044, pld: 0.14, plL: 0.5 }), 'F6_NA'), intakeRad: IR_M, intakeLP: LP_M,
     mvalve: { rpm: 3500, thr: 0.7, minRpm: 2500 } }; };
 // 水平対向4 (FA20): equal-length 4-2-1 pairing across the banks (1&2, 3&4 are 360° apart)
 B.F4_NA = () => { const b = net(); b.headers([0.62, 0.62, 0.62, 0.62], 0.04);
@@ -222,7 +223,7 @@ const rotary = (bridge) => { const b = net(); b.headers([0.42, 0.42], 0.055);
     exValveArea: 1.5e-3, inValveArea: bridge ? 1.6e-3 : 0.8e-3, inValveArea2: 0.9e-3, ssv: { load: 0.6, rpm: 3800 }, spark: 18, burnDur: 75, Tex: 1.1, wallLoss: 12,
     dilTol: 0.36, name: bridge ? '2ローター（ブリッジポート）' : '2ローター（13B型）',
     topo: b.topo([[1, 2, 3], [4, 5, 6]]), itopo: intake(2, { rl: 0.4, rd: 0.05, ports: [[1, 2, 3], [4, 5, 6]] }), intakeRad: IR_F, intakeLP: LP_F }; };
-B.R2_ROTARY = () => rotary(false);
+B.R2_ROTARY = () => { const p = rotary(false); return { ...p, itopo: kazeAPath(p.itopo, 'R2_ROTARY') }; };
 B.R2_BRIDGE = () => rotary(true);
 
 
