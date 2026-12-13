@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { gridOf, sinkUnderBand, fitPaddock } from './ground.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
+import { woodlandCover, woodlandProbability, woodlandSpecies } from './woodland.js';
 import { SURF } from '../sim/track-core.js';
 import { idealLap } from '../sim/laptime.js';
 import { buildSpec } from '../sim/carspec.js';
@@ -921,49 +922,69 @@ export function buildWorld(scene, track, quality, terrain) {
   let addTrees = null;
   {
     const count = hwy || touge ? 0 : quality.level === 'high' ? 3200 : quality.level === 'mid' ? 2000 : 900;
-    // 4 painted impostors (2 Japanese cedar, 2 broadleaf), 256x512 each; light comes from the upper left.
+    // Four tree silhouettes in the existing atlas. A darker interior core
+    // holds its shape at a distance; asymmetrical branch lengths and crowns
+    // avoid an obvious repeated upright cutout row.
     const atlas = canvasTex(1024, 512, (g, w, h) => {
       g.clearRect(0, 0, w, h);
       const R = rand(77);
-      const blob = (x, y, rx, ry, col) => { g.fillStyle = col; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill(); };
-      const cedar = (ox, seed) => {
-        const cx = ox + 128, top = 18 + seed * 20, base = h - 70;
-        g.fillStyle = '#3b2a1e'; g.fillRect(cx - 6, base - 40, 12, h - base + 40);
-        g.fillStyle = '#5a4330'; g.fillRect(cx - 6, base - 40, 4, h - base + 40);
-        // tiers of drooping needle clumps
-        for (let y = top; y < base; y += 5) {
+      const blob = (x, y, rx, ry, col) => { g.fillStyle = col; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); g.fill(); };
+      const cedar = (ox, old) => {
+        const cx = ox + 126, top = old ? 36 : 15, base = old ? 465 : 426, lean = old ? 14 : -8;
+        const stem = (y) => cx + (base - y) / (base - top) * lean;
+        g.strokeStyle = '#463b2c'; g.lineCap = 'round'; g.lineWidth = 9;
+        g.beginPath(); g.moveTo(cx, h); g.lineTo(stem(top + 12), top + 12); g.stroke();
+        // Broken branch whorls rather than an even cone. The lower half
+        // carries wider branches and a visibly irregular outer edge.
+        const levels = [];
+        for (let y = top + 8; y < base; y += 13 + R() * 11) {
           const t = (y - top) / (base - top);
-          const half = 12 + Math.pow(t, 0.85) * 82 * (0.85 + R() * 0.3);
-          const n = Math.floor(half / 3.2);
-          for (let k = 0; k < n; k++) {
-            const side = R() < 0.5 ? -1 : 1, rx = R() * half;
-            const x = cx + side * rx, yy = y + rx * 0.18 + (R() - 0.5) * 6;
-            const lit = 0.5 + 0.5 * (-side * 0.6 + (1 - rx / half) * 0.2 - t * 0.3) + (R() - 0.5) * 0.35;
-            const l = 13 + lit * 17, hue = 135 + R() * 18;
-            blob(x, yy, 4 + R() * 5, 2 + R() * 2.5, `hsl(${hue},${32 + R() * 12}%,${l}%)`);
+          const spread = (16 + (old ? 104 : 77) * Math.pow(t, 0.58)) * (1 - Math.pow(t, 5) * 0.72);
+          levels.push([y, spread, t]);
+        }
+        for (const [y, spread, t] of levels.reverse()) {
+          const x0 = stem(y), ry = (11 + 10 * t) * (0.7 + R() * 0.6);
+          blob(x0, y + 5, spread * 0.51, ry, old ? '#24372a' : '#243e33');
+          for (const side of [-1, 1]) {
+            const reach = spread * (0.52 + R() * 0.44);
+            for (let k = 0; k < 21; k++) {
+              const d = reach * (0.06 + R() * 0.94), zz = d / reach;
+              const x = x0 + side * d, yy = y + Math.sin(zz * Math.PI * .7) * 0.24 * reach + (R() - .5) * ry * 1.45;
+              const l = 15 + R() * 9 + (1 - zz) * 4 + (side < 0 ? 2 : 0);
+              blob(x, yy, 4.5 + R() * 11, 3.5 + R() * 6, `hsl(${old ? 103 + R() * 25 : 126 + R() * 19},${23 + R() * 15}%,${l}%)`);
+            }
           }
         }
       };
-      const broadleaf = (ox, seed) => {
-        const cx = ox + 128, base = h - 6;
-        g.strokeStyle = '#43332a'; g.lineCap = 'round';
-        g.lineWidth = 13; g.beginPath(); g.moveTo(cx, base); g.lineTo(cx - 4, base - 190); g.stroke();
-        g.lineWidth = 6;
-        for (let k = 0; k < 6; k++) { const a = -Math.PI / 2 + (R() - 0.5) * 1.8; g.beginPath(); g.moveTo(cx - 3, base - 150 - k * 8); g.lineTo(cx + Math.cos(a) * 80, base - 190 + Math.sin(a) * 80); g.stroke(); }
-        const clumps = [];
-        for (let k = 0; k < 9; k++) clumps.push([cx + (R() - 0.5) * 110, 120 + seed * 25 + R() * 190, 34 + R() * 30]);
-        clumps.sort((p, q) => q[1] - p[1]);
-        for (const [x0, y0, r0] of clumps) {
-          for (let k = 0; k < 420; k++) {
-            const a = R() * 6.283, rr = Math.sqrt(R()) * r0;
-            const x = x0 + Math.cos(a) * rr, y = y0 + Math.sin(a) * rr * 0.85;
-            const nx = Math.cos(a) * rr / r0, ny = Math.sin(a) * rr / r0;
-            const lit = 0.45 + 0.4 * (-nx * 0.55 - ny * 0.65) + (R() - 0.5) * 0.35;
-            blob(x, y, 2.5 + R() * 3, 2 + R() * 2.2, `hsl(${88 + R() * 30 + seed * 10},${34 + R() * 16}%,${12 + lit * 26}%)`);
+      const broadleaf = (ox, oval) => {
+        const cx = ox + 128, ybase = h - 4;
+        g.strokeStyle = '#4a4032'; g.lineCap = 'round'; g.lineWidth = 13;
+        g.beginPath(); g.moveTo(cx, ybase); g.quadraticCurveTo(cx + (oval ? 11 : -13), 430, cx - 7, 325); g.stroke();
+        const lobes = oval ? [[-43,184,51,102],[31,163,64,116],[-61,246,48,78],[45,263,49,85],[-14,297,65,78]]
+                           : [[-59,209,49,76],[-21,133,52,83],[39,175,60,92],[-55,273,54,73],[46,259,62,72]];
+        const leaves = [];
+        for (const [dx, yy, rx, ry] of lobes) {
+          const x = cx + dx + (R() - .5) * 13, y = yy + (R() - .5) * 14;
+          g.strokeStyle = '#514737'; g.lineWidth = 7;
+          g.beginPath(); g.moveTo(cx, 426); g.lineTo(x, y + ry * .33); g.stroke();
+          leaves.push([x, y, rx, ry]);
+        }
+        leaves.sort((a,b) => b[1] - a[1]);
+        for (const [x, y, rx, ry] of leaves) {
+          blob(x, y, rx * .78, ry * .81, oval ? '#34442c' : '#384b31');
+          for (let k = 0; k < 240; k++) {
+            const a = R() * Math.PI * 2, rr = Math.sqrt(R()), u = Math.cos(a) * rr, v = Math.sin(a) * rr;
+            const shade = 23 + (R() - .5) * 16 - v * 7 - u * 3;
+            blob(x + u * rx, y + v * ry, 3 + R() * 8, 2.5 + R() * 7, `hsl(${(oval ? 88 : 105) + R() * 22},${25 + R() * 13}%,${shade}%)`);
           }
         }
       };
-      cedar(0, 0); cedar(256, 1); broadleaf(512, 0); broadleaf(768, 1);
+      for (let i=0; i<4; i++) {
+        const x = i * 256;
+        g.save(); g.beginPath(); g.rect(x + 2, 0, 252, h); g.clip();
+        if (i < 2) cedar(x, i === 1); else broadleaf(x, i === 3);
+        g.restore();
+      }
     }, false);
     atlas.anisotropy = 4;
     const quad = (u0) => {
@@ -982,25 +1003,48 @@ export function buildWorld(scene, track, quality, terrain) {
       return geo;
     };
     const mat = new THREE.MeshStandardMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1, alphaToCoverage: quality.level === 'high' });
+    // Foliage normal represents an up-facing crown, not the view-facing flat
+    // card. Keep it on the back face so crossing two cards never makes a seam
+    // where one side samples sky light and the other samples ground light.
+    mat.onBeforeCompile = (sh) => {
+      sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>',
+        '#include <normal_fragment_begin>\n normal *= faceDirection; nonPerturbedNormal = normal;');
+    };
+    mat.customProgramCacheKey = () => 'woodland-upward-normal';
     const R = rand(5);
     const items = [[], [], [], []];
     let tries = 0, n = 0;
-    while (n < count && tries < count * 30) {
+    const stems = new Map(), cell = 4.2;
+    while (n < count && tries < count * 34) {
       tries++;
       const i = Math.floor(R() * N);
       const side = R() < 0.5 ? 1 : -1;
       const wall = side > 0 ? track.wallL[i] : track.wallR[i];
-      const d = side * (wall + 7 + Math.pow(R(), 1.4) * 260);
+      const setback = 8 + Math.pow(R(), 1.13) * 280;
+      const d = side * (wall + setback);
       const x = track.x[i] + track.lx[i] * d, z = track.z[i] + track.lz[i] * d;
+      if (R() > woodlandProbability(woodlandCover(x, z), setback) || seaK(z) > 0.05) continue;
+      const a = Math.floor(x / cell), b = Math.floor(z / cell);
+      let room = true;
+      for (let dz = -1; dz <= 1 && room; dz++) for (let dx = -1; dx <= 1 && room; dx++) {
+        for (const [sx, sz] of stems.get((a + dx) + ',' + (b + dz)) || []) {
+          if ((sx - x) ** 2 + (sz - z) ** 2 < cell * cell) { room = false; break; }
+        }
+      }
+      if (!room) continue;
       const q2 = nearest(x, z);
       const w2 = q2.d >= 0 ? track.wallL[q2.i] : track.wallR[q2.i];
       if (Math.abs(q2.d) < w2 + 6) continue;
-      if (inPaddock(q2.s, 20) && Math.abs(q2.d) < 80) continue;   // keep the paddock clear
-      if (seaK(z) > 0.05) continue;                               // no trees on the beach
+      if (inPaddock(q2.s, 20) && Math.abs(q2.d) < 80) continue;
       const y = (groundAt ? groundAt(x, z) : terrainY(x, z, q2)) - 0.2;
-      const type = R() < 0.6 ? (R() < 0.5 ? 0 : 1) : (R() < 0.5 ? 2 : 3);
-      const sc = (type < 2 ? 17 : 11) * (0.7 + R() * 0.55);
-      items[type].push([x, y, z, sc, R() * 6.28]);
+      const mix = woodlandSpecies(x, z);
+      const type = R() < 0.12 + mix * mix * 0.74 ? (R() < 0.62 ? 0 : 1) : (R() < 0.50 ? 2 : 3);
+      const sc = (type < 2 ? 15.5 : 12) * (0.69 + R() * 0.64);
+      const aspect = (type < 2 ? 0.48 : 0.76) * (0.87 + R() * 0.26);
+      items[type].push([x, y, z, sc, R() * Math.PI * 2, aspect]);
+      const key = a + ',' + b;
+      if (!stems.has(key)) stems.set(key, []);
+      stems.get(key).push([x, z]);
       n++;
     }
     addTrees = (items) => {
@@ -1012,7 +1056,7 @@ export function buildWorld(scene, track, quality, terrain) {
         for (const it of items[t]) { const key = Math.floor(it[0] / 250) + ',' + Math.floor(it[2] / 250); if (!chunks.has(key)) chunks.set(key, []); chunks.get(key).push(it); }
         for (const list of chunks.values()) {
           const im = new THREE.InstancedMesh(geo, mat, list.length);
-          list.forEach((it, k) => { pv.set(it[0], it[1], it[2]); q.setFromAxisAngle(up, it[4]); sv.set(it[3] * 0.5, it[3], it[3] * 0.5); m4.compose(pv, q, sv); im.setMatrixAt(k, m4); });
+          list.forEach((it, k) => { pv.set(it[0], it[1], it[2]); q.setFromAxisAngle(up, it[4]); const width = it[3] * (it[5] ?? 0.5); sv.set(width, it[3], width); m4.compose(pv, q, sv); im.setMatrixAt(k, m4); });
           im.computeBoundingSphere(); im.castShadow = quality.level !== 'low'; im.receiveShadow = quality.level === 'high';
           scene.add(im);
         }
