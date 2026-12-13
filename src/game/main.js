@@ -725,8 +725,8 @@ function frame(now) {
   for (const a of replay ? [] : controls.take()) {
     if (a === 'pause') { if (!ui.isOpen() && started) { ui.show('pause'); continue; } }
     if (paused) continue;
-    if (a === 'shiftUp') { if (car.auto) { settings.auto = false; applySettings(); hud.message('マニュアル変速', '', 1); } car.shift(1); audio.shiftClick(); }
-    if (a === 'shiftDown') { if (car.auto) { settings.auto = false; applySettings(); hud.message('マニュアル変速', '', 1); } car.shift(-1); audio.shiftClick(); }
+    if (a === 'shiftUp') { if (car.auto) { settings.auto = false; applySettings(); hud.message('マニュアル変速', '', 1); } car.shift(1); }
+    if (a === 'shiftDown') { if (car.auto) { settings.auto = false; applySettings(); hud.message('マニュアル変速', '', 1); } car.shift(-1); }
     if (a === 'camera') { settings.camera = (settings.camera + 1) % camModes.length; applySettings(); hud.message(CAM_JP[settings.camera] + 'カメラ', '', 0.8); }
     if (a === 'reset' && CITY) { const sp = ground.findRoad(car.pos.x, car.pos.z, 80); if (sp) { ground.spawn = sp; world.respawn(0); } skids.last = [null, null, null, null]; camState.init = false; hud.message('道路に復帰', '', 1.2); continue; }
     if (a === 'reset') { world.recover(); skids.last = [null, null, null, null]; camState.init = false; hud.message('コースに復帰 ― このラップは無効', 'bad', 1.5); }
@@ -755,6 +755,8 @@ function frame(now) {
     if (n > 120) { n = 120; acc %= DT; }
     else acc -= n * DT;
     const gearBefore = car.gear;
+    const manualShiftTarget = !car.auto && car.shiftTimer > 0 ? car.shiftTarget : gearBefore;
+    const manualShiftEpoch = car.controlEpoch;
     for (let i = 0; i < n; i++) {
       controls.apply(car, DT);
       world.step();
@@ -768,7 +770,9 @@ function frame(now) {
       }
       if (world.events.length) { for (const e of world.events) onEvent(e); world.events.length = 0; }
     }
-    if (car.gear !== gearBefore && car.auto) audio.shiftClick();
+    // A respawn can also pick the requested gear, but is not a shift.
+    if (car.gear !== gearBefore && (car.auto ||
+      (car.controlEpoch === manualShiftEpoch && car.gear === manualShiftTarget))) audio.shiftClick();
     // afterfire: the engine-sound sim decides when the exhaust lights (fuel x pipe heat, per engine) and reports
     // each bang via audio.onPop -> flames. This scripted fallback only runs without the worklet.
     if (!audio.sim) {
