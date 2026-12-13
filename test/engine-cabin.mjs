@@ -29,6 +29,11 @@ assert.equal(inletDistanceGain(2, 2.4, false), 1.2);
 assert.ok(Math.abs(inletDistanceGain(2, 2.4, true) - 7.2) < 1e-12);
 assert.equal(inletDistanceGain(NaN, 2), 1);
 assert.equal(inletDistanceGain(0, 0), 1);
+assert(cabinTransfer(toy, true).fa20Creator > 0);
+assert.equal(cabinTransfer(toy, false).fa20Creator, 0);
+for (const sound of ['F4_EJ','I4_TURBO','V8_FLAT_TT','I6_TURBO']) {
+  assert.equal(cabinTransfer({...toy, sound}, true).fa20Creator, 0);
+}
 console.log('PASS cabin transfer: exterior passthrough, finite gains/geometry and bay ordering');
 
 if (process.argv[2] === '--stems' && process.argv[3]) {

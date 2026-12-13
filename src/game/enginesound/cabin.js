@@ -22,6 +22,9 @@ export function cabinTransfer(spec, onboard) {
     dryCut: bayCut,
     mode,
     modeGain: onboard ? 3.5 : 0,
+    // FA20's intake membrane has a separate cabin hose. Its strength is
+    // relative to the estimated generic bay leakage, not a measured SPL.
+    fa20Creator: onboard && (spec?.sound ? spec.sound === 'F4_NA' : spec?.motor === 'FA20') ? 1.6 : 0,
   };
 }
 
@@ -46,6 +49,13 @@ export function connectCabinTransfer(ctx, tail, dry, out, inlet = null) {
   tail.connect(exLP).connect(exG).connect(mode);
   dry.connect(dryG).connect(mode);
   dry.connect(dryLP).connect(dryCabG).connect(mode);
+  // Estimate an effective ~0.42 m acoustic hose (c / 4L ≈ 205 Hz),
+  // not an OEM length. A damped band stands in for the resonant membrane.
+  const creator = ctx.createBiquadFilter(); creator.type = 'bandpass';
+  creator.frequency.value = AIR / (4 * 0.42); creator.Q.value = 1.15;
+  const creatorDelay = ctx.createDelay(0.01); creatorDelay.delayTime.value = 0.42 / AIR;
+  const creatorGain = ctx.createGain(); creatorGain.gain.value = 0;
+  dry.connect(creatorGain).connect(creator).connect(creatorDelay).connect(mode);
   const inletDistance = ctx.createGain();
   if (inlet) { inlet.connect(inletDistance); inletDistance.connect(dryG); inletDistance.connect(dryLP); }
   mode.connect(out);
@@ -56,7 +66,7 @@ export function connectCabinTransfer(ctx, tail, dry, out, inlet = null) {
     const set = (p, val) => tau ? p.setTargetAtTime(val, t, tau) : p.setValueAtTime(val, t);
     set(exLP.frequency, v.exCut); set(exG.gain, v.exLevel);
     set(dryG.gain, v.outsideDry); set(dryCabG.gain, v.insideDry);
-    set(dryLP.frequency, v.dryCut); set(mode.frequency, v.mode); set(mode.gain, v.modeGain);
+    set(dryLP.frequency, v.dryCut); set(mode.frequency, v.mode); set(mode.gain, v.modeGain); set(creatorGain.gain, v.fa20Creator ?? 0);
   }
   apply(cabinTransfer(null, false), ctx.currentTime, 0);
   return { exLP, exG, dryG, dryLP, dryCabG, mode, apply, applyInletPosition };
