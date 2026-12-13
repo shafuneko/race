@@ -1,6 +1,7 @@
 // Placeholder car visual (procedural coupe) + optional GLB body (e.g. Tripo export) via ?car=URL.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { fitCarGlass } from './car-glass.js';
 
 const LEN = 4.24, WID = 1.775;
 
@@ -353,6 +354,7 @@ export class CarView {
       const a = sp.wheelbase * (1 - sp.frontWeight);
       const ride = sp.rideOffset ? sp.rideOffset[0] : 0;
       const yWheel = sp.hardpointY - this.car.sStatic - ride;
+      if (!this.ghost) fitCarGlass(byName.body, url);
       const holder = new THREE.Group();
       holder.scale.setScalar(s);
       holder.position.set(0, yWheel - s * yc, a - s * zF);
