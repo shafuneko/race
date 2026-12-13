@@ -1,13 +1,19 @@
 import assert from 'node:assert/strict';
 import { arc, exitAt, shape, seeds, partition, B, area, A } from './path.mjs';
 import { mu, advance } from './material.mjs';
+import { acceptCapacity,capacityBounds,capacityFrame,createCertificate,subdivideCapacity,localTolerance } from './capacity.mjs';
 
 const sum = (rows,fn) => rows.reduce((s,r) => s+fn(r),0);
 const max = (rows,fn) => rows.reduce((s,r) => Math.max(s,fn(r)),0);
 const lerp = (l,r,f) => l+(r-l)*f;
 
-export function solveWheel(history, nx, ny, limit) {
+export function solveWheel(history, nx, ny, limit, capacityTolerance=undefined) {
+  const cert=capacityTolerance===undefined?null:createCertificate(capacityTolerance);
+  if (cert) assert.ok(Number.isFinite(limit) && limit>0);
+  const geometry=cert?history.map(capacityFrame):null;
   const f=history.map(q=>partition(q,limit));
+  const sub=cert?{}:null;
+  const bounds=cert?{}:null;
   for (let i=1;i<f.length;i++) assert.equal(f[i-1].load.at(-1)[1], f[i].load[0][1]);
   const out=f.map(q=>({
     t:q.t, dt:q.dt, n:q.slabs.length, Ndt:q.N*q.dt,
@@ -44,15 +50,25 @@ export function solveWheel(history, nx, ny, limit) {
         }
         const rx=m.c*x-m.s*y+m.mx, ry=m.s*x+m.c*y+m.my;
         const S1=exit?0:shape(X,Y), Sm=shape(rx,ry);
-        advance(state,m,sx,sy,O, m.c*c-m.s*s, m.s*c+m.c*s,rx,ry,
-          mu*load0*S0,mu*load1*S1);
-        row.P+=weight*state.P; row.W+=weight*state.W; row.I+=weight*state.I;
-        row.absResidual+=weight*state.absResidual;
-        row.updates++;
         const wh=weight*m.h;
         row.areaDt+=wh;
-        row.shapeDt+=wh*(S0+4*Sm+S1)/6;
-        row.normal+=wh*(S0*load0+2*Sm*(load0+load1)+S1*load1)/6;
+        if (cert) capacityBounds(geometry[j],m.h,load0,load1,rx,ry,bounds);
+        const local=cert?localTolerance(cert,mu*load0*S0,mu*load1*S1):0;
+        if (cert && !(bounds.over<=Math.min(cert.tolerance,local) && bounds.under<=local)) {
+          subdivideCapacity(geometry[j],cert,sub,state,m,sx,sy,x,y,c,s,rx,ry,S0,Sm,S1,load0,load1);
+          row.P+=weight*sub.P; row.W+=weight*sub.W; row.I+=weight*sub.I;
+          row.absResidual+=weight*sub.absResidual; row.updates+=sub.updates;
+          row.shapeDt+=weight*sub.surface; row.normal+=weight*sub.normal;
+        } else {
+          if (cert) acceptCapacity(cert,bounds,local);
+          advance(state,m,sx,sy,O, m.c*c-m.s*s, m.s*c+m.c*s,rx,ry,
+            mu*load0*S0,mu*load1*S1);
+          row.P+=weight*state.P; row.W+=weight*state.W; row.I+=weight*state.I;
+          row.absResidual+=weight*state.absResidual;
+          row.updates++;
+          row.shapeDt+=wh*(S0+4*Sm+S1)/6;
+          row.normal+=wh*(S0*load0+2*Sm*(load0+load1)+S1*load1)/6;
+        }
         if (exit) {
           left++; escaped+=weight; exitE+=weight*state.E;
           return;
@@ -89,5 +105,9 @@ export function solveWheel(history, nx, ny, limit) {
   };
   assert.ok(Object.values(stats).every(Number.isFinite) && P>=0 && stats.excessN<1e-7);
   assert.ok(Math.abs(injected-expected)<1e-7 && Math.abs(injected-escaped-remaining)<1e-7);
+  if (cert) {
+    assert.ok(cert.leaves===stats.updates && cert.boundN<=cert.tolerance && cert.maxUnderRatio<=1);
+    return {stats,rows:out,capacity:cert};
+  }
   return {stats,rows:out};
 }
