@@ -5,6 +5,29 @@ on:
 permissions:
   contents: read
 jobs:
+  material-frame:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        cases: [BDF, HI]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Material spin, continuous unloading and actuator boundaries
+        run: |
+          node test/r6-material-objectivity.mjs
+          node test/r6-actuator-timeline.mjs
+          node test/r6-resolution-drive.mjs '{"speed":25,"fixed":true,"alignExits":true,"T":0.032,"sw":0.01548}'
+          node test/r6-resolution-drive.mjs '{"speed":-8,"layout":"lattice","alignExits":true,"T":0.032,"sw":0.01548}'
+      - name: Scalar steady solution and common pressure knots
+        if: matrix.cases == 'BDF'
+        run: node test/r6-steady-analytic.mjs
+      - name: Independent steady inflow, component error below one percent
+        run: node test/r6-material-inflow.mjs tread grid ${{ matrix.cases }} 128 48
   moving:
     runs-on: ubuntu-latest
     timeout-minutes: 5

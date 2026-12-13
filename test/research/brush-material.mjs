@@ -15,6 +15,7 @@ export function validateResolution(p,h){
   if(!r||p.transport!=='material'||!['chord','normal','tread'].includes(r.scheme)||
      !['grid','lattice'].includes(r.layout??'grid')||
      !['secant','continuous'].includes(r.load??'secant')||
+     (r.alignExits!==undefined&&typeof r.alignExits!=='boolean')||
      (r.scheme!=='chord'&&p.weakening!=='none')||
      ![r.seconds,r.travel,r.angle].every(x=>Number.isFinite(x)&&x>0)||
      r.travel>.5||r.angle>1||
@@ -70,7 +71,7 @@ function outward(A,B,C){
 
 // Over unit time X'=-d-kY, Y'=kX. In r=2 tan(k t/2)/k both coordinates
 // are quadratic rationals. No radius division or small-camber cutoff.
-export function traceLabel(x,y,d,k,a,b){
+export function traceLabel(x,y,d,k,a,b,retain=false){
   if(Math.abs(x)>a||Math.abs(y)>b||Math.abs(k)>=Math.PI)throw Error('invalid material arc');
   const parts=[];
   let t=0;
@@ -85,12 +86,51 @@ export function traceLabel(x,y,d,k,a,b){
     const next=r===end?1:t+(k===0?r:2*Math.atan(k*r/2)/k);
     if(Math.abs(X)>a||Math.abs(Y)>b||next<t||parts.length>=12)throw Error('unresolved material crossing');
     const exit=next<1;
-    parts.push({x:(x+X)/2,y:(y+Y)/2,T:next-t,exit});
+    const arc={x:(x+X)/2,y:(y+Y)/2,T:next-t,exit};
+    if(retain)Object.assign(arc,{start:t,end:next,x0:x,y0:y,x1:X,y1:Y});
+    parts.push(arc);
     x=exit&&(r===lx||r===rx)?-X:X;
     y=exit&&(r===ly||r===ry)?-Y:Y;
     t=next;
   }
   return {x,y,parts};
+}
+
+// Local arcs end exactly on their own boundary. A pressure chord for
+// every OTHER label must use that same time to preserve the prescribed
+// normal resultant between knots. Reuse the original crossing times,
+// including a zero-length exit at the start of a new interval.
+function alignedPaths(p,paths,d,k,N0,N1,emit){
+  const cuts=new Set([1]);
+  for(const path of paths)for(const arc of path.parts)if(arc.exit)cuts.add(arc.end);
+  const index=Array(p.n).fill(0);
+  function point(a,t){
+    if(t===a.end)return [a.x1,a.y1];
+    if(t===a.start)return [a.x0,a.y0];
+    if(!(t>a.start&&t<a.end))throw Error('inconsistent pressure interval');
+    // Use the closer endpoint to preserve an almost coincident event.
+    const left=t-a.start<a.end-t;
+    const x=left?a.x0:a.x1,y=left?a.y0:a.y1,h=left?t-a.start:t-a.end;
+    const r=k===0?h:2*Math.tan(k*h/2)/k,c=k*k/4,u=d+k*y;
+    return [x-(u+2*c*x*r)*r/(1+c*r*r),y+k*(x-u*r/2)*r/(1+c*r*r)];
+  }
+  let t0=0;
+  for(const t1 of [...cuts].sort((a,b)=>a-b)){
+    const arcs=paths.map((o,i)=>o.parts[index[i]]);
+    const xy=arcs.map(a=>point(a,t1));
+    const cap=pressure(p,xy.map(z=>z[0]),xy.map(z=>z[1]),(1-t1)*N0+t1*N1);
+    for(const [i,a] of arcs.entries()){
+      const exit=a.exit&&a.end===t1,[x,y]=point(a,t0);
+      emit(i,{x:(x+xy[i][0])/2,y:(y+xy[i][1])/2,T:t1-t0,exit},cap[i]);
+      if(exit)index[i]++;
+      // Two simultaneous crossings can occur at a corner.
+      while(paths[i].parts[index[i]]?.end===t1&&paths[i].parts[index[i]].exit){
+        emit(i,paths[i].parts[index[i]++],0);
+      }
+    }
+    t0=t1;
+  }
+  return cuts.size-(cuts.has(0)?1:0);
 }
 
 // Positive quadrature of the continuous parabolic pressure. Normalize
@@ -172,23 +212,28 @@ export function materialTrial(p,h,g,v,N,dt){
   if(!Number.isSafeInteger(count))throw Error('invalid material resolution');
   const knots=r?.load==='continuous'?continuousPath(g,N,count):normalPath(g,N,count),plan=[];
   const angle=objective?h.angle.slice():null;
-  let {X,Y}=h,base=pressure(p,X,Y,knots[0].N),exits=0;
+  let {X,Y}=h,base=pressure(p,X,Y,knots[0].N),exits=0,capacityImpulse=0,segments=0;
   for(let j=1;j<knots.length;j++){
     const T=dt*(knots[j].t-knots[j-1].t);
-    const paths=X.map((x,i)=>traceLabel(x,Y[i],T*tread,T*twist,length/2,width/2));
+    const paths=X.map((x,i)=>traceLabel(x,Y[i],T*tread,T*twist,length/2,width/2,r?.alignExits));
     X=paths.map(o=>o.x);
     Y=paths.map(o=>o.y);
-    const end=pressure(p,X,Y,knots[j].N);
-    for(let i=0;i<n;i++){
-      for(const arc of paths[i].parts){
-        const duration=T*arc.T;
-        const phi=objective?angle[i]+twist*duration/2:0;
-        plan.push({i,arc,duration,start:base[i],end:arc.exit?0:end[i],c:Math.cos(phi),s:Math.sin(phi)});
-        if(objective)angle[i]=arc.exit?0:angle[i]+twist*duration;
-        if(arc.exit){base[i]=0;exits++;}
-      }
+    const emit=(i,arc,end)=>{
+      const duration=T*arc.T;
+      const phi=objective?angle[i]+twist*duration/2:0;
+      plan.push({i,arc,duration,start:base[i],end,c:Math.cos(phi),s:Math.sin(phi)});
+      capacityImpulse+=duration*(base[i]+end)/(2*n);
+      if(objective)angle[i]=arc.exit?0:angle[i]+twist*duration;
+      if(arc.exit)exits++;
+      base[i]=end;
+    };
+    if(r?.alignExits&&paths.some(o=>o.parts.length>1)){
+      segments+=alignedPaths(p,paths,T*tread,T*twist,knots[j-1].N,knots[j].N,emit);
+    }else{
+      const end=pressure(p,X,Y,knots[j].N);
+      for(let i=0;i<n;i++)for(const arc of paths[i].parts)emit(i,arc,arc.exit?0:end[i]);
+      segments++;
     }
-    base=end;
   }
   const initial=storage(p,h);
   return rate=>{
@@ -226,7 +271,8 @@ export function materialTrial(p,h,g,v,N,dt){
     plastic=plastic/n+pressureReturn;work/=n;
     const balance=energy-initial+plastic-work;
     if(!Number.isFinite(balance))throw Error('invalid material balance');
-    return {history,Q,F,moment,energy,plastic,pressureReturn,release:0,work,balance,tread,maxCap,exits,count:knots.length-1,
+    return {history,Q,F,moment,energy,plastic,pressureReturn,release:0,work,balance,tread,maxCap,exits,count:segments,
+      capacityImpulse,
       spinWork:-omega*spinImpulse/n,
       temporal:0,upwind:0,outflow:0,remap:0,limiter:0};
   };
