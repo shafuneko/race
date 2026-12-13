@@ -26,12 +26,14 @@ function hist(t,e){
 const report={sr, block:B, variants:[], exterior:1, cockpit:0, duration:N/sr, steady:[2.1,3.0,3600]};
 for(const [model,fn,div,nc] of [['classic',engineWorkletMain,1,2],['mech',mechWorkletMain,1,3],['lite',mechWorkletMain,2,3]]){
  if(process.env.MODELS&&!process.env.MODELS.split(',').includes(model))continue;
- new Function('return ('+fn.toString()+')();')();
  for(const [label,[key,cyl]] of Object.entries(engines)){
   if(process.env.ENGINES&&!process.env.ENGINES.split(',').includes(label))continue;
   const e=Object.values(ENGINES).find(v=>v.sound===key);
   if(!e)throw Error(key);
   for(const [view,ext] of [['outside',1],['cockpit',0]]){
+   if(process.env.SELECTION&&!process.env.SELECTION.split(',').includes(label+':'+view))continue;
+   // A fresh worklet scope resets its internal noise seed for every clip.
+   new Function('return ('+fn.toString()+')();')();
    const p=new Proc({processorOptions:{div}});
    const preset=model==='classic'?{...ENGINE_SOUNDS[key],redline:e.redline}:{...MECH[key](),redline:e.redline,idle:e.idle,levelMax:24};
    p.port.onmessage({data:{type:'preset',p:structuredClone(preset)}});

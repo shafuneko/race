@@ -11,7 +11,7 @@ The first tool runs the actual stringified Classic, Mechanism, and Lite worklet
 implementations through the AudioWorkletProcessor interface at 48 kHz in 128-frame
 blocks. Each model and listening view gets the same 8 s control history for
 that engine: idle, 3,600 rpm hold, full-load rise, limiter cut, lift and
-reapplication. Use `MODELS=classic,mech` or `ENGINES=S15,720S` to narrow the run.
+reapplication. Use `MODELS=classic,mech` or `ENGINES=S15,720S` to narrow the run. Each clip starts with a fresh worklet noise seed.
 The tests fail on non-finite samples, silence or runaway amplitude. Reported
 Node process CPU and block wall times describe this host and are not device or
 browser real-time guarantees.
