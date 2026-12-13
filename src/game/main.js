@@ -36,6 +36,7 @@ import { updateAttractCamera } from './camera/attract.js';
 
 const inletRxP = new THREE.Vector3(), tailRxP = new THREE.Vector3();
 const listenerLocal = new THREE.Vector3(), receiverInvQ = new THREE.Quaternion();
+const rivalHeading = new THREE.Vector3();
 const COURSE_INFO = {
   kirishima: { desc: '標高差25mの山岳コース。下りで飛び込むT1、ブラインドの登りエス、560mのストレートが2本。', tag: '標高差25mの山岳サーキット。自分のゴーストと0.001秒を削るタイムアタックか、CPUとの周回レースか。' },
   wangan: { desc: '3車線の首都高速風ループ。壁は路肩のすぐ横、ランオフなし。1kmの直線2本とジャンクションのS字。', tag: '壁が迫る3車線の高速道路ループ。スリップストリームで並び、ジャンクションで仕掛ける。' },
@@ -392,7 +393,7 @@ function clearRace() {
   for (const e of raceMode.race.entrants) if (e.view) { scene.remove(e.view.root); if (e.view.blobRoot) scene.remove(e.view.blobRoot); e.view.dispose(); }
   world.clearOpps(); world.race = null; raceMode = null;
   document.body.classList.remove('racing');
-  hud.raceClear(); audio.oppsOff();
+  hud.raceClear(); audio.oppsOff(true);
   car.noReverse = false;
 }
 function startRace() {
@@ -774,20 +775,19 @@ function frame(now) {
     }
   }
   if (!replay) carView.update();
+  const rivalSounds = raceMode && !paused && !replay ? [] : null;
   if (raceMode) {
-    const R = raceMode.race, others = [], snd = [];
+    const R = raceMode.race, others = [];
     for (const e of R.entrants) if (e.view) {
       e.view.update();
       const far = Math.hypot(e.car.pos.x - car.pos.x, e.car.pos.z - car.pos.z) > 70;
       if (e.view.farShadow !== far) { e.view.farShadow = far; e.view.root.traverse((m) => { if (m.isMesh) m.castShadow = !far; }); }
       others.push({ x: e.car.pos.x, z: e.car.pos.z, color: e.color });
-      snd.push({ pos: e.car.pos, rpm: e.car.rpm, thr: e.car.throttleEff, cyl: e.cyl });
+      if (rivalSounds) rivalSounds.push({ id:e.car, epoch:e.car.controlEpoch, pos:e.car.pos, rpm:e.car.rpm, thr:e.car.throttleEff, cyl:e.cyl });
     }
     hud.others = others;
     const me = R.entrants.find((q) => q.player);
     hud.raceUpdate(dt, R, me, (e) => e.car.speed);
-    if (paused) audio.oppsOff();
-    else { audio._oppDt = dt; const f = new THREE.Vector3(); camera.getWorldDirection(f); audio.opps(snd, camera.position, f, { x: -f.z, z: f.x }); }
     if (raceMode && raceMode.finished && !paused) { raceMode.resT -= dt; if (raceMode.resT <= 0) { raceMode.finished = false; ui.show('result'); } }
   }
   // ghost
@@ -801,6 +801,10 @@ function frame(now) {
     if (window.__camOverride) window.__camOverride(camera, car);
     else if (!started) attractCam(dt);
     else updateCamera(dt);
+    if (rivalSounds && !paused) {
+      const f=camera.getWorldDirection(rivalHeading);
+      audio.opps(rivalSounds,camera.position,{x:-f.z,z:f.x},now/1000,2*settings.camera+Number(lookBack),car.controlEpoch,car.pos);
+    } else if (raceMode) audio.oppsOff();
     const nearBumper = camModes[settings.camera] === 'BUMPER';
     audio.ext = onboardCam() ? 0.25 : 1; audio.listen = nearBumper ? { nearBumper } : null;
     if ((!onboardCam() || nearBumper) && audio.receiver && hasExteriorSources(car.spec)) {
