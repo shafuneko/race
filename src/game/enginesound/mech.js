@@ -189,7 +189,7 @@ export function mechWorkletMain() {
       // chamber -> port node
       const portOf = new Int32Array(N); P.topo.ports.forEach((list, j) => list.forEach((c) => { portOf[c - 1] = j; }));
       this.cyl = Array.from({ length: N }, (_, k) => ({
-        g: gas(this.Vc + this.Vd * 0.5), port: this.valves[portOf[k]], prevTh: -1, Q: 0, xb: 0, burnStart: 0, burnDur: P.burnDur, mTrap: this.Vd * 0.4 * 1.2,
+        g: gas(this.Vc + this.Vd * 0.5), port: this.valves[portOf[k]], prevTh: -1, Q: 0, pendingQ: 0, xb: 0, burnStart: 0, burnDur: P.burnDur, mTrap: this.Vd * 0.4 * 1.2,
         scale: 1 + (rnd() - 0.5) * (P.cylVar ?? 0.08), lastV: this.Vc + this.Vd * 0.5, mb: 0, burnF: 1, unb: 0, nFire: 0, nWeak: 0, dil: 0,
       }));
       const camSet = (c) => ({ ivo: c.ivo, ivc: c.ivc, evo: c.evo, evc: c.evc, inA: c.inValveArea, exA: c.exValveArea, ivo2: c.ivo2, ivc2: c.ivc2, inA2: c.inValveArea2 || 0 });
@@ -404,11 +404,11 @@ export function mechWorkletMain() {
         const crossed = (a) => cy.prevTh >= 0 && (cy.prevTh < th ? (cy.prevTh < a && th >= a) : (cy.prevTh < a || th >= a));
         const io = this.vvtOff;
         if (dual ? camCrossed(cy.prevTh, th, prevIvc, cy.ci.ivc) : crossed((cy.ci.ivc + io) % cyc)) cy.mTrap = g.m;
-        if (crossed(sparkAt)) {
+        if (cy.prevTh !== th && crossed(sparkAt)) {
           const dfco = ovOn;
           let burn = s.cut > 0.5 ? 0 : 1, retard = 0;
           if (s.cut <= 0.5 && dfco) {
-            if (O.mode === 'burble' && rnd() < 0.8 * fuelW) { burn = 0.08 + 0.3 * rnd(); retard = O.retard * (0.6 + 0.8 * rnd()); }
+            if (O.mode === 'burble' && rnd() < 0.8 * fuelW) { burn = 0.08 + 0.3 * rnd(); retard = Math.max(0, O.retard) * (0.6 + 0.8 * rnd()); }
             else burn = rnd() < 0.04 ? 0.2 : 0;
           }
           // exhaust gas that flowed back in during valve overlap dilutes the next charge: slow, partial, missed burns
@@ -416,12 +416,27 @@ export function mechWorkletMain() {
           const dil = clamp(cy.mb / Math.max(1e-9, g.m), 0, 1); cy.dil = dil;
           if (burn > 0 && dil > (P.dilTol ?? 0.36)) { const q = clamp((dil - (P.dilTol ?? 0.36)) / 0.5, 0, 0.85); if (rnd() < q) burn *= 0.05 + 0.4 * rnd(); }
           cy.nFire++; if (burn < 0.5) cy.nWeak++;
-          cy.mb = g.m * Math.max(dil, Math.min(1, burn));            // after this cycle the chamber holds burnt gas
           const cv = P.cycleVar * (1 + (1 - Math.min(1, s.load * 2)) * 1.5) * (1 + 3 * Math.min(1, dil));
-          cy.Q = burn * cy.mTrap * (1 - dil) / 15.5 * 44e6 * (P.qHeat ?? 0.7) * cy.scale * Math.max(0.15, 1 + cv * gauss());
+          const q = burn * cy.mTrap * (1 - dil) / 15.5 * 44e6 * (P.qHeat ?? 0.7) * cy.scale * Math.max(0.15, 1 + cv * gauss());
           cy.burnDur = P.burnDur * (1 + 0.25 * cv * gauss()) * (retard ? 1.6 : 1) * (1 + Math.min(1, dil)); cy.burnStart = (sparkAt + retard) % cyc; cy.xb = 0;
+          // The overrun map can delay this spark, not advance an event already
+          // decided at sparkAt. Never read a future start as a cycle-old burn.
+          cy.pendingQ = retard > 0 ? q : 0;
+          cy.Q = retard > 0 ? 0 : q;
+          if (!cy.pendingQ) cy.mb = g.m * Math.max(dil, Math.min(1, burn));
           cy.burnF = burn;
           cy.unb = s.cut > 0.5 ? 1 : dfco ? (1 - burn) * (O.mode === 'cut' ? fuelW : Math.max(fuelW, 0.15)) : 0;
+        }
+        if (cy.pendingQ > 0) {
+          // A shift/limiter cut before ignition cancels only the queued burn.
+          // A started flame keeps releasing heat. Check this sample too: both
+          // edges can lie in one step, including across firing TDC.
+          if (s.cut > 0.5) {
+            cy.pendingQ = 0; cy.burnF = 0; cy.unb = 1;
+          } else if (cy.prevTh !== th && crossed(cy.burnStart)) {
+            cy.Q = cy.pendingQ; cy.pendingQ = 0;
+            cy.mb = g.m * Math.max(cy.dil, Math.min(1, cy.burnF));
+          }
         }
         if (cy.Q > 0) {
           const u = ((th - cy.burnStart + cyc) % cyc) / cy.burnDur;
