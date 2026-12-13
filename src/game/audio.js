@@ -3,7 +3,7 @@ import { ENGINE_SOUNDS, DEFAULT_ENGINE_SOUND } from './enginesound/presets.js';
 import { EXHAUST_IRS } from './enginesound/irs.js';
 import { mechWorkletMain } from './enginesound/mech.js';
 import { MECH } from './enginesound/mechpresets.js';
-import { cabinTransfer, connectCabinTransfer } from './enginesound/cabin.js';
+import { cabinTransfer, connectCabinTransfer, mechanismCabinListener } from './enginesound/cabin.js';
 // Procedural car audio (WebAudio): engine (firing-order harmonics + load-dependent distortion),
 // intake, tire squeal, road/curb rumble, surface crunch, wind, impacts, gear shifts.
 export class CarAudio {
@@ -353,11 +353,12 @@ export class CarAudio {
       const dop = fin(L.doppler, 0.5, 2, 1), dist = fin(L.dist, 0, 5000, 0);
       P('rpm').setTargetAtTime(rpm * dop, t, 0.012);
       if (this.receiver) {
+        const nearBumper = L.nearBumper === true, cabin = mechanismCabinListener(car.spec, onb, nearBumper);
         this.receiver.applyInletPosition(
-          L.inletM, L.tailM, t, onb && this.inletBuild === 'tuned-blocked-return', L.nearBumper === true);
-        if (this.receiverSpec !== car.spec || this.receiverOnboard !== onb) {
-          this.receiver.apply(cabinTransfer(car.spec, onb), t);
-          this.receiverSpec = car.spec; this.receiverOnboard = onb;
+          L.inletM, L.tailM, t, cabin && this.inletBuild === 'tuned-blocked-return', nearBumper);
+        if (this.receiverSpec !== car.spec || this.receiverOnboard !== cabin) {
+          this.receiver.apply(cabinTransfer(car.spec, cabin), t);
+          this.receiverSpec = car.spec; this.receiverOnboard = cabin;
         }
       } else {
         this.exLP.frequency.setTargetAtTime(onb ? 1700 : 16000, t, 0.15);

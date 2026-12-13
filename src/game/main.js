@@ -780,7 +780,8 @@ function frame(now) {
     if (window.__camOverride) window.__camOverride(camera, car);
     else if (!started) attractCam(dt);
     else updateCamera(dt);
-    audio.ext = onboardCam() ? 0.25 : 1; audio.listen = null;
+    const nearBumper = camModes[settings.camera] === 'BUMPER';
+    audio.ext = onboardCam() ? 0.25 : 1; audio.listen = nearBumper ? { nearBumper } : null;
     if (car.spec.sound === 'I4_TURBO') {
       // Nominal front snorkel and rear tail outlet points, not measured
       // chassis mounts. Compute source distances at the current camera.
@@ -789,7 +790,7 @@ function frame(now) {
       inletRxP.set(0.22, 0.15 - h, 0.43 * len).applyQuaternion(pose.quaternion).add(pose.position);
       tailRxP.set(0, 0.21 - h, -0.49 * len).applyQuaternion(pose.quaternion).add(pose.position);
       audio.listen = { inletM: camera.position.distanceTo(inletRxP), tailM: camera.position.distanceTo(tailRxP),
-        nearBumper: camModes[settings.camera] === 'BUMPER' };
+        nearBumper };
     } else if (car.spec.sound === 'V8_FLAT_TT') {
       // The 720S feeds through both rear-quarter inlets. Use an equivalent
       // equal-power distance for the shared acoustic stem, not a second DSP.
@@ -801,7 +802,7 @@ function frame(now) {
       inletRxP.set(-0.42 * width, 0.72 - h, -0.20 * len).applyQuaternion(pose.quaternion).add(pose.position);
       const right = Math.max(0.5, camera.position.distanceTo(inletRxP));
       tailRxP.set(0, 0.68 - h, -0.48 * len).applyQuaternion(pose.quaternion).add(pose.position);
-      audio.listen = { inletM: Math.SQRT2 / Math.hypot(1 / left, 1 / right), tailM: camera.position.distanceTo(tailRxP) };
+      audio.listen = { inletM: Math.SQRT2 / Math.hypot(1 / left, 1 / right), tailM: camera.position.distanceTo(tailRxP), nearBumper };
     }
     audio.update(car, paused);
   }

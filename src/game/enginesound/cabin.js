@@ -29,6 +29,15 @@ export function cabinTransfer(spec, onboard) {
   };
 }
 
+// The BUMPER camera physically sits outside. Keep this correction scoped to
+// the two stock profiles with cabin-only intake devices; S15's approved
+// front-mic sound, the other views and the legacy synth keep their mix.
+export function mechanismCabinListener(spec, onboard, nearBumper) {
+  if (!onboard || !nearBumper) return onboard;
+  return !((spec?.carId === 'TOY_86' && spec.sound === 'F4_NA') ||
+    (spec?.carId === 'MCL_720S' && spec.sound === 'V8_FLAT_TT'));
+}
+
 // Relative free-field distance transfer vs the tail outlet at the same
 // listener position. The enclosure still uses the separate cabin filter.
 // The floor excludes near-field point-source singularities.
