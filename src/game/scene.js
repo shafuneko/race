@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { gridOf, sinkUnderBand, fitPaddock } from './ground.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { SURF } from '../sim/track-core.js';
+import { barrierSignU } from './barrier-signs.js';
 import { idealLap } from '../sim/laptime.js';
 import { buildSpec } from '../sim/carspec.js';
 
@@ -102,21 +103,50 @@ function makeTextures(venue = 'KIRISHIMA RING') {
       { bg: '#0b5d3b', fg: '#ffffff', t: 'KUROSHIO', st: 'bar' },
       { bg: '#222833', fg: '#7fd3ff', t: 'HAYATE ENERGY', st: 'slash' },
     ];
-    const pw = w / P.length;
+    const pw = w / P.length, R2 = rand(9);
     P.forEach((p, k) => {
       const x0 = k * pw;
-      g.fillStyle = p.bg; g.fillRect(x0, 0, pw, h);
-      if (p.st === 'bar') { g.fillStyle = p.fg; g.globalAlpha = 0.9; g.fillRect(x0, h - 14, pw, 6); g.globalAlpha = 1; }
-      if (p.st === 'slash') { g.fillStyle = 'rgba(255,255,255,.14)'; g.beginPath(); g.moveTo(x0 + pw * 0.72, 0); g.lineTo(x0 + pw, 0); g.lineTo(x0 + pw, h); g.lineTo(x0 + pw * 0.62, h); g.fill(); }
+      // A roughly 6 × 1.35 m printed panel. The backing border, dull
+      // edge roll and bolt heads fit in the same atlas rather than new meshes.
+      g.save(); g.translate(x0, 0);
+      g.fillStyle = '#4a4d4c'; g.fillRect(0, 0, pw, h);
+      g.fillStyle = p.bg; g.fillRect(5, 5, pw - 10, h - 12);
+      g.save(); g.beginPath(); g.rect(5, 5, pw - 10, h - 12); g.clip();
+      if (p.st === 'bar') { g.fillStyle = p.fg; g.globalAlpha = 0.75; g.fillRect(5, h - 22, pw - 10, 3); g.globalAlpha = 1; }
+      if (p.st === 'slash') {
+        g.fillStyle = 'rgba(255,255,255,.10)'; g.beginPath(); g.moveTo(pw * 0.72, 0);
+        g.lineTo(pw, 0); g.lineTo(pw, h); g.lineTo(pw * 0.62, h); g.fill();
+      }
       g.fillStyle = p.fg; g.textAlign = 'center'; g.textBaseline = 'middle';
-      g.font = `italic 900 ${p.t.length > 12 ? 50 : 58}px "Arial Narrow", "Helvetica Neue", Arial, sans-serif`;
-      g.save(); g.translate(x0 + pw / 2, h * 0.47); g.scale(0.92, 1); g.fillText(p.t, 0, 0); g.restore();
-      g.fillStyle = 'rgba(0,0,0,.35)'; g.fillRect(x0 + pw - 2, 0, 2, h); // panel joint
+      g.font = `italic 850 ${p.t.length > 12 ? 49 : 56}px "Arial Narrow", "Helvetica Neue", Arial, sans-serif`;
+      g.save(); g.translate(pw / 2, h * 0.48); g.scale(0.92, 1);
+      g.fillText(p.t, 0, 0, pw - 36); g.restore();
+      const tone = g.createLinearGradient(0, 5, 0, h - 7);
+      tone.addColorStop(0, 'rgba(200,206,197,.055)');
+      tone.addColorStop(0.63, 'rgba(147,140,126,0)');
+      tone.addColorStop(1, 'rgba(98,83,60,.22)');
+      g.fillStyle = tone; g.fillRect(5, 5, pw - 10, h - 12);
+      // A finely mottled print and sparse rain streaks, strongest at the base.
+      for (let j = 0; j < 212; j++) {
+        const x = 5 + R2() * (pw - 10), y = 5 + R2() * (h - 12);
+        const alpha = 0.025 + 0.08 * Math.pow(y / h, 3);
+        g.fillStyle = R2() < 0.65 ? `rgba(34,30,24,${alpha})` : `rgba(236,230,212,${alpha * 0.65})`;
+        g.fillRect(x, y, 1 + R2() * 2.7, 1 + R2() * 2.7);
+      }
+      for (let j = 0; j < 20; j++) {
+        g.fillStyle = `rgba(49,43,34,${R2() * 0.09})`;
+        g.fillRect(5 + R2() * (pw - 10), h * (0.66 + R2() * 0.2), 1 + R2() * 3, h);
+      }
+      g.restore();
+      g.fillStyle = 'rgba(230,230,214,.23)'; g.fillRect(3, 4, pw - 6, 2);
+      g.fillStyle = 'rgba(15,17,16,.55)'; g.fillRect(pw - 2, 0, 2, h); g.fillRect(0, h - 3, pw, 3);
+      for (const x of [11, pw - 11]) for (const y of [11, h - 13]) {
+        g.fillStyle = '#242525'; g.beginPath(); g.arc(x, y + 0.7, 3.0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#a6a59b'; g.beginPath(); g.arc(x, y, 2.0, 0, Math.PI * 2); g.fill();
+        g.fillStyle = '#5f5f59'; g.fillRect(x - 1.1, y - 0.35, 2.2, 0.7);
+      }
+      g.restore();
     });
-    // weathering: dust toward the bottom, faint grime streaks
-    const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(0.75, 'rgba(60,50,40,0.05)'); gr.addColorStop(1, 'rgba(60,50,40,0.35)');
-    g.fillStyle = gr; g.fillRect(0, 0, w, h);
-    const R2 = rand(9); for (let k = 0; k < 160; k++) { g.fillStyle = `rgba(40,34,28,${R2() * 0.06})`; g.fillRect(R2() * w, h * (0.3 + R2() * 0.5), 1 + R2() * 3, h); }
   });
   const checker = canvasTex(256, 64, (g, w, h) => {
     const n = 16;
@@ -377,7 +407,7 @@ export function buildWorld(scene, track, quality, terrain) {
     g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(0, h - 6, w, 6); g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(w - 2, 0, 2, h);   // dirt line + joint
     g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(0, 8, w, 3);                                                            // reflector stripe
   }) : null;
-  const barMat = hwy ? new THREE.MeshStandardMaterial({ map: concTex, roughness: 0.85, metalness: 0 }) : new THREE.MeshStandardMaterial({ map: tex.barrier, roughness: 0.42, metalness: 0 });
+  const barMat = hwy ? new THREE.MeshStandardMaterial({ map: concTex, roughness: 0.85, metalness: 0 }) : new THREE.MeshStandardMaterial({ map: tex.barrier, roughness: 0.76, metalness: 0 });
   if (touge) {
     // galvanised W-beam guardrail on white posts every 4 m (the collision line is the rail face)
     const railTex = canvasTex(64, 64, (g, w, h) => {
@@ -410,11 +440,10 @@ export function buildWorld(scene, track, quality, terrain) {
     const g = ribbon(full, 1, (i, f) => side * wall[i], {
       yAt: (i, d, f) => yb(i) - 0.3 + f * 1.35, u: (i, v) => 0, v: (i, v) => v / (hwy ? 4 : 48), flip: side < 0,
     });
-    // remap uv: u along, v height -> swap
+    // Higher stations read rightwards from the left wall, leftwards from
+    // the right wall. Each course-facing face therefore needs its own U.
     const uvA = g.getAttribute('uv');
-    for (let k = 0; k < uvA.count; k++) { const u = uvA.getX(k), v = uvA.getY(k); uvA.setXY(k, v, 1 - u); }
-    // fix u for column (0 bottom, 1 top)
-    for (let k = 0; k < uvA.count; k++) uvA.setY(k, k % 2 === 0 ? 0 : 1);
+    for (let k = 0; k < uvA.count; k++) uvA.setXY(k, barrierSignU(uvA.getY(k), side, hwy), k % 2);
     const m = new THREE.Mesh(g, barMat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
     const back = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x9a9a94, roughness: 0.9, side: THREE.BackSide }));
     scene.add(back);
