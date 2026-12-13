@@ -5,6 +5,7 @@ import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { SURF } from '../sim/track.js';
 import { idealLap } from '../sim/laptime.js';
 import { buildSpec } from '../sim/carspec.js';
+import { buildStandSteps } from './paddock-geometry.js';
 
 function canvasTex(w, h, draw, repeat = true) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -824,20 +825,24 @@ export function buildWorld(scene, track, quality) {
     const crowdMat = new THREE.MeshStandardMaterial({ map: crowd, roughness: 0.9 });
     const seatCols = [0x2255aa, 0xcc3333, 0xdddddd];
     const real = !!track.layout.real, stSide = -paddock.pitSide;
+    const stepMats = [crowdMat, standMat];
+    // Share geometry between stands, keeping the top row and roof as their
+    // own casters. Each stand remains independently frustum-culled.
+    const lowerGeo = buildStandSteps(0, 7), topGeo = buildStandSteps(7, 1);
+    const backGeo = new THREE.BoxGeometry(56, 10, 1);
+    const roofGeo = new THREE.BoxGeometry(58, 0.4, 16);
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.4, metalness: 0.3 });
     for (let s = real ? paddock.a + 30 : 60; s < (real ? paddock.b - 28 : 420); s += 60) {
       const i = ((Math.round(s / ds) % N) + N) % N;
       const d = stSide * ((stSide > 0 ? track.wallL[i] : track.wallR[i]) + 6);
       const p = poseFrame(s, d);
       if (real && !clearOfRoad(p.x, p.z, p.yaw - stSide * Math.PI / 2, 29, -14, 2)) continue;
       const grp = new THREE.Group();
-      for (let k = 0; k < 8; k++) {
-        const step = new THREE.Mesh(new THREE.BoxGeometry(56, 0.9, 1.6), [crowdMat, crowdMat, standMat, standMat, crowdMat, crowdMat]);
-        step.position.set(0, 0.45 + k * 0.9, -k * 1.6);
-        step.castShadow = k === 7; step.receiveShadow = true;
-        grp.add(step);
-      }
-      const back = new THREE.Mesh(new THREE.BoxGeometry(56, 10, 1), standMat); back.position.set(0, 5, -13.5); grp.add(back);
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(58, 0.4, 16), new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.4, metalness: 0.3 }));
+      const lower = new THREE.Mesh(lowerGeo, stepMats), top = new THREE.Mesh(topGeo, stepMats);
+      lower.receiveShadow = top.receiveShadow = top.castShadow = true;
+      grp.add(lower, top);
+      const back = new THREE.Mesh(backGeo, standMat); back.position.set(0, 5, -13.5); grp.add(back);
+      const roof = new THREE.Mesh(roofGeo, roofMat);
       roof.position.set(0, 11, -6); roof.rotation.x = -0.08; roof.castShadow = true; grp.add(roof);
       grp.position.set(p.x, p.y - 0.3, p.z);
       grp.rotation.y = p.yaw - stSide * Math.PI / 2; // local +Z faces the track
