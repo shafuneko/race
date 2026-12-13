@@ -557,6 +557,7 @@ function startReplay(kind) {
   const boost = car.spec.turbo ? checkReplayBoost(src.boost, curCode(), src.g, src.x) : null;
   const cut = checkReplayCuts(src.cut, curCode(), src.g, src.x, GHOST_HZ);
   const load = checkReplayLoad(src.load, curCode(), src.g, src.x);
+  audio.resetCoastSource();
   replay = { ...src, boost, load, cutPlayback: cut ? {events:cut.events,time:0,loop:0} : null, t: 0, mode: 0, cam: -1, spin: 0, prevP: null, resetAudio: true, firstCutFrame:!!cut, kind };
   ui.close(); paused = false;
   document.body.classList.remove('driving'); document.body.classList.add('replay');
@@ -565,6 +566,7 @@ function startReplay(kind) {
 }
 function stopReplay() {
   audio.stopReplayCut();
+  audio.resetCoastSource();
   replay = null; document.body.classList.remove('replay'); camState.init = false;
   respawnHome(); ui.show('pause');
 }
@@ -578,7 +580,11 @@ function replayFrame(dt) {
   r.t += dt;
   const n = r.g.length / 8;
   const wrapped = r.t * GHOST_HZ >= n - 1;
-  if (wrapped) { r.t = 0; r.cam = -1; if (r.cutPlayback) r.cutPlayback.loop++; }
+  if (wrapped) {
+    r.t = 0; r.cam = -1;
+    if (r.cutPlayback) r.cutPlayback.loop++;
+    audio.resetCoastSource();
+  }
   const oldCamera = r.cam;
   const f = r.t * GHOST_HZ, i = Math.floor(f), k = f - i, a = i * 8, b = (i + 1) * 8;
   const G = r.g, L = (o) => G[a + o] + (G[b + o] - G[a + o]) * k;
@@ -863,7 +869,7 @@ function frame(now) {
       (audio.listen ||= {}).barrierPan = barrierCameraPan(wallListener.side, track.lx[i], track.lz[i], f.x, f.z);
     }
     if (!paused && !raceMode && !cityPending && world.timing.lapActive) captureCutTransition(recCut, world.timing.lapTime, engineAudioCut(car));
-    audio.update(car, paused);
+    audio.update(car, paused, !cityPending);
   }
   updateProbe(false);
   hud.update(dt, world, gp, settings, controls);

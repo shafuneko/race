@@ -297,7 +297,7 @@ B.F4_NA = () => { const b = net(); b.headers([0.62, 0.62, 0.62, 0.62], 0.04);
   b.pipe('c', 2.2, 0.057, 's'); b.join(['sA', 'sB'], 'c'); // The stock car has a single rear muffler and two lateral exits.
   // Preserve the existing total rear outlet area and layout.
   b.muffler('M', 'c', 0, { ...R4, first: true, rzHz: drone(4), pans: [-0.6, 0.6], outletTd: (R4.td ?? 0.06) / Math.SQRT2 });
-  return { ...P4('F4_NA'), topo: b.topo([[1], [2], [3], [4]]), itopo: intake(4, { rl: 0.32, rd: 0.04 }), intakeRad: IR_F, intakeLP: LP_F }; };
+  return { ...P4('F4_NA'), topo: b.topo([[1], [2], [3], [4]]), itopo: intake(4, { rl: 0.32, rd: 0.04 }), intakeRad: IR_F, intakeLP: LP_F, stockCoastFuelCut: true }; };
 // 水平対向4 (EJ20型): bank pairs (1&3 / 2&4, 180° apart) and banks of unequal length -> pulses reach the collector unevenly
 B.F4_EJ = () => { const b = net(); b.headers([0.42, 0.42, 0.42, 0.42], 0.04);
   b.pipe('bR', 0.3, 0.05, 's'); b.pipe('bL', 0.95, 0.05, 's'); b.join(['h0', 'h2'], 'bR'); b.join(['h1', 'h3'], 'bL');

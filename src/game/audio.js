@@ -117,6 +117,7 @@ export class CarAudio {
       this.camLP.connect(this.simGain).connect(this.master);
       const irKeep = this.irId || 'D'; this.irId = null; this.setIR(irKeep);
       this.sim = node; this._simSynth = this.synth; this.simKey = '';
+      this._stockCoastRelease = false; this._coastRelease = 0;
       this.P = (n) => node.parameters.get(n);
       // watchdog taps: raw engine output and the end of the exhaust chain
       const tap = (n) => { const a = ctx.createAnalyser(); a.fftSize = 1024; n.connect(a); return a; };
@@ -180,6 +181,7 @@ export class CarAudio {
       const mk = MECH[spec.sound] || MECH[DEFAULT_ENGINE_SOUND];
       const p = { ...mk(), redline: spec.redline, idle, levelMax: 24 };
       this.inletBuild = p.comp?.inletBuild;
+      this._stockCoastRelease = !!p.stockCoastFuelCut;
       this.sim.port.postMessage({ type: 'preset', p });
       return;
     }
@@ -424,7 +426,24 @@ export class CarAudio {
     if (this.ctx) this.replayCutOutput?.stop(this.ctx.currentTime);
   }
 
+  resetCoastSource() {
+    // A new source clock is independent of listening position and TV delay.
+    this._coastEpoch = ((this._coastEpoch ?? 0) + 1) & 0xffff;
+  }
+
+  _setCoastRelease(command, t) {
+    if (!this.sim || !this.mech) return;
+    const epoch = this._coastEpoch ?? 0;
+    // One k-rate value carries both epoch and command, including holds.
+    // Epoch zero uses the original 0/1 pedal values and -1 for hold.
+    const release = this._stockCoastRelease ? (command < 0 ? -1 - epoch : 2 * epoch + command) : 0;
+    if (release === (this._coastRelease ?? 0)) return;
+    this.P('coastRelease').setValueAtTime(release, t);
+    this._coastRelease = release;
+  }
+
   _muteDrive(t) {
+    this._setCoastRelease(this._driveAudio ? -1 : 0, t);
     this.replayCutOutput?.stop(t);
     this._tvMode(null, t);
     for (const n of [this.simGain, this.whGain, this.eGain, this.iGain, this.sqGain, this.rdGain,
@@ -433,7 +452,7 @@ export class CarAudio {
     }
   }
 
-  update(car, paused) {
+  update(car, paused, coastRunning = true) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime, tc = 0.03;
     if (!this._driveAudio) { this._muteDrive(t); return; }
@@ -448,6 +467,9 @@ export class CarAudio {
       const load = car.replayLoad ?? engineAudioLoad(car.engineT,this.peakT);
       P('load').setTargetAtTime(load, t, 0.012);
       P('throttle').setTargetAtTime(fin(car.throttleEff, 0, 1, 0), t, 0.02);
+      // Use the game/replay's exact effective-throttle edge, not the
+      // exponential AudioParam's backend-dependent approach to zero.
+      this._setCoastRelease(coastRunning ? +(car.throttleEff === 0) : -1, t);
       const cutParam=P('cut');
       if (car.cutPlayback) this.replayCutOutput ||= makeReplayCutOutput();
       if (!this.replayCutOutput?.apply(cutParam,car.cutPlayback,t)) cutParam.setValueAtTime(engineAudioCut(car),t);

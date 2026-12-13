@@ -317,7 +317,7 @@ export function mechWorkletMain() {
       for (const cy of this.cyl) { cy.ci = this.camLo; cy.ce = this.camLo; cy.dmi = 0; }
       this.valveWork = valveWork(N);
       this.man = { p: PATM * 0.35, T: 310 };
-      this.heat = 0.3; this.ovT = 0; this.voices = [];
+      this.heat = 0.3; this.ovT = this.stockCoastT = 0; this.voices = [];
       this.ov = Object.assign({ mode: 'crackle', time: 0.8, rate: 0.6, cool: 1.0, crack: 0.6, bang: 0.4, soft: 0.4, retard: 50, bov: 'atm' }, P.ov || {});
       this.inLP = new Biquad('lp', 900, 0.707, sr); this.inHP = new Biquad('hp', 60, 0.707, sr);
       this.inNz = new Biquad('bp', 1400, 0.7, sr);
@@ -508,6 +508,20 @@ export function mechWorkletMain() {
       // overrun / exhaust heat
       const O = this.ov, ovOn = s.thr < 0.03 && s.rpm > (P.idle || 1200) * 1.6;
       this.ovT = ovOn ? this.ovT + dt : 0;
+      // The stock warm-engine approximation commits to fuel cut after the
+      // existing lift transient, but only at sustained, fully released
+      // effective throttle. The input edge is separate from smoothed throttle
+      // and the independent shift/limiter flag.
+      let stockFuelOff = false;
+      if (P.stockCoastFuelCut) {
+        // Audio keeps rendering while the simulation is frozen. A hold
+        // preserves the exact timer and its latched state, not the old DSP.
+        if (!(tg.coastRelease < 0)) {
+          if (!ovOn || !(tg.coastRelease > 0.5)) this.stockCoastT = 0;
+          else if (s.cut <= 0.5 && this.stockCoastT < O.time) this.stockCoastT += dt;
+        }
+        stockFuelOff = this.stockCoastT >= O.time;
+      }
       const fuelW = ovOn ? Math.exp(-this.ovT / (O.mode === 'cut' ? 0.12 : O.time)) : 0;
       const hT = s.cut > 0.5 ? this.heat : ovOn ? (O.mode === 'burble' ? 0.55 * fuelW : 0) : 0.2 + 0.8 * s.load * Math.min(1, 0.3 + rpmN);
       this.heat += (hT - this.heat) * dt / (hT > this.heat ? 0.8 : O.cool);
@@ -561,14 +575,17 @@ export function mechWorkletMain() {
           if (burn > 0 && dil > (P.dilTol ?? 0.36)) { const q = clamp((dil - (P.dilTol ?? 0.36)) / 0.5, 0, 0.85); if (rnd() < q) burn *= 0.05 + 0.4 * rnd(); }
           cy.nFire++; if (burn < 0.5) cy.nWeak++;
           const cv = P.cycleVar * (1 + (1 - Math.min(1, s.load * 2)) * 1.5) * (1 + 3 * Math.min(1, dil));
-          const q = burn * cy.mTrap * (1 - dil) / 15.5 * 44e6 * (P.qHeat ?? 0.7) * cy.scale * Math.max(0.15, 1 + cv * gauss(rnd));
+          // Keep the existing draw order and residual-exhaust heuristic,
+          // but don't put fresh fuel heat or burned gas in a cut cylinder.
+          const firing = stockFuelOff ? 0 : burn;
+          const q = firing * cy.mTrap * (1 - dil) / 15.5 * 44e6 * (P.qHeat ?? 0.7) * cy.scale * Math.max(0.15, 1 + cv * gauss(rnd));
           cy.burnDur = P.burnDur * (1 + 0.25 * cv * gauss(rnd)) * (retard ? 1.6 : 1) * (1 + Math.min(1, dil)); cy.burnStart = (sparkAt + retard) % cyc; cy.xb = 0;
           // The overrun map can delay this spark, not advance an event already
           // decided at sparkAt. Never read a future start as a cycle-old burn.
           cy.pendingQ = retard > 0 ? q : 0;
           cy.Q = retard > 0 ? 0 : q;
-          if (!cy.pendingQ) cy.mb = g.m * Math.max(dil, Math.min(1, burn));
-          cy.burnF = burn;
+          if (!cy.pendingQ) cy.mb = g.m * Math.max(dil, Math.min(1, firing));
+          cy.burnF = firing;
           cy.unb = s.cut > 0.5 ? 1 : dfco ? (1 - burn) * (O.mode === 'cut' ? fuelW : Math.max(fuelW, 0.15)) : 0;
         }
         if (cy.pendingQ > 0) {
@@ -860,6 +877,7 @@ export function mechWorkletMain() {
           { name: 'rpm', defaultValue: 900, minValue: 0, maxValue: 20000, automationRate: 'k-rate' },
           { name: 'load', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
           { name: 'throttle', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+          { name: 'coastRelease', defaultValue: 0, minValue: -65536, maxValue: 131071, automationRate: 'k-rate' },
           { name: 'cut', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
           { name: 'ext', defaultValue: 1, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
           { name: 'boost', defaultValue: 0, minValue: 0, maxValue: 2, automationRate: 'k-rate' },
@@ -870,6 +888,7 @@ export function mechWorkletMain() {
         // light mode: the model runs at half rate and is upsampled 2x (half-band FIR, 8 taps per phase) -> about half the CPU
         const div = this.div = opt && opt.processorOptions && opt.processorOptions.div === 2 ? 2 : 1;
         this.dsp = new EngineDSP(sampleRate / div);
+        this.coastEpoch = 0;
         if (div === 2) {
           const c = new Float32Array(8); let sum = 0;
           for (let j = 0; j < 8; j++) { const t = j - 3.5, u = t / 4.5, w = 0.42 + 0.5 * Math.cos(Math.PI * u) + 0.08 * Math.cos(2 * Math.PI * u); c[j] = Math.sin(Math.PI * t) / (Math.PI * t) * w; sum += c[j]; }
@@ -888,8 +907,18 @@ export function mechWorkletMain() {
         if (this.stopped) return false;
         const out = outputs[0], o0 = out[0], o1 = out[1], o2 = out[2], o3 = out[3], o4 = out[4];
         if (!this.dsp.p) { for (const c of out) c.fill(0); return true; }
-        const tg = { rpm: params.rpm[0], load: params.load[0], thr: params.throttle[0], cut: params.cut[0], boost: params.boost[0] };
         const d = this.dsp;
+        let release = 0;
+        if (d.p.stockCoastFuelCut) {
+          const command = params.coastRelease?.[0] ?? 0;
+          const epoch = command < 0 ? -1 - command : command >> 1;
+          if (epoch !== this.coastEpoch) {
+            this.coastEpoch = epoch;
+            d.stockCoastT = 0;
+          }
+          release = command < 0 ? -1 : command & 1;
+        }
+        const tg = { rpm: params.rpm[0], load: params.load[0], thr: params.throttle[0], cut: params.cut[0], boost: params.boost[0], coastRelease: release };
         if (this.div === 1) { for (let i = 0; i < o0.length; i++) { d.tick(tg); o0[i] = d.out[0]; if (o1) o1[i] = d.out[1]; if (o2) o2[i] = d.dryOut + (o3 ? 0 : d.inletOut); if (o3) o3[i] = d.inletOut; if (o4) o4[i] = d.isgOut; } return true; }
         const c = this.hc, H = this.hx, Y = this.y, hasInlet = !!(o3 && d.inletProbe), hasISG = !!(o4 && d.isgPlenum);
         for (let i = 0; i < o0.length; i++) {
