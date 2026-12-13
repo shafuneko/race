@@ -33,6 +33,8 @@ export class CarAudio {
         this.sim.port.onmessage = null;
         this.sim.onprocessorerror = null;
         this.sim.disconnect();
+        // Retire the old receiver's output and automatic-pull watchdog tap.
+        this.camLP.disconnect();
         this.simGain.disconnect();
       }
       const mech = this.mech = this.synth !== 'classic' && !!this._mechOK;
