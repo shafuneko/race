@@ -12,6 +12,48 @@ import { audioPeakTorque, engineAudioLoad } from './enginesound/replay-source.js
 import { cabinTransfer, connectCabinTransfer, mechanismCabinListener } from './enginesound/cabin.js';
 const PAUSE_FADE = 0.05, TITLE_ENGINE_TAIL = 10 * PAUSE_FADE;
 
+// A rendered mechanical source can be stale if the game keeps moving
+// while its audio clock is frozen. Use the existing engine gain/fade, not
+// a source reset. The RPM threshold is the conservative witnessed mismatch.
+const THAW_RPM_DELTA = 1000;
+class LiveEngineThaw {
+  constructor(sr) {
+    this.reset();
+    this.settle = Math.max(PAUSE_FADE, PAUSE_FADE * 44100 / sr);
+  }
+  reset() {
+    this.first = this.at = this.lastRpm = null;
+    this.warm = false;
+  }
+  hold(t, state, currentRpm, nativeRpm, gain, beforeRpm = this.lastRpm) {
+    if (state === 'running') {
+      if (this.first === null) this.first = t;
+      else if (t > this.first) this.warm = true;
+      this.lastRpm = currentRpm;
+    }
+    const frozen = state === 'suspended' || state === 'interrupted';
+    const delta = Math.abs(currentRpm - nativeRpm);
+    if (this.warm && frozen && delta >= THAW_RPM_DELTA &&
+      Math.abs(currentRpm - beforeRpm) >= THAW_RPM_DELTA && this.at !== t) {
+      // This is silent media time; prevent stale gain from spilling into
+      // the first resumed quantum, including an externally resumed clock.
+      gain.cancelScheduledValues(t);
+      gain.value = 0; // silence the intrinsic value as well as its queued events
+      gain.setValueAtTime(0, t);
+      this.at = t;
+    }
+    if (this.at === null) return false;
+    const rendered = t - this.at;
+    if (frozen || rendered < this.settle ||
+      (rendered < 2 * this.settle && delta > THAW_RPM_DELTA / 4)) return true;
+    // By now either the actual native RPM has caught up, or this bounded
+    // wait already excludes pre-thaw history. Live controls retain their
+    // ordinary smoothing; the unchanged short engine fade starts now.
+    this.at = null;
+    return false;
+  }
+}
+
 // Procedural car audio (WebAudio): engine (firing-order harmonics + load-dependent distortion),
 // intake, tire squeal, road/curb rumble, surface crunch, wind, impacts, gear shifts.
 export class CarAudio {
@@ -50,7 +92,7 @@ export class CarAudio {
     this._simRebuilds = this._wd?.rebuilds ?? this._simRebuilds ?? 0;
     this.sim = this.simGain = this.camLP = this.conv = this._wd = this.P = null;
     this.receiver = this.receiverSpec = this.engineRadiation = this.exLP = this.exG = this.dryG = this.cabin = null;
-    this.simKey = '';
+    this.simKey = ''; this._liveThaw = null;
   }
   _cancelTitleTail() {
     if (!this._titleTail) return;
@@ -60,6 +102,7 @@ export class CarAudio {
   // Pause and Garage are warm. Only leaving the drive for Title releases its Worklet.
   endDrive() {
     this._driveAudio = false;
+    this._liveThaw?.reset();
     this._cancelTitleTail();
     const ctx = this.ctx, sim = this.sim;
     if (!ctx) return;
@@ -121,6 +164,7 @@ export class CarAudio {
       this.sim = node; this._simSynth = this.synth; this.simKey = '';
       this._stockCoastRelease = false; this._coastRelease = 0;
       this.P = (n) => node.parameters.get(n);
+      this._liveThaw = mech ? new LiveEngineThaw(ctx.sampleRate) : null;
       // watchdog taps: raw engine output and the end of the exhaust chain
       const tap = (n) => { const a = ctx.createAnalyser(); a.fftSize = 1024; n.connect(a); return a; };
       this._wd = { raw: tap(node), post: tap(this.camLP), buf: new Float32Array(1024), next: 0, quiet: 0, err: false, rebuilds: this._simRebuilds ?? 0 };
@@ -178,6 +222,7 @@ export class CarAudio {
     const key = (spec.sound || DEFAULT_ENGINE_SOUND) + ':' + spec.redline + ':' + (this.mech ? 'm' + idle : 'c');
     if (key === this.simKey) return;
     this.simKey = key;
+    this._liveThaw?.reset();
     this.peakT = audioPeakTorque(spec);
     if (this.mech) {   // the engine as built: gas cycle + real exhaust/intake layout (mechpresets.js)
       const mk = MECH[spec.sound] || MECH[DEFAULT_ENGINE_SOUND];
@@ -428,7 +473,21 @@ export class CarAudio {
     if (this.ctx) this.replayCutOutput?.stop(this.ctx.currentTime);
   }
 
+  livePitRestart(beforeRpm, rpm) {
+    // A pit reset can complete between frames while native audio is
+    // frozen. Fence the old receiver here, not on the next render tick.
+    // This never requests a native resume, including when muted.
+    const ctx = this.ctx, thaw = this._liveThaw, state = ctx?.state;
+    if (!thaw || !this.sim || !this.simKey || !this._driveAudio ||
+      (state !== 'suspended' && state !== 'interrupted') ||
+      !Number.isFinite(beforeRpm) || !Number.isFinite(rpm)) return;
+    const t = ctx.currentTime, p = this.P('rpm'), next = Math.max(0, Math.min(19000, rpm));
+    if (thaw.hold(t, state, next, p.value, this.simGain.gain, beforeRpm))
+      p.setTargetAtTime(next, t, 0.012);
+  }
+
   resetCoastSource() {
+    this._liveThaw?.reset();
     // A new source clock is independent of listening position and TV delay.
     this._coastEpoch = ((this._coastEpoch ?? 0) + 1) & 0xffff;
   }
@@ -459,7 +518,14 @@ export class CarAudio {
     if (!this.ctx) return;
     const t = this.ctx.currentTime, tc = 0.03;
     if (!this._driveAudio) { this._muteDrive(t); return; }
-    if (this.ctx.state !== 'running' && this.ctx.state !== 'closed' && !this._resuming) { this._resuming = true; this.ctx.resume().finally(() => { this._resuming = false; }); }
+    const state = this.ctx.state;
+    const thaw = this._liveThaw;
+    const liveThaw = this.sim && this.simKey && thaw && livePhysicsStep > 0 && coastRunning && Number.isFinite(car?.rpm)
+      ? thaw : null;
+    const keepSilent = liveThaw?.hold(t, state, car.rpm, this.P('rpm').value, this.simGain.gain);
+    if (!this.muted && state !== 'running' && state !== 'closed' && !this._resuming) {
+      this._resuming = true; this.ctx.resume().finally(() => { this._resuming = false; });
+    }
     if (paused) { this._muteDrive(t); return; }
     const fin = (x, lo, hi, d = lo) => (x === x && isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d);
     const rpm = fin(car.rpm, 0, 19000, 900);
@@ -512,7 +578,8 @@ export class CarAudio {
         this.cabin.gain.setTargetAtTime(onb ? 5 : 0, t, 0.15);
       }
       this.camLP.frequency.setTargetAtTime(Math.max(1800, 18000 / (1 + dist / 45)), t, 0.1);
-      this.simGain.gain.setTargetAtTime((tv ? tvPathCapGain(tv.delay) : 1) / (1 + dist / 14), t, 0.08);
+      if (!keepSilent || liveThaw !== this._liveThaw || liveThaw.at === null)
+        this.simGain.gain.setTargetAtTime((tv ? tvPathCapGain(tv.delay) : 1) / (1 + dist / 14), t, 0.08);
     }
     const f = rpm / 120; // half-order Hz
     const load = fin(car.engineT / 200, 0, 1, 0);

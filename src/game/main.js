@@ -466,7 +466,9 @@ function resetRun() { skids.clear(); rec = []; recX = []; recBoost = []; recCut 
 function restart() {
   if (raceMode) clearRace();
   if (CITY) { respawnHome(); skids.clear(); camState.init = false; return; }
+  const beforeRpm = car.rpm;
   world.respawn(track.layout.spawnS);
+  audio.livePitRestart(beforeRpm, car.rpm);
   skids.clear(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recNext = 0; hud.resetSectors();
   camState.init = false;
   hud.message('アウトラップ ― スタートラインを越えると計測開始', '', 3);
