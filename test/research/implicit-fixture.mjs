@@ -18,7 +18,8 @@ export function fixture(speed=8,nx=8,ny=3,weakening='lagged',pressure='cell',pat
     })))};
   const y=[0,.56,0,0,0,Math.sin(.02),Math.cos(.02),.02,.03,.04,.05,...zeros(5),.08,-.05,
     .5,-.2,speed,.2,-.15,.1,.05,-.1,.03,.08,150,...[1,.8,1.1,.9].map(k=>k*speed/.3),.1,-.1,0,0];
-  const patches=p.wheels.map(()=>carcassPatch(brushPatch({nx,ny,transport:'movingPaths',weakening,pressure,...patchOptions})));
+  const {carcassOptions,...options}=patchOptions;
+  const patches=p.wheels.map(()=>carcassPatch(brushPatch({nx,ny,transport:'movingPaths',weakening,pressure,...options}),carcassOptions));
   const h=patches.map(b=>freshCarcass(freshHistory(b)));
   return {p,y,patches,h};
 }

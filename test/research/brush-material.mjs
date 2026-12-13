@@ -71,20 +71,22 @@ function outward(A,B,C){
   return B>=0?-2*C/(B+Math.sqrt(d)):(Math.sqrt(d)-B)/(2*A);
 }
 
-// Over unit time X'=-d-kY, Y'=kX. In r=2 tan(k t/2)/k both coordinates
-// are quadratic rationals. No radius division or small-camber cutoff.
-export function traceLabel(x,y,d,k,a,b,retain=false){
+// Over unit time X'=-d-k(Y+qy), Y'=k(X+qx). Coordinates are relative
+// to the shear footprint. The optional offset is frozen for each trial.
+// In r=2 tan(k t/2)/k both coordinates are quadratic rationals.
+export function traceLabel(x,y,d,k,a,b,retain=false,qx=0,qy=0){
   if(Math.abs(x)>a||Math.abs(y)>b||Math.abs(k)>=Math.PI)throw Error('invalid material arc');
   const parts=[];
   let t=0;
   while(t<1){
-    const u=d+k*y,c=k*k/4;
-    const rx=outward(-c*(x+a),-u,x-a),lx=outward(c*(x-a),u,-x-a);
-    const ry=outward(-k*d/2-c*(y+b),k*x,y-b),ly=outward(k*d/2+c*(y-b),-k*x,-y-b);
+    const u=d+k*(y+qy),c=k*k/4;
+    const rx=outward(-c*(x+a+2*qx),-u,x-a),lx=outward(c*(x-a+2*qx),u,-x-a);
+    const ry=outward(-k*d/2-c*(y+b+2*qy),k*(x+qx),y-b);
+    const ly=outward(k*d/2+c*(y-b+2*qy),-k*(x+qx),-y-b);
     const end=k===0?1-t:2*Math.tan(k*(1-t)/2)/k;
     const r=Math.min(end,lx,rx,ly,ry),den=1+c*r*r;
-    const X=r===lx?-a:r===rx?a:x-(u+2*c*x*r)*r/den;
-    const Y=r===ly?-b:r===ry?b:y+k*(x-u*r/2)*r/den;
+    const X=r===lx?-a:r===rx?a:x-(u+2*c*(x+qx)*r)*r/den;
+    const Y=r===ly?-b:r===ry?b:y+k*(x+qx-u*r/2)*r/den;
     const next=r===end?1:t+(k===0?r:2*Math.atan(k*r/2)/k);
     if(Math.abs(X)>a||Math.abs(Y)>b||next<t||parts.length>=12)throw Error('unresolved material crossing');
     const exit=next<1;
@@ -102,7 +104,7 @@ export function traceLabel(x,y,d,k,a,b,retain=false){
 // every OTHER label must use that same time to preserve the prescribed
 // normal resultant between knots. Reuse the original crossing times,
 // including a zero-length exit at the start of a new interval.
-function alignedPaths(p,paths,d,k,N0,N1,emit,peers){
+function alignedPaths(p,paths,d,k,N0,N1,emit,peers,qx,qy){
   const cuts=new Set([1]);
   const include=path=>{
     for(const arc of path.parts)if(arc.exit)cuts.add(arc.end);
@@ -111,7 +113,7 @@ function alignedPaths(p,paths,d,k,N0,N1,emit,peers){
   // Optional replay-only sampling points. They contribute times, never
   // stress, pressure, area or force. Transport copies, not peer states.
   if(peers)for(const points of peers)for(let i=0;i<points.X.length;i++){
-    const path=traceLabel(points.X[i],points.Y[i],d,k,p.length/2,p.width/2,true);
+    const path=traceLabel(points.X[i],points.Y[i],d,k,p.length/2,p.width/2,true,qx,qy);
     include(path);
     points.X[i]=path.x;points.Y[i]=path.y;
   }
@@ -123,8 +125,8 @@ function alignedPaths(p,paths,d,k,N0,N1,emit,peers){
     // Use the closer endpoint to preserve an almost coincident event.
     const left=t-a.start<a.end-t;
     const x=left?a.x0:a.x1,y=left?a.y0:a.y1,h=left?t-a.start:t-a.end;
-    const r=k===0?h:2*Math.tan(k*h/2)/k,c=k*k/4,u=d+k*y;
-    return [x-(u+2*c*x*r)*r/(1+c*r*r),y+k*(x-u*r/2)*r/(1+c*r*r)];
+    const r=k===0?h:2*Math.tan(k*h/2)/k,c=k*k/4,u=d+k*(y+qy);
+    return [x-(u+2*c*(x+qx)*r)*r/(1+c*r*r),y+k*(x+qx-u*r/2)*r/(1+c*r*r)];
   }
   let t0=0;
   for(const t1 of [...cuts].sort((a,b)=>a-b)){
@@ -205,11 +207,24 @@ export function continuousPath(g,N,count){
   return [...times].sort((a,b)=>a-b).map(t=>({t,N:value(t)}));
 }
 
-// Geometry and pressure are independent of the carcass translation rate.
-// Cache only within this evaluation of the outer velocity residual.
+// Only a nominal footprint is independent of the unknown carcass rate.
+// Rebuild the full geometry for each trial of a moving shear footprint.
 export function materialTrial(p,h,g,v,N,dt,peerPositions){
   if(!(Number.isFinite(N)&&N>=0&&Number.isFinite(dt)&&dt>0))throw Error('invalid material load');
   if(p.resolution)validateResolution(p,h);
+  if(p.carcass?.offset==='shear'){
+    if(h.q?.length!==2||!h.q.every(Number.isFinite)||p.resolution?.scheme!=='tread')
+      throw Error('invalid translated shear footprint');
+    return rate=>{
+      const qx=h.q[0]+dt*rate[0]/2,qy=h.q[1]+dt*rate[1]/2;
+      if(!Number.isFinite(qx)||!Number.isFinite(qy))throw Error('invalid shear offset');
+      return prepare(p,h,g,v,N,dt,peerPositions,qx,qy)(rate);
+    };
+  }
+  return prepare(p,h,g,v,N,dt,peerPositions,0,0);
+}
+
+function prepare(p,h,g,v,N,dt,peerPositions,qx,qy){
   const {tread,twist}=materialFlow(g,v),{n,length,width}=p;
   const normal=cross(g.fwd,g.lat),omega=dot(mul(g.angularJ,v),normal);
   const vel=mul(g.J,v),sx=-dot(vel,g.fwd),sy=-dot(vel,g.lat);
@@ -223,8 +238,8 @@ export function materialTrial(p,h,g,v,N,dt,peerPositions){
   });
   const travel=r?.travel??.5,limit=r?.angle??1;
   const count=Math.max(p.substeps,Math.ceil(dt*Math.max(
-    (Math.abs(tread)+Math.abs(twist)*width/2)/(travel*length),
-    Math.abs(twist)*length/(2*travel*width),Math.abs(twist)/limit,
+    (Math.abs(tread+twist*qy)+Math.abs(twist)*width/2)/(travel*length),
+    Math.abs(twist)*(length/2+Math.abs(qx))/(travel*width),Math.abs(twist)/limit,
     r?Math.abs(omega)/limit:0,r?1/r.seconds:0)));
   if(!Number.isSafeInteger(count))throw Error('invalid material resolution');
   const knots=r?.load==='continuous'?continuousPath(g,N,count):normalPath(g,N,count),plan=[];
@@ -232,7 +247,7 @@ export function materialTrial(p,h,g,v,N,dt,peerPositions){
   let {X,Y}=h,base=pressure(p,X,Y,knots[0].N),exits=0,capacityImpulse=0,segments=0;
   for(let j=1;j<knots.length;j++){
     const T=dt*(knots[j].t-knots[j-1].t);
-    const paths=X.map((x,i)=>traceLabel(x,Y[i],T*tread,T*twist,length/2,width/2,r?.alignExits));
+    const paths=X.map((x,i)=>traceLabel(x,Y[i],T*tread,T*twist,length/2,width/2,r?.alignExits,qx,qy));
     X=paths.map(o=>o.x);
     Y=paths.map(o=>o.y);
     const emit=(i,arc,end)=>{
@@ -245,7 +260,7 @@ export function materialTrial(p,h,g,v,N,dt,peerPositions){
       base[i]=end;
     };
     if(r?.alignExits&&(peers||paths.some(o=>o.parts.length>1))){
-      segments+=alignedPaths(p,paths,T*tread,T*twist,knots[j-1].N,knots[j].N,emit,peers);
+      segments+=alignedPaths(p,paths,T*tread,T*twist,knots[j-1].N,knots[j].N,emit,peers,qx,qy);
     }else{
       const end=pressure(p,X,Y,knots[j].N);
       for(let i=0;i<n;i++)for(const arc of paths[i].parts)emit(i,arc,arc.exit?0:end[i]);
@@ -259,12 +274,13 @@ export function materialTrial(p,h,g,v,N,dt,peerPositions){
     let spinImpulse=0;
     for(const {i,arc,start,end,duration,c,s} of plan){
       if(duration>0){
-        const vx=sx+omega*arc.y-rate[0],vy=sy-omega*arc.x-rate[1];
+        const X=arc.x+qx,Y=arc.y+qy;
+        const vx=sx+omega*Y-rate[0],vy=sy-omega*X-rate[1];
         const q=second?objectiveVisit(p,x[i],y[i],c*vx+s*vy,c*vy-s*vx,start,duration,end,objective?omega:0):
           memorySegment(p,x[i],y[i],z[i],w[i],vx,vy,start,duration,end);
         const fx=c*q.ix-s*q.iy,fy=s*q.ix+c*q.iy;
         const couple=objective?q.couple:0;
-        ix+=fx;iy+=fy;mz+=arc.x*fy-arc.y*fx+couple;
+        ix+=fx;iy+=fy;mz+=X*fy-Y*fx+couple;
         spinImpulse+=couple;
         work+=vx*fx+vy*fy-omega*couple;
         plastic+=q.plastic;release+=q.release;

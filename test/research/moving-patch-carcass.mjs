@@ -3,9 +3,11 @@
 import {materialTrial} from './brush-material.mjs';
 import {advancePatch,historyEnergy} from './moving-history-patch.mjs';
 import {dot} from './suspension-jacobian.mjs';
-export function carcassPatch(p,{Kx=180000,Ky=140000,Cx=5000,Cy=5000}={}){
+export function carcassPatch(p,{Kx=180000,Ky=140000,Cx=5000,Cy=5000,offset='nominal'}={}){
  if(![Kx,Ky,Cx,Cy].every(x=>Number.isFinite(x)&&x>0))throw Error('invalid carcass');
- return {...p,carcass:{K:[Kx,Ky],C:[Cx,Cy]}};
+ if(!['nominal','shear'].includes(offset)||offset==='shear'&&p.resolution?.scheme!=='tread')
+   throw Error('invalid shear model');
+ return {...p,carcass:{K:[Kx,Ky],C:[Cx,Cy],offset}};
 }
 export const freshCarcass=h=>({...h,q:[0,0],u:[0,0]});
 export function totalPatchEnergy(p,h){return historyEnergy(p,h)+(p.carcass?.K.reduce((s,k,i)=>s+.5*k*h.q[i]**2,0)??0);}

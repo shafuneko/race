@@ -67,6 +67,9 @@ export function validateImplicit17(p,y,patches,histories,links,dt,torque){
       if(h.w.some(w=>w<0||w>1+1e-12))throw Error('invalid activation history');
     }
     if(b.carcass){
+      const offset=b.carcass.offset??'nominal';
+      if(!['shear','nominal'].includes(offset)||offset==='shear'&&b.resolution?.scheme!=='tread')
+        throw Error('invalid carcass offset');
       vector(h.q,2,'carcass q');vector(h.u,2,'carcass rate');
       for(const a of [b.carcass.K,b.carcass.C]){
         vector(a,2,'carcass coefficients');
