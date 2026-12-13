@@ -100,9 +100,19 @@ export function traceLabel(x,y,d,k,a,b,retain=false){
 // every OTHER label must use that same time to preserve the prescribed
 // normal resultant between knots. Reuse the original crossing times,
 // including a zero-length exit at the start of a new interval.
-function alignedPaths(p,paths,d,k,N0,N1,emit){
+function alignedPaths(p,paths,d,k,N0,N1,emit,peers){
   const cuts=new Set([1]);
-  for(const path of paths)for(const arc of path.parts)if(arc.exit)cuts.add(arc.end);
+  const include=path=>{
+    for(const arc of path.parts)if(arc.exit)cuts.add(arc.end);
+  };
+  paths.forEach(include);
+  // Optional replay-only sampling points. They contribute times, never
+  // stress, pressure, area or force. Transport copies, not peer states.
+  if(peers)for(const points of peers)for(let i=0;i<points.X.length;i++){
+    const path=traceLabel(points.X[i],points.Y[i],d,k,p.length/2,p.width/2,true);
+    include(path);
+    points.X[i]=path.x;points.Y[i]=path.y;
+  }
   const index=Array(p.n).fill(0);
   function point(a,t){
     if(t===a.end)return [a.x1,a.y1];
@@ -195,7 +205,7 @@ export function continuousPath(g,N,count){
 
 // Geometry and pressure are independent of the carcass translation rate.
 // Cache only within this evaluation of the outer velocity residual.
-export function materialTrial(p,h,g,v,N,dt){
+export function materialTrial(p,h,g,v,N,dt,peerPositions){
   if(!(Number.isFinite(N)&&N>=0&&Number.isFinite(dt)&&dt>0))throw Error('invalid material load');
   if(p.resolution)validateResolution(p,h);
   const {tread,twist}=materialFlow(g,v),{n,length,width}=p;
@@ -204,6 +214,11 @@ export function materialTrial(p,h,g,v,N,dt){
   // Resolve at least two samples per traversal and stay within one
   // tangent-half-angle chart. Extra resolution is prescribed explicitly.
   const r=p.resolution,objective=r?.scheme==='tread',second=objective||r?.scheme==='normal';
+  if(peerPositions&&!r?.alignExits)throw Error('shared replay requires aligned exits');
+  const peers=peerPositions?.map(({X,Y})=>{
+    if(X.length!==Y.length)throw Error('inconsistent replay positions');
+    return {X:X.slice(),Y:Y.slice()};
+  });
   const travel=r?.travel??.5,limit=r?.angle??1;
   const count=Math.max(p.substeps,Math.ceil(dt*Math.max(
     (Math.abs(tread)+Math.abs(twist)*width/2)/(travel*length),
@@ -227,8 +242,8 @@ export function materialTrial(p,h,g,v,N,dt){
       if(arc.exit)exits++;
       base[i]=end;
     };
-    if(r?.alignExits&&paths.some(o=>o.parts.length>1)){
-      segments+=alignedPaths(p,paths,T*tread,T*twist,knots[j-1].N,knots[j].N,emit);
+    if(r?.alignExits&&(peers||paths.some(o=>o.parts.length>1))){
+      segments+=alignedPaths(p,paths,T*tread,T*twist,knots[j-1].N,knots[j].N,emit,peers);
     }else{
       const end=pressure(p,X,Y,knots[j].N);
       for(let i=0;i<n;i++)for(const arc of paths[i].parts)emit(i,arc,arc.exit?0:end[i]);

@@ -20,14 +20,33 @@ jobs:
       - name: Material spin, continuous unloading and actuator boundaries
         run: |
           node test/r6-material-objectivity.mjs
+          node test/r6-material-solution.mjs
           node test/r6-actuator-timeline.mjs
           node test/r6-resolution-drive.mjs '{"speed":25,"fixed":true,"alignExits":true,"T":0.032,"sw":0.01548}'
           node test/r6-resolution-drive.mjs '{"speed":-8,"layout":"lattice","alignExits":true,"T":0.032,"sw":0.01548}'
       - name: Scalar steady solution and common pressure knots
         if: matrix.cases == 'BDF'
         run: node test/r6-steady-analytic.mjs
+      - name: Replay fixed slip, pressure and carcass histories
+        if: matrix.cases == 'HI'
+        run: |
+          node test/r6-resolution-replay.mjs 25 16 8,16,32
+          node test/r6-resolution-replay.mjs 25 16 8,16,32 common
       - name: Independent steady inflow, component error below one percent
         run: node test/r6-material-inflow.mjs tread grid ${{ matrix.cases }} 128 48
+      - name: Material time sensitivity on a fixed coarse grid
+        if: matrix.cases == 'BDF'
+        run: |
+          node test/r6-resolution-drive.mjs '{"speed":25,"alignExits":true,"seconds":0.00025}' > "$RUNNER_TEMP/coarse.json"
+          node test/r6-resolution-drive.mjs '{"speed":25,"alignExits":true,"seconds":0.000125}' > "$RUNNER_TEMP/fine.json"
+          node test/r6-resolution-pair.mjs "$RUNNER_TEMP/coarse.json" "$RUNNER_TEMP/fine.json"
+      - name: Adaptive mechanical intervals on a fixed coarse grid
+        if: matrix.cases == 'HI'
+        run: |
+          for dt in 0.004 0.0005; do
+            node test/r6-resolution-drive.mjs '{"speed":25,"alignExits":true,"seconds":0.000125,"dt":'"$dt"',"accuracy":{"force":10,"moment":0.5,"power":100}}' > "$RUNNER_TEMP/$dt.json"
+          done
+          node test/r6-resolution-pair.mjs "$RUNNER_TEMP/0.004.json" "$RUNNER_TEMP/0.0005.json"
   moving:
     runs-on: ubuntu-latest
     timeout-minutes: 5
