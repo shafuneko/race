@@ -32,25 +32,33 @@ assert.equal(replayBoostAt(null,0,0,true,0),0,'legacy lift preserved exactly');
 assert.equal(replayBoostAt(history,0,0,false,.7),0,'NA ignores sidecar');
 assert.ok(Math.abs(replayBoostAt(history,1,.5,true,0)-.721)<1e-6);
 
-// The actual CarAudio.update sends the same boost for live state and
-// playback at the same 30Hz samples, independently of listening view.
-function play(boost, tv) {
-  const a=new CarAudio(), p=[];
+// Source controls are independent of the listener, even when TV is gone
+// but the last Doppler observation is still decaying in a direct view.
+function play(boost, mech, view) {
+  const a=new CarAudio(), source={};
   const param=()=>({setTargetAtTime(){},setValueAtTime(){}});
-  const node=()=>({frequency:param(),gain:param()});
-  a.ctx={state:'running',currentTime:1};a.sim={};a.mech=!!tv;
-  a.P=n=>n==='boost'?{setTargetAtTime:(...v)=>p.push(v)}:param();
-  a.setEngine=()=>{};a._watchdog=()=>{};a._tvMode=()=>{};
-  a.listen=tv?{tv:{delay:.1},doppler:1.2}:{};
-  for(const name of ['exLP','exG','dryG','cabin','camLP','simGain','eOsc','eOsc2','eSub','iAM','eLP','eGain','whOsc','whBP','whGain','iBP','iGain','sqGain','scrGain','scrBP','sqBP','sqBP2','rdGain','rdLP','cbOsc','cbGain','grGain','wGain','refDelay','refGain','refPan','whoGain','whoBP','whoPan','tunGain','scGain','wLP']) a[name]={...node(),delayTime:param()};
+  const node=()=>({frequency:param(),gain:param(),pan:param(),delayTime:param()});
+  a.ctx={state:'running',currentTime:1};a.sim={};a.mech=mech;a._driveAudio=true;
+  a.P=n=>({...param(),setTargetAtTime:(v)=>{source[n]=v;}});
+  a.setEngine=()=>{};a._watchdog=()=>{};a._tvMode=tv=>{source.tv=tv??null;};
+  const tv={delay:.1},doppler=1.2;
+  a.ext=view==='onboard'?.25:1;
+  a.listen={...(view==='live'?{}:{doppler}),...(view==='tv'?{tv}:{})};
+  for(const name of ['exLP','exG','dryG','cabin','camLP','simGain','eOsc','eOsc2','eSub','iAM','eLP','eGain','whOsc','whBP','whGain','iBP','iGain','sqGain','scrGain','scrBP','sqBP','sqBP2','rdGain','rdLP','cbOsc','cbGain','grGain','wGain','refDelay','refGain','refPan','whoGain','whoBP','whoPan','tunGain','scGain','wLP']) a[name]=node();
   a._setDrive=()=>{};
   const spec=buildSpec('F','RWD',null,'I6_NA','NIS_S15');
-  a.update({spec,rpm:5800,throttleEff:0,engineT:0,speed:50,gear:3,wheels:[],boost},false);
-  return p[0];
+  a.update({spec,rpm:5800,throttleEff:0,engineT:0,speed:50,gear:3,wheels:[],boost,replayLoad:.68},false);
+  return [source.rpm,source.load,source.boost,source.tv,source.ext];
 }
 for(let i=0;i<n-1;i++){
-  const input=history.samples[i];
-  assert.deepEqual(play(replayBoostAt(restarted,i,0,true,0),true),play(input,false));
+  const input=history.samples[i], playback=replayBoostAt(restarted,i,0,true,0);
+  assert.deepEqual(play(input,true,'live'),[5800,.68,input,null,1]);
+  assert.deepEqual(play(playback,true,'tv'),[5800,.68,input,{delay:.1},1]);
+  assert.deepEqual(play(playback,true,'chase'),[5800,.68,input,null,1]);
+  assert.deepEqual(play(playback,true,'onboard'),[5800,.68,input,null,.25]);
+  // Classic / unavailable mechanism retains the old pitch behavior.
+  assert.deepEqual(play(playback,false,'tv'),[6960,.68,input,null,1]);
+  assert.deepEqual(play(playback,false,'chase'),[6960,.68,input,null,1]);
 }
 
 const previous={time:90,xr:'retain these legacy bytes',xb1:{sentinel:true}};

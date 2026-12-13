@@ -6,7 +6,10 @@ states, crank/valve timing, pressure and combustion behavior, not only the
 pitch reaching the camera. For example, the 720S can see a false 4,000 RPM
 while playing back a true 3,200 RPM segment.
 
-The test implementation keeps the recorded RPM as the source input. The
+Full and Lite keep recorded RPM as the source input in every replay view.
+When leaving TV, the remaining listener Doppler observation never feeds
+back into the engine while the native receiver crossfades to the direct
+Chase/Onboard path. Classic keeps its existing pitch approximation. The
 TV engine wave travels through an interpolated native delay whose value is
 the retarded travel time, solving `c*d = |camera - source(t-d)|` from the
 30 Hz replay positions using bounded fixed-point iteration. A steady radial

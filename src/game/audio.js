@@ -485,13 +485,13 @@ export class CarAudio {
       }
       P('ext').setTargetAtTime(this.ext, t, 0.2);
       P('boost').setTargetAtTime(fin(car.boost, 0, 2, 0), t, 0.02);
-      // listening position: chase (exterior), onboard (muffled exhaust, cabin boom, intake/turbo up),
-      // replay TV camera (distance attenuation + air absorption; Doppler shifts the whole engine)
+      // The physical source never follows listener motion, including when
+      // the TV delay path crossfades back to a direct Chase/Onboard receiver.
       const L = this.listen || {}, onb = this.ext < 0.5;
-      const dop = fin(L.doppler, 0.5, 2, 1), dist = fin(L.dist, 0, 5000, 0);
-      const tv = this.mech ? L.tv : null;
+      const dist = fin(L.dist, 0, 5000, 0), tv = this.mech ? L.tv : null;
       this._tvMode(tv, t);
-      P('rpm').setTargetAtTime(rpm * (tv ? 1 : dop), t, 0.012);
+      // Keep the pitch-based approximation in Classic only.
+      P('rpm').setTargetAtTime(this.mech ? rpm : rpm * fin(L.doppler, 0.5, 2, 1), t, 0.012);
       if (this.receiver) {
         const nearBumper = L.nearBumper === true, cabin = mechanismCabinListener(car.spec, onb, nearBumper);
         const exterior = cabin ? null : L.exterior;
