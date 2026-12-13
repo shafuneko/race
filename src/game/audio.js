@@ -8,40 +8,84 @@ import { makeRivalObservations } from './enginesound/rivals.js';
 import { engineAudioCut, makeReplayCutOutput } from './enginesound/replay-cut.js';
 import { audioPeakTorque, engineAudioLoad } from './enginesound/replay-source.js';
 import { cabinTransfer, connectCabinTransfer, mechanismCabinListener } from './enginesound/cabin.js';
+const PAUSE_FADE = 0.05, TITLE_ENGINE_TAIL = 10 * PAUSE_FADE;
+
 // Procedural car audio (WebAudio): engine (firing-order harmonics + load-dependent distortion),
 // intake, tire squeal, road/curb rumble, surface crunch, wind, impacts, gear shifts.
 export class CarAudio {
-  constructor() { this.ctx = null; this.volume = 0.8; this.muted = false; this.sim = null; this.simKey = ''; this.ext = 1; this.onPop = null; this.synth = 'mech'; }
+  constructor() { this.ctx = null; this.volume = 0.8; this.muted = false; this.sim = null; this.simKey = ''; this.ext = 1; this.onPop = null; this.synth = 'mech'; this._driveAudio = false; }
 
   // physical engine sound (AudioWorklet). Falls back to the additive synth if worklets are unavailable.
   _startSim(ctx) {
     if (!ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') return;
-    const blob = (fn) => URL.createObjectURL(new Blob(['(' + fn.toString() + ')();'], { type: 'application/javascript' }));
-    ctx.audioWorklet.addModule(blob(engineWorkletMain)).then(() => {
-      // mechanism model (機構版): its own processor; if it cannot load, the classic model is used
-      return ctx.audioWorklet.addModule(blob(mechWorkletMain)).then(() => { this._mechOK = true; }, (e) => console.warn('mech engine worklet unavailable', e));
-    }).then(() => { this._buildSim(ctx); }).catch((e) => console.warn('engine worklet unavailable, using synth', e));
+    // Processor registrations belong to the shared context, not one drive.
+    if (!this._simModules) {
+      const add = (fn) => {
+        const url = URL.createObjectURL(new Blob(['(' + fn.toString() + ')();'], { type: 'application/javascript' }));
+        return ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+      };
+      this._simModules = add(engineWorkletMain).then(() => {
+        return add(mechWorkletMain).then(() => { this._mechOK = true; }, (e) => console.warn('mech engine worklet unavailable', e));
+      }).then(() => true, (e) => { console.warn('engine worklet unavailable, using synth', e); return false; });
+    }
+    this._simModules.then(ready => {
+      if (ready && this.ctx === ctx && this._driveAudio && !this.sim) this._buildSim(ctx);
+    }).catch(e => console.warn('engine worklet unavailable, using synth', e));
   }
-  // engine node + its exhaust chain. Rebuilt by the watchdog if it ever goes silent or non-finite.
+  _retireSim(ctx) {
+    const node = this.sim;
+    if (!node) return;
+    this.replayCutOutput?.stop(ctx.currentTime);
+    if (this.tvPath) { this.tvPath.disconnect(); this.tvPath = null; this.tvClock = null; }
+    // Disconnecting alone does not retire a zero-input Worklet.
+    node.port.postMessage({ type: 'stop' });
+    node.port.onmessage = null;
+    node.onprocessorerror = null;
+    node.disconnect();
+    this.camLP.disconnect();
+    this.simGain.disconnect();
+    this._simRebuilds = this._wd?.rebuilds ?? this._simRebuilds ?? 0;
+    this.sim = this.simGain = this.camLP = this.conv = this._wd = this.P = null;
+    this.receiver = this.receiverSpec = this.engineRadiation = this.exLP = this.exG = this.dryG = this.cabin = null;
+    this.simKey = '';
+  }
+  _cancelTitleTail() {
+    if (!this._titleTail) return;
+    clearTimeout(this._titleTail.timer);
+    this._titleTail = null;
+  }
+  // Pause and Garage are warm. Only leaving the drive for Title releases its Worklet.
+  endDrive() {
+    this._driveAudio = false;
+    this._cancelTitleTail();
+    const ctx = this.ctx, sim = this.sim;
+    if (!ctx) return;
+    const at = ctx.currentTime;
+    this._muteDrive(at);
+    if (!sim) return;
+    const tail = this._titleTail = { until: at + TITLE_ENGINE_TAIL, timer: null };
+    const finish = () => {
+      if (this._titleTail !== tail || this._driveAudio || this.ctx !== ctx || this.sim !== sim) return;
+      const remaining = tail.until - ctx.currentTime;
+      if (ctx.state === 'running' && remaining > 0) {
+        // The wall timer is only a wake; give the full fade its audio time.
+        tail.timer = setTimeout(finish, Math.max(16, Math.ceil(remaining * 1000)));
+        return;
+      }
+      this._titleTail = null;
+      this._retireSim(ctx);
+    };
+    tail.timer = setTimeout(finish, Math.ceil(TITLE_ENGINE_TAIL * 1000));
+  }
+  // Engine node + its exhaust chain. Rebuilt by the watchdog after a failed source.
   _buildSim(ctx) {
     {
-      if (this.sim) {
-        this.replayCutOutput?.stop(ctx.currentTime);
-        if (this.tvPath) { this.tvPath.disconnect(); this.tvPath = null; this.tvClock = null; }
-        // Disconnection alone doesn't retire an active zero-input worklet.
-        this.sim.port.postMessage({ type: 'stop' });
-        this.sim.port.onmessage = null;
-        this.sim.onprocessorerror = null;
-        this.sim.disconnect();
-        // Retire the old receiver's output and automatic-pull watchdog tap.
-        this.camLP.disconnect();
-        this.simGain.disconnect();
-      }
+      this._retireSim(ctx);
       const mech = this.mech = this.synth !== 'classic' && !!this._mechOK;
       const node = mech ? new AudioWorkletNode(ctx, 'engine-mech', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [5], processorOptions: { div: this.synth === 'lite' ? 2 : 1 } })
         : new AudioWorkletNode(ctx, 'engine-sim', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
-      node.onprocessorerror = () => { this._wd.err = true; };
-      node.port.onmessage = (e) => { if (e.data && e.data.type === 'popped' && this.onPop) this.onPop(e.data.s); };
+      node.onprocessorerror = () => { if (this.sim === node) this._wd.err = true; };
+      node.port.onmessage = (e) => { if (this.sim === node && e.data && e.data.type === 'popped' && this.onPop) this.onPop(e.data.s); };
       this.simGain = ctx.createGain(); this.simGain.gain.value = 0;
       // exhaust / muffler / surroundings colour: convolution with an impulse response (engine-sim style)
       this.conv = ctx.createConvolver(); this.conv.normalize = false;
@@ -71,11 +115,11 @@ export class CarAudio {
       }
       this.camLP.connect(this.simGain).connect(this.master);
       const irKeep = this.irId || 'D'; this.irId = null; this.setIR(irKeep);
-      this.sim = node; this.simKey = '';
+      this.sim = node; this._simSynth = this.synth; this.simKey = '';
       this.P = (n) => node.parameters.get(n);
       // watchdog taps: raw engine output and the end of the exhaust chain
       const tap = (n) => { const a = ctx.createAnalyser(); a.fftSize = 1024; n.connect(a); return a; };
-      this._wd = { raw: tap(node), post: tap(this.camLP), buf: new Float32Array(1024), next: 0, quiet: 0, err: false, rebuilds: (this._wd && this._wd.rebuilds) || 0 };
+      this._wd = { raw: tap(node), post: tap(this.camLP), buf: new Float32Array(1024), next: 0, quiet: 0, err: false, rebuilds: this._simRebuilds ?? 0 };
     }
   }
   _level(an) {
@@ -103,19 +147,20 @@ export class CarAudio {
     const ir = EXHAUST_IRS[id] || EXHAUST_IRS.D;
     const bin = atob(ir.b64), n = bin.length >> 1, src = new Float32Array(n);
     for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v > 32767) v -= 65536; src[i] = v / 32767 * ir.scale * 0.8; }
+    const conv = this.conv;
     const ctx = this.ctx, outN = Math.ceil(n * ctx.sampleRate / ir.sr);
     const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
     const off = new OAC(1, outN, ctx.sampleRate);
     const b = off.createBuffer(1, n, ir.sr); b.copyToChannel(src, 0);
     const bs = off.createBufferSource(); bs.buffer = b; bs.connect(off.destination); bs.start();
-    off.startRendering().then((buf) => { if (this.irId === id) this.conv.buffer = buf; }).catch((e) => console.warn('IR', e));
+    off.startRendering().then((buf) => { if (this.conv === conv && this.irId === id) conv.buffer = buf; }).catch((e) => console.warn('IR', e));
   }
   // engine sound model: 'mech' (機構版), 'lite' (機構版 at half rate, about half the CPU) or 'classic'. Switching rebuilds the engine node.
   setSynth(mode) {
     mode = mode === 'classic' || mode === 'lite' ? mode : 'mech';
     if (mode === this.synth) return;
     this.synth = mode;
-    if (this.ctx && this.sim) { this.simKey = ''; this._buildSim(this.ctx); }
+    if (this._driveAudio && this.sim) this._buildSim(this.ctx);
   }
   setEngine(spec) {
     if (!this.sim || !spec) return;
@@ -139,7 +184,14 @@ export class CarAudio {
   }
 
   start() {
-    if (this.ctx) { this.ctx.resume(); return; }
+    this._driveAudio = true;
+    this._cancelTitleTail();
+    if (this.ctx) {
+      this.ctx.resume();
+      if (!this.sim) this._startSim(this.ctx);
+      else if (this._simSynth !== this.synth) this._buildSim(this.ctx);
+      return;
+    }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
     const ctx = this.ctx = new AC();
@@ -368,11 +420,21 @@ export class CarAudio {
     if (this.ctx) this.replayCutOutput?.stop(this.ctx.currentTime);
   }
 
+  _muteDrive(t) {
+    this.replayCutOutput?.stop(t);
+    this._tvMode(null, t);
+    for (const n of [this.simGain, this.whGain, this.eGain, this.iGain, this.sqGain, this.rdGain,
+      this.wGain, this.cbGain, this.grGain, this.whoGain, this.scGain, this.scrGain, this.refGain, this.tunGain]) {
+      if (n) n.gain.setTargetAtTime(0, t, PAUSE_FADE);
+    }
+  }
+
   update(car, paused) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime, tc = 0.03;
+    if (!this._driveAudio) { this._muteDrive(t); return; }
     if (this.ctx.state !== 'running' && this.ctx.state !== 'closed' && !this._resuming) { this._resuming = true; this.ctx.resume().finally(() => { this._resuming = false; }); }
-    if (paused) { this.replayCutOutput?.stop(t); this._tvMode(null,t); if (this.simGain) this.simGain.gain.setTargetAtTime(0, t, 0.05); if (this.whGain) this.whGain.gain.setTargetAtTime(0, t, 0.05); this.eGain.gain.setTargetAtTime(0, t, 0.05); this.iGain.gain.setTargetAtTime(0, t, 0.05); this.sqGain.gain.setTargetAtTime(0, t, 0.05); this.rdGain.gain.setTargetAtTime(0, t, 0.05); this.wGain.gain.setTargetAtTime(0, t, 0.05); this.cbGain.gain.setTargetAtTime(0, t, 0.05); this.grGain.gain.setTargetAtTime(0, t, 0.05); for (const n of [this.whoGain, this.scGain, this.scrGain, this.refGain, this.tunGain]) if (n) n.gain.setTargetAtTime(0, t, 0.05); return; }
+    if (paused) { this._muteDrive(t); return; }
     const fin = (x, lo, hi, d = lo) => (x === x && isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d);
     const rpm = fin(car.rpm, 0, 19000, 900);
     if (this.sim) {

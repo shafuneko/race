@@ -669,7 +669,7 @@ const ui = createUI({
   restart: () => { restart(); },
   startReplay, stopReplay, cycleReplayCam: () => { if (replay) { replay.mode = (replay.mode + 1) % RCAM.length; replay.cam = -1; } },
   deleteRecords: () => { delete store.bests[curCode()]; if (store.splits) delete store.splits[curCode()]; history = history.filter((h) => (h.code || 'FR') !== curCode()); store.history = history; saveStore(store); bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; world.timing.best = null; },
-  toTitle: () => { clearRace(); started = false; if (!CITY) world.respawn(track.layout.spawnS); resetRun(); },
+  toTitle: () => { clearRace(); started = false; audio.endDrive(); if (!CITY) world.respawn(track.layout.spawnS); resetRun(); },
   startRace, quitRace: () => quitRace(), isRacing: () => !!raceMode, raceResult,
   course: () => ({ id: settings.course, name: LAY.name, jp: LAY.jp, length: CITY ? 0 : track.length, tag: courseInfo(settings.course).tag }),
   courseList: () => [...COURSE_ORDER.map((id) => ({ id, name: LAYOUTS[id].name, jp: LAYOUTS[id].jp, length: coursePreview(id).length, desc: courseInfo(id).desc, real: !!LAYOUTS[id].real }))],
