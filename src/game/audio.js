@@ -3,6 +3,7 @@ import { ENGINE_SOUNDS, DEFAULT_ENGINE_SOUND } from './enginesound/presets.js';
 import { EXHAUST_IRS } from './enginesound/irs.js';
 import { mechWorkletMain } from './enginesound/mech.js';
 import { MECH } from './enginesound/mechpresets.js';
+import { cabinTransfer, connectCabinTransfer } from './enginesound/cabin.js';
 // Procedural car audio (WebAudio): engine (firing-order harmonics + load-dependent distortion),
 // intake, tire squeal, road/curb rumble, surface crunch, wind, impacts, gear shifts.
 export class CarAudio {
@@ -33,15 +34,24 @@ export class CarAudio {
       // mech:    ch0/ch1 = exhaust left/right (both through the exhaust IR), ch2 = intake / turbo (dry)
       const split = ctx.createChannelSplitter(mech ? 3 : 2);
       node.connect(split);
-      this.exLP = ctx.createBiquadFilter(); this.exLP.type = 'lowpass'; this.exLP.frequency.value = 16000; this.exLP.Q.value = 0.5;
-      this.exG = ctx.createGain(); this.dryG = ctx.createGain();
-      if (mech) { const mg = ctx.createChannelMerger(2); split.connect(mg, 0, 0); split.connect(mg, 1, 1); mg.connect(this.conv).connect(this.exLP).connect(this.exG); split.connect(this.dryG, 2); }
-      else { split.connect(this.conv, 0).connect(this.exLP).connect(this.exG); split.connect(this.dryG, 1); }
-      // camera: cabin body resonance (onboard), distance air absorption (replay TV cameras)
-      this.cabin = ctx.createBiquadFilter(); this.cabin.type = 'lowshelf'; this.cabin.frequency.value = 140; this.cabin.gain.value = 0;
       this.camLP = ctx.createBiquadFilter(); this.camLP.type = 'lowpass'; this.camLP.frequency.value = 18000; this.camLP.Q.value = 0.5;
-      this.exG.connect(this.cabin); this.dryG.connect(this.cabin);
-      this.cabin.connect(this.camLP).connect(this.simGain).connect(this.master);
+      this.receiverSpec = null;
+      if (mech) {
+        const stereo = ctx.createChannelMerger(2);
+        split.connect(stereo, 0, 0); split.connect(stereo, 1, 1); stereo.connect(this.conv);
+        const dry = ctx.createGain(); split.connect(dry, 2);
+        const r = this.receiver = connectCabinTransfer(ctx, this.conv, dry, this.camLP);
+        this.exLP = r.exLP; this.exG = r.exG; this.dryG = r.dryG; this.cabin = r.mode;
+      } else {
+        // Keep the classic synth's receiver path as an unchanged reference.
+        this.receiver = null;
+        this.exLP = ctx.createBiquadFilter(); this.exLP.type = 'lowpass'; this.exLP.frequency.value = 16000; this.exLP.Q.value = 0.5;
+        this.exG = ctx.createGain(); this.dryG = ctx.createGain();
+        split.connect(this.conv, 0).connect(this.exLP).connect(this.exG); split.connect(this.dryG, 1);
+        this.cabin = ctx.createBiquadFilter(); this.cabin.type = 'lowshelf'; this.cabin.frequency.value = 140; this.cabin.gain.value = 0;
+        this.exG.connect(this.cabin); this.dryG.connect(this.cabin); this.cabin.connect(this.camLP);
+      }
+      this.camLP.connect(this.simGain).connect(this.master);
       const irKeep = this.irId || 'D'; this.irId = null; this.setIR(irKeep);
       this.sim = node; this.simKey = '';
       this.P = (n) => node.parameters.get(n);
@@ -328,10 +338,17 @@ export class CarAudio {
       const L = this.listen || {}, onb = this.ext < 0.5;
       const dop = fin(L.doppler, 0.5, 2, 1), dist = fin(L.dist, 0, 5000, 0);
       P('rpm').setTargetAtTime(rpm * dop, t, 0.012);
-      this.exLP.frequency.setTargetAtTime(onb ? 1700 : 16000, t, 0.15);
-      this.exG.gain.setTargetAtTime(onb ? 0.75 : 1, t, 0.15);
-      this.dryG.gain.setTargetAtTime(onb ? (this.mech ? 1.8 : 3.2) : 1, t, 0.15);   // mech: intake already sits at its physical level
-      this.cabin.gain.setTargetAtTime(onb ? 5 : 0, t, 0.15);
+      if (this.receiver) {
+        if (this.receiverSpec !== car.spec || this.receiverOnboard !== onb) {
+          this.receiver.apply(cabinTransfer(car.spec, onb), t);
+          this.receiverSpec = car.spec; this.receiverOnboard = onb;
+        }
+      } else {
+        this.exLP.frequency.setTargetAtTime(onb ? 1700 : 16000, t, 0.15);
+        this.exG.gain.setTargetAtTime(onb ? 0.75 : 1, t, 0.15);
+        this.dryG.gain.setTargetAtTime(onb ? 3.2 : 1, t, 0.15);
+        this.cabin.gain.setTargetAtTime(onb ? 5 : 0, t, 0.15);
+      }
       this.camLP.frequency.setTargetAtTime(Math.max(1800, 18000 / (1 + dist / 45)), t, 0.1);
       this.simGain.gain.setTargetAtTime(1 / (1 + dist / 14), t, 0.08);
     }

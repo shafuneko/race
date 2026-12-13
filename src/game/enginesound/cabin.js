@@ -1,0 +1,49 @@
+// Reduced-order source → path → listener model, not measured vehicle transfer functions.
+// The worklet supplies separate tail L/R and one already-mixed induction/turbo stem.
+// Keep the exterior path identical; apply the cabin approximations only to onboard views.
+const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
+const AIR = 343; // m/s, nominal cabin air at room temperature
+const BAY = { F: [0.40, 2600], M: [0.22, 3600], R: [0.53, 2200] }; // fraction of wheelbase; estimated leakage corner Hz
+
+export function cabinTransfer(spec, onboard) {
+  const wb = clamp(Number(spec?.wheelbase) || 2.57, 2.2, 3.1);
+  const len = clamp(Number(spec?.dims?.[0]) || 4.24, 3.5, 5.2);
+  const [baySpan, bayCut] = spec?.engine === 'M' ? BAY.M : spec?.engine === 'R' ? BAY.R : BAY.F;
+  // Approximate the longitudinal air mode using an effective cabin length.
+  // The body/panel transfer is not known; keep the broad resonance deliberately mild.
+  const mode = AIR / (2 * 0.68 * wb);
+  const bayDistance = Math.hypot(wb * baySpan, 0.5);
+  const tailDistance = 0.5 * len + 0.08 * wb;
+  return {
+    exCut: onboard ? 1450 : 16000,
+    exLevel: onboard ? clamp(1.42 / tailDistance, 0.46, 0.68) : 1,
+    outsideDry: onboard ? 0 : 1,
+    insideDry: onboard ? clamp(2.10 / (0.45 + bayDistance), 1.05, 1.86) : 0,
+    dryCut: bayCut,
+    mode,
+    modeGain: onboard ? 3.5 : 0,
+  };
+}
+
+// Both circuits are browser-native nodes. The cabin dry branch is silent in exterior
+// views; its separate low-pass must not darken the engine layer in chase/replay TV.
+export function connectCabinTransfer(ctx, tail, dry, out) {
+  const exLP = ctx.createBiquadFilter(); exLP.type = 'lowpass'; exLP.Q.value = 0.5;
+  const exG = ctx.createGain();
+  const dryG = ctx.createGain();
+  const dryLP = ctx.createBiquadFilter(); dryLP.type = 'lowpass'; dryLP.Q.value = 0.45;
+  const dryCabG = ctx.createGain();
+  const mode = ctx.createBiquadFilter(); mode.type = 'peaking'; mode.Q.value = 1.45;
+  tail.connect(exLP).connect(exG).connect(mode);
+  dry.connect(dryG).connect(mode);
+  dry.connect(dryLP).connect(dryCabG).connect(mode);
+  mode.connect(out);
+  function apply(v, t = ctx.currentTime, tau = 0.15) {
+    const set = (p, val) => tau ? p.setTargetAtTime(val, t, tau) : p.setValueAtTime(val, t);
+    set(exLP.frequency, v.exCut); set(exG.gain, v.exLevel);
+    set(dryG.gain, v.outsideDry); set(dryCabG.gain, v.insideDry);
+    set(dryLP.frequency, v.dryCut); set(mode.frequency, v.mode); set(mode.gain, v.modeGain);
+  }
+  apply(cabinTransfer(null, false), ctx.currentTime, 0);
+  return { exLP, exG, dryG, dryLP, dryCabG, mode, apply };
+}
