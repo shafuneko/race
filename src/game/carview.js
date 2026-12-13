@@ -321,11 +321,11 @@ export class CarView {
       const a = sp.wheelbase * (1 - sp.frontWeight);
       const ride = sp.rideOffset ? sp.rideOffset[0] : 0;
       const yWheel = sp.hardpointY - this.car.sStatic - ride;
+      if (!this.ghost) fitCarGlass(byName.body, url);
       const holder = new THREE.Group();
       holder.scale.setScalar(s);
       holder.position.set(0, yWheel - s * yc, a - s * zF);
       prep(byName.body, true); holder.add(byName.body);
-      if (!this.ghost) fitCarGlass(byName.body, url);
       if (!this.ghost) this.tailMat = byName.body.material;
       this.body.add(holder);
       this.placeholder.visible = false;
