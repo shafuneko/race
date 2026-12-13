@@ -109,13 +109,16 @@ export class CarAudio {
   }
   setEngine(spec) {
     if (!this.sim || !spec) return;
-    const key = (spec.sound || DEFAULT_ENGINE_SOUND) + ':' + spec.redline + ':' + (this.mech ? 'm' : 'c');
+    // buildSpec uses idleRpm. The mechanism overrun gate is 1.6 × idle;
+    // don't silently use the same threshold on every engine.
+    const idle = spec.idleRpm || spec.idle || 900;
+    const key = (spec.sound || DEFAULT_ENGINE_SOUND) + ':' + spec.redline + ':' + (this.mech ? 'm' + idle : 'c');
     if (key === this.simKey) return;
     this.simKey = key;
     this.peakT = spec.torqueCurve ? Math.max(...spec.torqueCurve.map((q) => q[1])) : 400;
     if (this.mech) {   // the engine as built: gas cycle + real exhaust/intake layout (mechpresets.js)
       const mk = MECH[spec.sound] || MECH[DEFAULT_ENGINE_SOUND];
-      const p = { ...mk(), redline: spec.redline, idle: spec.idle || 900, levelMax: 24 };
+      const p = { ...mk(), redline: spec.redline, idle, levelMax: 24 };
       this.inletBuild = p.comp?.inletBuild;
       this.sim.port.postMessage({ type: 'preset', p });
       return;
