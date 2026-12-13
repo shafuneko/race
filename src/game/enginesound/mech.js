@@ -112,6 +112,7 @@ export function mechWorkletMain() {
         at: n.at && ipre(n.at), ports: n.ports && n.ports.map(ipre) })) : [])];
       this.plist = Object.values(this.pipes);
       const pe = ([id, end]) => ({ p: this.pipes[id], end, A: this.pipes[id].A });
+      this.compressorInlet = null;
       this.nodes = allNodes.map((n) => {
         const o = { t: n.t, inj: 0 };
         if (n.t === 'valve' || n.t === 'ivalve') { o.port = pe(n.at); o.last = 0; o.pac = 0; o.rho = 0.4; o.c = 600; o.u = 0; o.tz = { i1: 0, i2: 0 }; }
@@ -403,6 +404,10 @@ export function mechWorkletMain() {
         v.node.inj += v.A * nw * (P.ovGain ?? 1) * 9000;
       }
       this.voices = this.voices.filter((v) => v.t < 2.5 * v.T);
+      // A short acoustic pressure source on the low-pressure side of the
+      // wheel. Scatter through the existing inlet duct, airbox and snorkel;
+      // the charge-side wheel duct provides a separate, lossy return path.
+      if (tc && this.compressorInlet) this.compressorInlet.inj += tc.surgePa || 0;
       for (const n of this.nodes) {
         if (n.t === 'valve' || n.t === 'ivalve') {
           send(n.port, n.p - n.pin + n.inj);
@@ -474,7 +479,8 @@ export function mechWorkletMain() {
         const t = clamp((tc.charge - 0.08) / 0.72, 0, 1), excited = t * t * (3 - 2 * t);
         tc.surgeAir = tc.revAir * U * excited; // reversing flow at the compressor
         tc.reliefAir = tc.bovFlow * excited;  // distinct pressure-relief outlet
-        dry += Math.sin(TAU * tc.wh) * 0.02 * U * U * Math.min(1, Math.abs(tc.phi) * 2) + nz * (0.25 * Math.max(0, tc.phi) * U * U) + reversingAir * (4.4 * tc.surgeAir);
+        dry += Math.sin(TAU * tc.wh) * 0.02 * U * U * Math.min(1, Math.abs(tc.phi) * 2) + nz * (0.25 * Math.max(0, tc.phi) * U * U);
+        tc.surgePa = (P.surgePa ?? 1800) * tc.surgeAir * reversingAir;
         const bv = tc.bovBP.run(rnd() * 2 - 1) * tc.reliefAir;
         dry += bv * (P.ov && P.ov.bov === 'recirc' ? 0.25 : 1.6);
       }

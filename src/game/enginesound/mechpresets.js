@@ -66,7 +66,7 @@ function intake(nPorts, o) {
       ib.pipe('cp', 1.2, 0.055, 'i'); ib.join(['th'], 'cp'); ib.pipe('ic', 0.6, 0.13, 'i', { loss: 0.5, fc: 1200 }); ib.join(['cp'], 'ic');
       ib.pipe('cm', 0.08, 0.05, 'i', { loss: 0.05, fc: 80 }); ib.join(['ic'], 'cm'); up = 'cm';
     } else up = 'th';
-    ib.pipe('tb', o.tbL ?? 0.6, o.tbd ?? 0.065, 'i'); ib.join([up], 'tb');
+    ib.pipe('tb', o.tbL ?? 0.6, o.tbd ?? 0.065, 'i'); ib.join([up], 'tb', o.turbo ? 'compressorInlet' : undefined);
     ib.pipe('ab', o.abL ?? 0.3, o.abd ?? 0.18, 'i', { loss: 0.4, fc: 2500 }); ib.join(['tb'], 'ab'); up = 'ab';
   }
   ib.pipe('sn', o.snL ?? 0.25, o.snd ?? 0.07, 'i'); ib.join([up], 'sn'); ib.nodes.push({ t: 'open', at: ['sn', 'b'] });
