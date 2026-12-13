@@ -6,3 +6,4 @@ npx esbuild src/game/main.js --bundle --format=esm --minify --target=es2020 --ou
 cp index.html dist/index.html
 for f in assets/*.json; do cp "$f" dist/; done
 ls -la dist
+node tools/gt86-windshield.mjs
