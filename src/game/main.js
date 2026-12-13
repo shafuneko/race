@@ -9,7 +9,7 @@ import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
-import { CarView, setCarTextureQuality } from './carview.js';
+import { CarView, setCarTextureQuality, resetCarViews } from './carview.js';
 import { SkidMarks, Smoke, Sparks } from './fx.js';
 import { HUD, fmtTime } from './hud.js';
 import { createUI } from './ui.js';
@@ -20,22 +20,16 @@ import { P_OPT } from '../sim/thermal.js';
 import { idealLap, medals } from '../sim/laptime.js';
 import { AIDriver, AI_LEVELS } from '../sim/ai.js';
 import { Race, NAMES } from '../sim/race.js';
-import { Track, LAYOUTS, COURSE_ORDER, setOffTrack } from '../sim/track.js';
+import { setOffTrack } from '../sim/track-core.js';
 import { ENGINE_SOUNDS } from './enginesound/presets.js';
 import { camModes, CAM_JP, CAMP } from './camera/presets.js';
 import { updateDrivingCamera } from './camera/driving.js';
 import { positionSun } from './camera/sun.js';
 import { updateAttractCamera } from './camera/attract.js';
 
-const COURSE_INFO = {
-  kirishima: { desc: '標高差25mの山岳コース。下りで飛び込むT1、ブラインドの登りエス、560mのストレートが2本。', tag: '標高差25mの山岳サーキット。自分のゴーストと0.001秒を削るタイムアタックか、CPUとの周回レースか。' },
-  wangan: { desc: '3車線の首都高速風ループ。壁は路肩のすぐ横、ランオフなし。1kmの直線2本とジャンクションのS字。', tag: '壁が迫る3車線の高速道路ループ。スリップストリームで並び、ジャンクションで仕掛ける。' },
-  city: { desc: 'PLATEAUの3D都市モデルで再現した千代田・中央・港・新宿・渋谷。地図でピンを刺した場所から自由に走る。', tag: '実在の東京都心を自由にドライブ。地図でピンを刺した場所から走り出す。' },
-  shiokaze: { desc: '平坦で高速な海沿いのコース。1.1kmのバックストレートの先のヘアピンが最大の抜きどころ。', tag: '平坦で高速な海沿いのサーキット。長いバックストレートからのヘアピンで、ブレーキングの勝負。' },
-};
+import { STORE, modelFor } from './launch-data.js';
 
-const courseInfo = (id) => COURSE_INFO[id] || { desc: (LAYOUTS[id] && LAYOUTS[id].desc) || '', tag: (LAYOUTS[id] && LAYOUTS[id].tag) || '' };
-const STORE = 'kirishima_v2'; // v2: new layout (narrow, elevation) -> fresh records
+export async function mountGame({ draft, layout: LAY, terrain, catalog, signal, onExit, registerCleanup, audioContext }) {
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 const params = new URLSearchParams(location.search);
 function loadStore0() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
@@ -51,7 +45,7 @@ const b64 = {
 function loadStore() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
 function saveStore(o) { try { localStorage.setItem(STORE, JSON.stringify(o)); } catch (e) { console.warn(e); } }
 const store = loadStore();
-const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, quality: qLevel, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, exhaustIR: 'D', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {});
+const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, quality: qLevel, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, exhaustIR: 'D', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, draft.race, { course: draft.course, car: draft.car });
 
 // ---------- renderer ----------
 const renderer = new THREE.WebGLRenderer({ antialias: quality.level !== 'high', powerPreference: 'high-performance' });
@@ -65,24 +59,42 @@ renderer.toneMappingExposure = 0.62;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = quality.level === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
 document.getElementById('app').appendChild(renderer.domElement);
-// GPU reset (out of memory / driver timeout): don't sit on a dead black canvas - reload into the menu
+let frameId = 0, scene, sceneNeedsFrame = true;
+const disposers = [];
+registerCleanup(() => {
+  cancelAnimationFrame(frameId);
+  for (const dispose of disposers.reverse()) dispose();
+  renderer.domElement.remove();
+  // Release the old GPU context after returning the DOM to the menu.
+  // Software or mobile drivers can make the context-loss call block.
+  setTimeout(() => {
+    renderer.dispose();
+    renderer.forceContextLoss();
+    scene?.traverse((o) => {
+      o.geometry?.dispose();
+      for (const material of [].concat(o.material || [])) material.dispose();
+      o.shadow?.map?.dispose();
+    });
+    scene?.environment?.dispose();
+  }, 0);
+  resetCarViews();
+  delete window.__game;
+  delete window.__tone;
+  delete window.__sparks;
+  document.getElementById('menu').classList.remove('show');
+  document.body.classList.remove('driving', 'racing', 'replay', 'on-title');
+});
 renderer.domElement.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
-  const el = document.getElementById('tiLoad'); if (el) { el.style.display = ''; el.textContent = 'GPUがリセットされました。再読み込みします…'; }
-  setTimeout(() => location.reload(), 1200);
-}, false);
-const scene = new THREE.Scene();
+  onExit({ error: '描画が途切れました。設定を選び直して再試行してください。' });
+}, { signal });
+scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 8000);
-addEventListener('resize', () => { needResize = true; });
+addEventListener('resize', () => { needResize = true; }, { signal });
 
-// ---------- world ----------
-// free drive in the real city (PLATEAU) or a circuit
-if (settings.course === 'city') settings.course = 'kirishima';   // free drive retired
+// C1 is retired. The selected session supplies its only layout.
 const CITY = false;
-if (!CITY && !LAYOUTS[settings.course]) settings.course = 'kirishima';
-const DEFAULT_PIN = { x: 520, z: 1700 };   // Tokyo Tower / Shiba
-let ground = null;
-const LAY = CITY ? ground.layout : LAYOUTS[settings.course];
+const ground = null;
 const world = new World(undefined, LAY, ground);
 const car = world.car;
 const track = world.track;
@@ -90,7 +102,7 @@ const NIGHT = !!LAY.night;
 const { sun, sunDir } = buildSkyAndLights(scene, renderer, quality, NIGHT);
 if (NIGHT) renderer.toneMappingExposure = 0.9;
 let cityView = null, cityPending = null;
-buildWorld(scene, track, quality);
+buildWorld(scene, track, quality, terrain);
 let backdrop = null;
 // headlights at night
 let headL = null, lampL = [];
@@ -117,8 +129,7 @@ function cityTick() {
   if (el && carView && carView.loaded) el.style.display = 'none';
 }
 function respawnHome() {
-  if (CITY) { const pin = settings.cityPin || DEFAULT_PIN; cityGo(pin); }
-  else world.respawn(track.layout.spawnS);
+  world.respawn(track.layout.spawnS);
 }
 
 // ---------- post-processing: MSAA HDR target -> bloom -> grade (vignette, CA, contrast) -> output ----------
@@ -158,7 +169,9 @@ const GradeShader = {
     }`,
 };
 let composer = null, bloom = null, grade = null;
+disposers.push(() => { composer?.dispose(); bloom?.dispose(); grade?.dispose(); });
 function setupPost() {
+  sceneNeedsFrame = true;
   if (!settings.post || quality.level !== 'high') { composer = null; return; }
   const rt = new THREE.WebGLRenderTarget(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio(), { type: THREE.HalfFloatType, samples: 4 });
   composer = new EffectComposer(renderer, rt);
@@ -175,6 +188,7 @@ camera.layers.enable(2);
 camera.layers.enable(1);   // opponents
 // dynamic reflection probe around the car: paint and glass mirror the real surroundings (sky, trees, fencing, track)
 let probe = null;
+disposers.push(() => probe?.rt.dispose());
 if (quality.level !== 'low') {
   const rt = new THREE.WebGLCubeRenderTarget(quality.level === 'high' ? 256 : 128, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   const cc = new THREE.CubeCamera(0.4, 900, rt);
@@ -208,10 +222,10 @@ function buildViews() {
   if (ghostView) { scene.remove(ghostView.root); ghostView.dispose(); }
   if (carView && carView.blobRoot) scene.remove(carView.blobRoot);
   const C = CARS[car.spec.carId] || CARS[DEFAULT_CAR];
-  const glb = params.get('car') === 'none' ? null : (params.get('car') || C.model);
+  const glb = modelFor(C, params);
   const tl = document.getElementById('tiLoad'); if (tl) tl.style.display = '';
   carView = new CarView(car, { glb, paint: C.paint });
-  carView.onReady = () => { const el = document.getElementById('tiLoad'); if (el) el.style.display = 'none'; carView.loaded = true; applyProbe(); updateProbe(true); };
+  carView.onReady = () => { if (signal.aborted) return; const el = document.getElementById('tiLoad'); if (el) el.style.display = 'none'; carView.loaded = true; sceneNeedsFrame = true; applyProbe(); updateProbe(true); };
   scene.add(carView.root);
   if (carView.blobRoot) scene.add(carView.blobRoot);
   ghostView = new CarView(car, { ghost: true, glb, paint: C.paint });
@@ -221,11 +235,12 @@ function buildViews() {
 const skids = new SkidMarks(scene);
 const smoke = new Smoke(scene);
 const sparks = new Sparks(scene); window.__sparks = sparks;
-const controls = new Controls();
+const controls = new Controls(signal);
 controls.settings = settings;
-const audio = new CarAudio();
+const audio = new CarAudio(audioContext);
+disposers.push(() => audio.dispose());
 audio.onPop = (st) => { if (carView) carView.fire(Math.min(1, st)); };
-const hud = new HUD(track);
+const hud = new HUD(track, signal);
 hud.resetSectors();
 
 // driving styles: one choice instead of four aid switches ('custom' keeps the individual switches)
@@ -246,8 +261,9 @@ function applySettings() {
   car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
   setOffTrack('real'); world.timing.strict = strictTiming();
   audio.setVolume(settings.volume); audio.setIR(settings.exhaustIR || 'D');
-  store.settings = settings; saveStore(store);
+  if (launchReady) { store.settings = settings; saveStore(store); }
 }
+let launchReady = false;
 applySettings();
 
 // best lap + ghost per layout (migrate v1 single best -> FR)
@@ -357,7 +373,7 @@ function startRace() {
   audio.start();
   clearRace();
   const lvl = AI_LEVELS[settings.rLevel] || AI_LEVELS.normal;
-  const n = Math.max(1, Math.min(7, settings.rOpps | 0 || 5)), laps = Math.max(1, settings.rLaps | 0 || 3);
+  const n = Math.max(1, Math.min(7, settings.rOpps | 0 || 5)), laps = track.sprint ? 1 : Math.max(1, settings.rLaps | 0 || 3);
   let a = (Date.now() & 0x7fffffff) || 7; const rnd = () => { a = (a * 16807) % 2147483647; return a / 2147483647; };
   const names = NAMES.slice().sort(() => rnd() - 0.5);
   const kazeMotors = ['I6_NA', 'V8_FLAT', 'V10', 'I6_TURBO', 'F6_NA', 'V12', 'V8_CROSS'];
@@ -372,6 +388,7 @@ function startRace() {
     const C = CARS[carId];
     const view = new CarView(o.car, { glb: params.get('car') === 'none' ? null : C.model, paint: C.paint, tint: col });
     view.onReady = () => {
+      if (signal.aborted || view.disposed) return;
       view.loaded = true;
       view.root.traverse((m) => {
         m.layers.set(1);   // seen by the main and shadow cameras, skipped by the reflection probe (6 renders per update)
@@ -394,7 +411,7 @@ function startRace() {
   ghostView.root.visible = false;
   document.body.classList.add('racing');
   started = true; ui.close(); paused = false;
-  hud.message(`${LAY.jp}　${laps}周レース`, '', 2.6);
+  hud.message(`${LAY.jp}　${track.sprint ? "スプリント" : `${laps}周レース`}`, '', 2.6);
 }
 function quitRace() { clearRace(); restart(); }
 function raceResult() {
@@ -572,19 +589,21 @@ function replayFrame(dt) {
 
 // ---------- front-end ----------
 document.body.classList.toggle('touch', isTouch);
-const previews = {};
-function coursePreview(id) {
-  if (id === 'city') return { pts: [], length: 0 };
-  if (!previews[id]) { const t = id === settings.course ? track : new Track(LAYOUTS[id]); const pts = []; for (let i = 0; i < t.N; i += 4) if (!t.hiddenI[i]) pts.push([t.x[i], t.z[i]]); pts.open = !!t.sprint; previews[id] = { pts, length: t.raceLength }; }
-  return previews[id];
-}
+const coursePreview = (id) => {
+  const c = catalog.find((item) => item.id === id);
+  if (!c) return [];
+  const pts = [...c.pts]; pts.open = c.sprint; return pts;
+};
 function startDriving(fromGarage) {
   if (raceMode) { clearRace(); fromGarage = true; }
   audio.start();
   if (!started || fromGarage) { started = true; restart(); }
   ui.close();
-  if (isTouch && document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
 }
+const currentDraft = (course = settings.course) => ({
+  mode: raceMode ? 'race' : 'timeattack', course, car: settings.car,
+  race: { rOpps: settings.rOpps, rLaps: settings.rLaps, rLevel: settings.rLevel, rGrid: settings.rGrid },
+});
 const ui = createUI({
   settings, store, fmtTime, ENGINE_POS, DRIVE, SETUP_FIELDS, engines: ENGINE_LIB, cars: { CARS, CAR_ORDER }, isTouch, controls, car, world,
   saveStore: () => saveStore(store), applySettings, applyLayout, setupPost, buildLineMesh,
@@ -594,25 +613,17 @@ const ui = createUI({
   restart: () => { restart(); },
   startReplay, stopReplay, cycleReplayCam: () => { if (replay) { replay.mode = (replay.mode + 1) % RCAM.length; replay.cam = -1; } },
   deleteRecords: () => { delete store.bests[curCode()]; if (store.splits) delete store.splits[curCode()]; history = history.filter((h) => (h.code || 'FR') !== curCode()); store.history = history; saveStore(store); bestGhost = null; bestReplayX = null; world.timing.best = null; },
-  toTitle: () => { clearRace(); started = false; if (!CITY) world.respawn(track.layout.spawnS); resetRun(); },
+  toTitle: () => onExit({ draft: currentDraft() }),
   startRace, quitRace: () => quitRace(), isRacing: () => !!raceMode, raceResult,
-  course: () => ({ id: settings.course, name: LAY.name, jp: LAY.jp, length: CITY ? 0 : track.length, tag: courseInfo(settings.course).tag }),
-  courseList: () => [...COURSE_ORDER.map((id) => ({ id, name: LAYOUTS[id].name, jp: LAYOUTS[id].jp, length: coursePreview(id).length, desc: courseInfo(id).desc, real: !!LAYOUTS[id].real }))],
-  city: CITY, cityIndex: null,
-  cityPos: () => (CITY ? { x: car.pos.x, z: car.pos.z, yaw: Math.atan2(car.fwd.x, car.fwd.z) } : null),
-  cityPin: () => settings.cityPin || DEFAULT_PIN,
-  pickCity: (x, z) => {
-    settings.cityPin = { x: Math.round(x), z: Math.round(z) }; store.settings = settings; saveStore(store);
-    if (!CITY) { settings.course = 'city'; store.settings = settings; saveStore(store); const tl = document.getElementById('tiLoad'); if (tl) { tl.style.display = ''; tl.textContent = '街を読み込み中…'; } location.reload(); return; }
-    if (raceMode) clearRace();
-    started = true; audio.start(); cityGo(settings.cityPin); resetRun(); ui.close();
-  },
-  coursePreview: (id) => coursePreview(id).pts,
-  selectCourse: (id) => { settings.course = id; store.settings = settings; saveStore(store); const tl = document.getElementById('tiLoad'); if (tl) { tl.style.display = ''; tl.textContent = 'コースを読み込み中…'; } location.reload(); },
-  onMenu: (open) => { paused = open; },
+  course: () => ({ id: settings.course, name: LAY.name, jp: LAY.jp, length: track.raceLength, tag: catalog.find((c) => c.id === LAY.id)?.tag || '' }),
+  courseList: () => catalog,
+  city: false, cityIndex: null,
+  coursePreview,
+  selectCourse: (id) => onExit({ draft: currentDraft(id), step: 2 }),
+  signal,
+  onMenu: (open) => { paused = controls.menuOpen = open; if (open) audio.oppsOff(); },
 });
 applyLayout();
-ui.show('title', false);
 
 // ---------- main loop ----------
 let last = performance.now(), acc = 0;
@@ -627,10 +638,11 @@ function applyResolution() {
     if (composer) { composer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight); bloom.resolution.set(innerWidth / 2, innerHeight / 2); }
     camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix();
     needResize = false;
+    sceneNeedsFrame = true;
   }
 }
 function frame(now) {
-  requestAnimationFrame(frame);
+  frameId = requestAnimationFrame(frame);
   applyResolution();
   let dt = Math.min(0.1, (now - last) / 1000); last = now;
   controls.poll();
@@ -651,6 +663,12 @@ function frame(now) {
     if (a === 'mute') audio.toggleMute();
   }
   if (ui.isOpen()) ui.pollPad();
+  if (signal.aborted) return;
+  if (paused && ui.isOpen() && !sceneNeedsFrame) {
+    audio.update(car, true);
+    return; // keep the backdrop, not the GPU loop, while navigating a paused menu
+  }
+  sceneNeedsFrame = false;
   lookBack = !!controls.lookHeld;
   if (replay) replayFrame(dt);
   if (CITY) { cityTick(); if (!cityPending) cityView.update(car.pos.x, car.pos.z); }
@@ -778,13 +796,31 @@ function frame(now) {
     fpsEl.textContent = Math.round(fps) + ' fps · ' + Math.round(resScale * 100) + '%'; fpsN = 0; fpsT = 0;
   }
 }
-// initial camera / render behind title
-camState.init = false;
-updateCamera(0.016);
-requestAnimationFrame(frame);
+// Do not advance the race clock until the selected session is actually ready.
+const viewReady = (v) => v.ready || Promise.resolve();
+  await Promise.all([viewReady(carView), viewReady(ghostView)]);
+  if (signal.aborted) return;
+  if (draft.mode === 'race') {
+    startRace();
+    await Promise.all(raceMode.race.entrants.map((entry) => entry.view && viewReady(entry.view)));
+  } else startDriving(false);
+  if (signal.aborted) return;
+  camState.init = false;
+  updateCamera(0.016);
+  carView.update();
+  if (raceMode) for (const e of raceMode.race.entrants) e.view?.update();
+  // Draw once behind the loading overlay to avoid a blank first frame.
+  applyResolution();
+  if (composer) composer.render(0); else renderer.render(scene, camera);
+  last = performance.now();
+  launchReady = true;
+  applySettings();
+  frameId = requestAnimationFrame(frame);
 window.__tone = (v) => {
   const T = { base: [THREE.AgXToneMapping, 0.72, 1.14, 1.06], aces: [THREE.ACESFilmicToneMapping, 0.62, 1.05, 1.04], agxg: [THREE.AgXToneMapping, 0.74, 1.32, 1.16], neutral: [THREE.NeutralToneMapping, 0.62, 1.12, 1.1] }[v];
   if (!T) return; renderer.toneMapping = T[0]; renderer.toneMappingExposure = T[1]; if (grade) { grade.uniforms.uSat.value = T[2]; grade.uniforms.uCon.value = T[3]; }
   scene.traverse((o) => { if (o.material) for (const m of [].concat(o.material)) m.needsUpdate = true; });
 };
 window.__game = { world, car, settings, controls, audio, renderer, get raceMode() { return raceMode; }, ui, get carView() { return carView; }, camera, scene, setReplay: (d) => { lastReplay = d; }, startReplay };
+
+}

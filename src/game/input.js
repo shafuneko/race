@@ -8,7 +8,8 @@ export { ACTIONS, defaultBindings, keyLabel, padLabel } from '../input/bindings.
 export { ASSIST } from '../assist/steering.js';
 
 export class Controls {
-  constructor() {
+  constructor(signal) {
+    this.signal = signal;
     this.keys = new Set();
     this.device = 'keyboard'; // last used: keyboard | gamepad | touch
     this.raw = { steer: 0, throttle: 0, brake: 0, handbrake: 0, clutch: 0 };

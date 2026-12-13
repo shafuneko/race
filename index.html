@@ -31,8 +31,10 @@ button { font: inherit; color: inherit; background: none; border: 0; cursor: poi
 :focus-visible { outline: 2px solid var(--signal); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 </style>
+<link rel="stylesheet" href="./launch-ui.css">
 </head>
-<body>
+<body class="rr-shell rr-home">
+<main id="launch" aria-label="REAL RACING 出走準備"><noscript>REAL RACINGをプレイするにはJavaScriptを有効にしてください。</noscript></main>
 <div id="app"></div>
 
 <!-- ======================= HUD ======================= -->
@@ -446,6 +448,6 @@ body.replay #replayBar { display: flex; }
   </section>
 </div>
 <div id="replayBar"><span class="rec">リプレイ</span><span id="rpTime"></span><button class="ghost" id="rpCam">カメラ</button><button class="ghost" id="rpExit">終了</button></div>
-<script type="module" src="./game.js"></script>
+<script type="module" src="./launch.js"></script>
 </body>
 </html>

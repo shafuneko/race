@@ -32,9 +32,9 @@ Chrome/Edgeで http://localhost:8081 を開く（R1と別ポートにして保�
 ## ビルド
 ```
 npm install
-./build.sh          # dist/ に game.js と index.html を出力
+./build.sh          # dist/ に選択画面・走行用チャンク・コース別データを出力
 ```
-`dist/` を静的サーバーで配信して `index.html` を開く。
+`dist/` を静的サーバーで配信して `index.html` を開く。モード → コース → 車両を選ぶと、出走時に走行エンジン・対象コースと車両を読み込む。ホームのシルエットはビルド時に生成される軽量な2Dデータ。
 
 ## 主なテスト
 ```
