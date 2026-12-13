@@ -9,9 +9,19 @@
 export function mechWorkletMain() {
   const TAU = Math.PI * 2, D2R = Math.PI / 180;
   const R = 287, CV = 718, CP = 1005, G1 = 0.4, PATM = 101325, TATM = 300;
-  let seed = 22222;
-  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
-  const gauss = () => (rnd() + rnd() + rnd() - 1.5) * 1.15;
+  const RAND_MOD = 2147483647;
+  const randomStream = (start) => {
+    let seed = start;
+    return {
+      reset() { seed = start; },
+      next() { seed = (seed * 16807) % RAND_MOD; return seed / RAND_MOD; },
+    };
+  };
+  // Exponentiate the same multiplier at 1/3-period intervals once (the
+  // constants below); modular multiplication uses chunks safe in Number.
+  const seedProduct = (seed, factor) =>
+    (((seed >>> 16) * factor % RAND_MOD) * 65536 + (seed & 65535) * factor) % RAND_MOD;
+  const gauss = (rnd) => (rnd() + rnd() + rnd() - 1.5) * 1.15;
   const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
   // root of an increasing g on [lo, hi] with g(lo) <= 0 <= g(hi): Illinois (regula falsi) — same answer as bisection in ~1/4 of the evaluations
   const root = (g, lo, hi, glo, ghi, tol, work) => {
@@ -27,7 +37,7 @@ export function mechWorkletMain() {
   };
   // turbulent flow noise of a jet through a gap (valve, throttle plate): broadband, peak at the Strouhal frequency
   //   f_peak = St v / D (St ~ 0.2),  p' ~ Cf * (rho v^2 / 2) * (v / c)^0.5  (sound power ~ v^5: measured duct flow-noise laws give v^4.5..v^5.5)
-  const turb = (st, v, D, rho, c, sr, Cf) => {
+  const turb = (st, v, D, rho, c, sr, Cf, rnd) => {
     if (!(v > 0.5)) return 0;
     const fc = clamp(0.2 * v / Math.max(1e-3, D), 150, 0.4 * sr), Q = 0.7;
     const g = Math.tan(Math.PI * fc / sr), k = 1 / Q, a1 = 1 / (1 + g * (g + k)), a2 = g * a1, a3 = g * a2;
@@ -190,10 +200,20 @@ export function mechWorkletMain() {
   const camCrossed = (prev, th, oldEdge, edge) => prev >= 0 && prev < oldEdge && th >= edge;
 
   class EngineDSP {
-    constructor(sr) { this.sr = sr; this.p = null; this.s = { rpm: 900, load: 0, thr: 0, cut: 0 }; this.theta = 0; }
+    constructor(sr, seed = 22222) {
+      this.sr = sr; this.p = null; this.s = { rpm: 900, load: 0, thr: 0, cut: 0 }; this.theta = 0;
+      // Independent draw schedules per engine, not independent physics:
+      // pressure, charge and heat still interact through the existing state.
+      if (!(Number.isInteger(seed) && seed > 0 && seed < RAND_MOD)) seed = 22222;
+      this.combRandom = randomStream(seed);
+      this.flowRandom = randomStream(seedProduct(seed, 634005911));
+      this.popRandom = randomStream(seedProduct(seed, 1513477735));
+    }
 
     setPreset(P) {
       this.p = P; const sr = this.sr;
+      this.combRandom.reset(); this.flowRandom.reset(); this.popRandom.reset();
+      const rnd = this.combRandom.next;
       const N = P.cyl;                                // chambers (rotary: rotors x 3 faces)
       const cyc = P.cycle;
       this.fire = new Float32Array(N);
@@ -345,7 +365,7 @@ export function mechWorkletMain() {
     pop(st) { if (this.p) this.afterfire(this.mufIn || this.valves[0], st, 1); }   // request from the game (e.g. a shift)
     afterfire(node, st, type) {
       if (this.onPop && (type === 1 || st > 0.75) && !(this.popGate > 0)) { this.onPop(Math.min(1, st)); this.popGate = 0.06 * this.sr; }
-      const sr = this.sr, T = (type === 0 ? 0.0006 : type === 1 ? 0.0022 : 0.004) * (0.8 + 0.4 * rnd()) * sr;
+      const sr = this.sr, T = (type === 0 ? 0.0006 : type === 1 ? 0.0022 : 0.004) * (0.8 + 0.4 * this.popRandom.next()) * sr;
       if (this.voices.length < 16) this.voices.push({ node, A: st, T, t: 0, type });
     }
 
@@ -367,6 +387,7 @@ export function mechWorkletMain() {
 
     tick(tg) {
       const P = this.p, sr = this.sr, s = this.s, dt = 1 / sr;
+      const rnd = this.combRandom.next, rndFlow = this.flowRandom.next, rndPop = this.popRandom.next;
       if (this.popGate > 0) this.popGate--;
       const red = P.redline || 9000;
       if (!(tg.rpm < red * 1.35)) tg.rpm = red * 1.35;
@@ -497,8 +518,8 @@ export function mechWorkletMain() {
           if (burn > 0 && dil > (P.dilTol ?? 0.36)) { const q = clamp((dil - (P.dilTol ?? 0.36)) / 0.5, 0, 0.85); if (rnd() < q) burn *= 0.05 + 0.4 * rnd(); }
           cy.nFire++; if (burn < 0.5) cy.nWeak++;
           const cv = P.cycleVar * (1 + (1 - Math.min(1, s.load * 2)) * 1.5) * (1 + 3 * Math.min(1, dil));
-          const q = burn * cy.mTrap * (1 - dil) / 15.5 * 44e6 * (P.qHeat ?? 0.7) * cy.scale * Math.max(0.15, 1 + cv * gauss());
-          cy.burnDur = P.burnDur * (1 + 0.25 * cv * gauss()) * (retard ? 1.6 : 1) * (1 + Math.min(1, dil)); cy.burnStart = (sparkAt + retard) % cyc; cy.xb = 0;
+          const q = burn * cy.mTrap * (1 - dil) / 15.5 * 44e6 * (P.qHeat ?? 0.7) * cy.scale * Math.max(0.15, 1 + cv * gauss(rnd));
+          cy.burnDur = P.burnDur * (1 + 0.25 * cv * gauss(rnd)) * (retard ? 1.6 : 1) * (1 + Math.min(1, dil)); cy.burnStart = (sparkAt + retard) % cyc; cy.xb = 0;
           // The overrun map can delay this spark, not advance an event already
           // decided at sparkAt. Never read a future start as a cycle-old burn.
           cy.pendingQ = retard > 0 ? q : 0;
@@ -533,10 +554,10 @@ export function mechWorkletMain() {
         // Afterfire eligibility and the blowdown area below use the same phased EVO.
         if (cy.unb > 0 && this.heat > 0.05 && (dual ? camCrossed(cy.prevTh, th, prevEvo, cy.ce.evo) : crossed(cy.ce.evo))) {
           const pA = O.rate * cy.unb * this.heat * (s.cut > 0.5 ? 0.035 : 0.13) * (0.4 + rpmN);
-          if (rnd() < pA) {
-            const w = O.crack + O.bang + O.soft || 1, r = rnd() * w, type = r < O.crack ? 0 : r < O.crack + O.bang ? 1 : 2;
+          if (rndPop() < pA) {
+            const w = O.crack + O.bang + O.soft || 1, r = rndPop() * w, type = r < O.crack ? 0 : r < O.crack + O.bang ? 1 : 2;
             const node = type === 0 ? nd : type === 1 ? (this.mufIn || nd) : (this.mufOut || nd);
-            this.afterfire(node, (0.45 + 0.55 * rnd()) * (0.4 + 0.6 * this.heat), type);
+            this.afterfire(node, (0.45 + 0.55 * rndPop()) * (0.4 + 0.6 * this.heat), type);
           }
         }
         cy.Aex = cy.ce.exA * this.open(th, cy.ce.evo, cy.ce.evc);
@@ -564,7 +585,7 @@ export function mechWorkletMain() {
         }
         nd.p = hi; nd.u = exhaustValveU(hi, vw, true);
         const A = vw.area, v = Math.min(1.1 * cP, Math.abs(nd.u) / (0.62 * A));
-        nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoB, cP, sr, P.flowNz ?? 0.02);
+        nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoB, cP, sr, P.flowNz ?? 0.02, rndFlow);
       }
       { let q = 0; for (const nd of this.valves) q += nd.u; this.Qex += (q - this.Qex) * this.kGas; }
       if (this.ivalves.length) {   // intake valve <-> runner, solved together like the exhaust
@@ -583,7 +604,7 @@ export function mechWorkletMain() {
           if (flo >= 0) hi = lo; else if (!(fhi <= 0)) hi = root(intakeValveResidual, lo, hi, flo, fhi, 0.02, vw);
           nd.p = hi; const mT = intakeValveM(hi, vw, true); nd.u = -mT / (Math.max(0.05 * PATM, pM + hi) / (R * TI));
           const A = vw.area, v = Math.min(1.1 * cI, Math.abs(nd.u) / (0.62 * A));
-          nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoI, cI, sr, P.flowNz ?? 0.02);
+          nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoI, cI, sr, P.flowNz ?? 0.02, rndFlow);
         }
         for (const cy of this.cyl) { const dmi = cy.dmi; if (!dmi) continue; const g = cy.g, m0 = g.m; inFlow += dmi;
           if (dmi > 0) { g.m += dmi; g.E += dmi * CP * 320; } else { g.E += dmi * CP * temp(g); g.m += dmi; floorGas(g); }
@@ -596,7 +617,7 @@ export function mechWorkletMain() {
         const rhoT = PATM / (R * 320), cT = Math.sqrt(1.4 * R * 320), nT = this.thrPipes.length;
         for (const pp of this.thrPipes) {
           const v = Math.min(1.1 * cT, Math.abs(this.inFlowLast) / nT / (rhoT * 0.62 * pp.A));
-          const x = turb(pp.tz, v, Math.sqrt(4 * pp.A / Math.PI), rhoT, cT, sr, P.flowNz ?? 0.02) * 0.5;
+          const x = turb(pp.tz, v, Math.sqrt(4 * pp.A / Math.PI), rhoT, cT, sr, P.flowNz ?? 0.02, rndFlow) * 0.5;
           pp.inA += x; pp.inB -= x;                                      // force on the gas: dipole, opposite sign up- and downstream
         }
       }
@@ -670,7 +691,7 @@ export function mechWorkletMain() {
         // jet mixing noise of the tailpipe flow: broadband, peak at the Strouhal frequency of the mean jet (St ~ 0.2 -> 100-400 Hz)
         if (!n.tz) { n.tz = { i1: 0, i2: 0 }; n.D = Math.sqrt(4 * n.port.A / Math.PI); }
         const vJ = Math.abs(n.dc) / n.port.A;
-        const jet = turb(n.tz, Math.max(vJ, 3), n.D, 1, 1, sr, 1) / (0.5 * Math.max(vJ, 3) ** 2) * 0.3 * n.u * Math.abs(n.u) * (P.jet ?? 400) * (0.3 + s.load);
+        const jet = turb(n.tz, Math.max(vJ, 3), n.D, 1, 1, sr, 1, rndFlow) / (0.5 * Math.max(vJ, 3) ** 2) * 0.3 * n.u * Math.abs(n.u) * (P.jet ?? 400) * (0.3 + s.load);
         const y = du + TAU * (P.radLow ?? 120) * (n.u - n.dc) + jet;   // monopole dU/dt, flattened below ~120 Hz (close mic, body/ground)
         const gl = Math.cos((n.pan + 1) * Math.PI / 4), gr = Math.sin((n.pan + 1) * Math.PI / 4);
         L += y * gl; Rr += y * gr;
@@ -679,14 +700,14 @@ export function mechWorkletMain() {
       let iRad = 0;
       for (const n of this.iopens) { const du = (n.u - (n.uPrev || 0)) * sr; n.uPrev = n.u; n.dc = (n.dc || 0) + (n.u - (n.dc || 0)) * (TAU * 25 / sr); iRad += du + TAU * 120 * (n.u - n.dc); }
       if (P.intakeLP) { this.iLP = (this.iLP || 0) + (iRad - (this.iLP || 0)) * this.kIntakeBody; iRad = this.iLP; }   // path through the body
-      const intake = this.iopens.length ? iRad * (P.intakeRad ?? 1) : (this.inLP.run(this.inHP.run(inFlow * sr)) * 4e3 + this.inNz.run(rnd() * 2 - 1) * Math.abs(inFlow) * sr * 2e3) * (P.intake ?? 0.5);
+      const intake = this.iopens.length ? iRad * (P.intakeRad ?? 1) : (this.inLP.run(this.inHP.run(inFlow * sr)) * 4e3 + this.inNz.run(rndFlow() * 2 - 1) * Math.abs(inFlow) * sr * 2e3) * (P.intake ?? 0.5);
       let dry = 0;
       if (tc) {
         const U = tc.U;
         // compressor: whine at wheel speed, flow rush ~ |flow|*U; surge = flow reversal through the wheel
         const phiDry = this.referenceFlow ? tc.phi / Math.max(0.12, U) : tc.phi;
         tc.wh += (2400 + 7200 * U) * (1 + 0.04 * phiDry) / sr; tc.wh -= Math.floor(tc.wh);
-        const air = rnd() * 2 - 1;
+        const air = rndFlow() * 2 - 1;
         const nz = tc.nzBP.run(air), reversingAir = tc.surgeBP.run(air);
         const rev = Math.max(0, -tc.phi);
         // The reverse-flow envelope follows compressor pressure cycles,
@@ -724,7 +745,7 @@ export function mechWorkletMain() {
           tc.pathPressure = head > 0 ? wave / Math.sqrt(1 + ratio * ratio) : 0;
           tc.surgePa = tc.pathPressure * (P.surgeSourceScale ?? 1);
         } else tc.surgePa = (P.surgePa ?? 1800) * tc.surgeAir * reversingAir;
-        const bv = tc.bovBP.run(rnd() * 2 - 1) * tc.reliefAir;
+        const bv = tc.bovBP.run(rndFlow() * 2 - 1) * tc.reliefAir;
         if (P.comp?.inletBuild !== 'factory-recirculating') dry += bv * (P.ov && P.ov.bov === 'recirc' ? 0.25 : 1.6);
       }
       // ---- 6. microphone (behind the car), leveler
