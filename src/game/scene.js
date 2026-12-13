@@ -1079,14 +1079,30 @@ export function buildWorld(scene, track, quality, terrain) {
     };
     addTrees(items);
   }
-  // ---------- distant mountain ranges (Kirishima volcanic skyline): two silhouette rings with aerial perspective ----------
+  // ---------- distant ranges: layered silhouettes, not a replacement for local terrain ----------
   if (!cityBg) {
     let cx = 0, cz = 0; for (let i = 0; i < N; i += 10) { cx += track.x[i]; cz += track.z[i]; } cx /= N / 10; cz /= N / 10;
     const R = rand(404);
+    // Art-directed foothills for these real circuits, not surveyed terrain.
+    // The surrounding hills rise towards the west (negative X). Preserve the
+    // existing distant geometry of every other course.
+    const sugo = track.layout.id === 'sugo';
+    const suzuka = track.layout.id === 'suzuka' || track.layout.id === 'suzuka_east';
+    const foothills = sugo || suzuka;
+    const periodic = (t, c) => Math.abs(((t - c + 1.5) % 1) - 0.5);
+    const roll = (t, c, w) => Math.exp(-Math.pow(periodic(t, c) / w, 2));
     const ring = (radius, hMax, seed, colTop, colBot, segs) => {
       const ph = [R() * 6, R() * 6, R() * 6, R() * 6];
       const hAt = (t) => {
         const a = t * Math.PI * 2;
+        if (foothills) {
+          const falloff = 0.43 + 0.57 * roll(t, 0.49, sugo ? 0.24 : 0.16);
+          const ridge = 0.27 + 0.44 * roll(t, seed ? 0.48 : 0.58, 0.13)
+                      + 0.28 * roll(t, seed ? 0.66 : 0.35, 0.08);
+          const folds = 0.13 * Math.sin(a * 5 + ph[1]) + 0.073 * Math.sin(a * 11 + ph[2])
+                      + 0.041 * Math.sin(a * 23 + ph[3]) + 0.017 * Math.sin(a * 37 + ph[0]);
+          return Math.max(0.12, (ridge + folds) * falloff) * hMax;
+        }
         let h = 0.55 * Math.pow(Math.max(0, Math.sin(a * 2 + ph[0]) * 0.5 + 0.5), 1.6) + 0.3 * (Math.sin(a * 5 + ph[1]) * 0.5 + 0.5)
           + 0.12 * (Math.sin(a * 13 + ph[2]) * 0.5 + 0.5) + 0.05 * (Math.sin(a * 37 + ph[3]) * 0.5 + 0.5);
         // a volcano cone or two
@@ -1098,7 +1114,12 @@ export function buildWorld(scene, track, quality, terrain) {
         const t = k / segs, a = t * Math.PI * 2, x = cx + Math.cos(a) * radius, z = cz + Math.sin(a) * radius;
         const h = hAt(t);
         P.push(x, -80, z, x, h, z);
-        C.push(...colBot, ...colTop);
+        if (foothills) {
+          // Reserve a quiet, mistier base and give adjacent folds small tone
+          // differences without extra geometry, textures or shader work.
+          const facet = (Math.sin(a * 7 + ph[0]) + 0.5 * Math.sin(a * 16 + ph[2])) * 0.041;
+          C.push(...colBot.map(v => v * (1 + facet * 0.42)), ...colTop.map(v => v * (1 + facet)));
+        } else C.push(...colBot, ...colTop);
         if (k < segs) { const b = k * 2; I.push(b, b + 2, b + 1, b + 1, b + 2, b + 3); }
       }
       const g = new THREE.BufferGeometry();
@@ -1106,8 +1127,13 @@ export function buildWorld(scene, track, quality, terrain) {
       const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide }));
       m.frustumCulled = false; m.renderOrder = -1; scene.add(m);
     };
-    ring(6800, 950, 0, [0.4, 0.47, 0.57], [0.6, 0.67, 0.75], 360);
-    ring(4300, 560, 1, [0.27, 0.34, 0.38], [0.55, 0.62, 0.7], 300);
+    if (foothills) {
+      ring(6800, sugo ? 1030 : 940, 0, [0.34, 0.44, 0.56], [0.47, 0.55, 0.63], 360);
+      ring(4300, sugo ? 720 : 445, 1, [0.21, 0.31, 0.39], [0.35, 0.44, 0.51], 300);
+    } else {
+      ring(6800, 950, 0, [0.4, 0.47, 0.57], [0.6, 0.67, 0.75], 360);
+      ring(4300, 560, 1, [0.27, 0.34, 0.38], [0.55, 0.62, 0.7], 300);
+    }
   }
 
   // ---------- mountain pass: real terrain from the GSI DEM grid (loaded after the road), verge, forest ----------
