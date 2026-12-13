@@ -1,35 +1,42 @@
 import { engineWorkletMain } from './enginesound/worklet.js';
 import { ENGINE_SOUNDS, DEFAULT_ENGINE_SOUND } from './enginesound/presets.js';
 import { EXHAUST_IRS } from './enginesound/irs.js';
+import { mechWorkletMain } from './enginesound/mech.js';
+import { MECH } from './enginesound/mechpresets.js';
 // Procedural car audio (WebAudio): engine (firing-order harmonics + load-dependent distortion),
 // intake, tire squeal, road/curb rumble, surface crunch, wind, impacts, gear shifts.
 export class CarAudio {
-  constructor() { this.ctx = null; this.volume = 0.8; this.muted = false; this.sim = null; this.simKey = ''; this.ext = 1; this.onPop = null; }
+  constructor() { this.ctx = null; this.volume = 0.8; this.muted = false; this.sim = null; this.simKey = ''; this.ext = 1; this.onPop = null; this.synth = 'mech'; }
 
   // physical engine sound (AudioWorklet). Falls back to the additive synth if worklets are unavailable.
   _startSim(ctx) {
     if (!ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') return;
-    const src = '(' + engineWorkletMain.toString() + ')();';
-    const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
-    ctx.audioWorklet.addModule(url).then(() => { this._buildSim(ctx); }).catch((e) => console.warn('engine worklet unavailable, using synth', e));
+    const blob = (fn) => URL.createObjectURL(new Blob(['(' + fn.toString() + ')();'], { type: 'application/javascript' }));
+    ctx.audioWorklet.addModule(blob(engineWorkletMain)).then(() => {
+      // mechanism model (機構版): its own processor; if it cannot load, the classic model is used
+      return ctx.audioWorklet.addModule(blob(mechWorkletMain)).then(() => { this._mechOK = true; }, (e) => console.warn('mech engine worklet unavailable', e));
+    }).then(() => { this._buildSim(ctx); }).catch((e) => console.warn('engine worklet unavailable, using synth', e));
   }
   // engine node + its exhaust chain. Rebuilt by the watchdog if it ever goes silent or non-finite.
   _buildSim(ctx) {
     {
       if (this.sim) { try { this.sim.disconnect(); this.simGain.disconnect(); } catch (e) { /* already gone */ } }
-      const node = new AudioWorkletNode(ctx, 'engine-sim', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+      const mech = this.mech = this.synth !== 'classic' && !!this._mechOK;
+      const node = mech ? new AudioWorkletNode(ctx, 'engine-mech', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [3], processorOptions: { div: this.synth === 'lite' ? 2 : 1 } })
+        : new AudioWorkletNode(ctx, 'engine-sim', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
       node.onprocessorerror = () => { this._wd.err = true; };
       node.port.onmessage = (e) => { if (e.data && e.data.type === 'popped' && this.onPop) this.onPop(e.data.s); };
       this.simGain = ctx.createGain(); this.simGain.gain.value = 0;
       // exhaust / muffler / surroundings colour: convolution with an impulse response (engine-sim style)
       this.conv = ctx.createConvolver(); this.conv.normalize = false;
-      // ch0 = exhaust (through the exhaust IR), ch1 = intake / turbo / valvetrain (dry)
-      const split = ctx.createChannelSplitter(2);
+      // classic: ch0 = exhaust (through the exhaust IR), ch1 = intake / turbo / valvetrain (dry)
+      // mech:    ch0/ch1 = exhaust left/right (both through the exhaust IR), ch2 = intake / turbo (dry)
+      const split = ctx.createChannelSplitter(mech ? 3 : 2);
       node.connect(split);
       this.exLP = ctx.createBiquadFilter(); this.exLP.type = 'lowpass'; this.exLP.frequency.value = 16000; this.exLP.Q.value = 0.5;
       this.exG = ctx.createGain(); this.dryG = ctx.createGain();
-      split.connect(this.conv, 0).connect(this.exLP).connect(this.exG);
-      split.connect(this.dryG, 1);
+      if (mech) { const mg = ctx.createChannelMerger(2); split.connect(mg, 0, 0); split.connect(mg, 1, 1); mg.connect(this.conv).connect(this.exLP).connect(this.exG); split.connect(this.dryG, 2); }
+      else { split.connect(this.conv, 0).connect(this.exLP).connect(this.exG); split.connect(this.dryG, 1); }
       // camera: cabin body resonance (onboard), distance air absorption (replay TV cameras)
       this.cabin = ctx.createBiquadFilter(); this.cabin.type = 'lowshelf'; this.cabin.frequency.value = 140; this.cabin.gain.value = 0;
       this.camLP = ctx.createBiquadFilter(); this.camLP.type = 'lowpass'; this.camLP.frequency.value = 18000; this.camLP.Q.value = 0.5;
@@ -74,13 +81,25 @@ export class CarAudio {
     const bs = off.createBufferSource(); bs.buffer = b; bs.connect(off.destination); bs.start();
     off.startRendering().then((buf) => { if (this.irId === id) this.conv.buffer = buf; }).catch((e) => console.warn('IR', e));
   }
+  // engine sound model: 'mech' (機構版), 'lite' (機構版 at half rate, about half the CPU) or 'classic'. Switching rebuilds the engine node.
+  setSynth(mode) {
+    mode = mode === 'classic' || mode === 'lite' ? mode : 'mech';
+    if (mode === this.synth) return;
+    this.synth = mode;
+    if (this.ctx && this.sim) { this.simKey = ''; this._buildSim(this.ctx); }
+  }
   setEngine(spec) {
     if (!this.sim || !spec) return;
-    const key = (spec.sound || DEFAULT_ENGINE_SOUND) + ':' + spec.redline;
+    const key = (spec.sound || DEFAULT_ENGINE_SOUND) + ':' + spec.redline + ':' + (this.mech ? 'm' : 'c');
     if (key === this.simKey) return;
     this.simKey = key;
-    const p = ENGINE_SOUNDS[spec.sound] || ENGINE_SOUNDS[DEFAULT_ENGINE_SOUND];
     this.peakT = spec.torqueCurve ? Math.max(...spec.torqueCurve.map((q) => q[1])) : 400;
+    if (this.mech) {   // the engine as built: gas cycle + real exhaust/intake layout (mechpresets.js)
+      const mk = MECH[spec.sound] || MECH[DEFAULT_ENGINE_SOUND];
+      this.sim.port.postMessage({ type: 'preset', p: { ...mk(), redline: spec.redline, idle: spec.idle || 900, levelMax: 24 } });
+      return;
+    }
+    const p = ENGINE_SOUNDS[spec.sound] || ENGINE_SOUNDS[DEFAULT_ENGINE_SOUND];
     // overrun burble / crackle / bangs are simulated per engine (presets `ov`); the sim reports bangs for the flames
     this.sim.port.postMessage({ type: 'preset', p: { ...p, redline: spec.redline } });
   }
@@ -311,7 +330,7 @@ export class CarAudio {
       P('rpm').setTargetAtTime(rpm * dop, t, 0.012);
       this.exLP.frequency.setTargetAtTime(onb ? 1700 : 16000, t, 0.15);
       this.exG.gain.setTargetAtTime(onb ? 0.75 : 1, t, 0.15);
-      this.dryG.gain.setTargetAtTime(onb ? 3.2 : 1, t, 0.15);
+      this.dryG.gain.setTargetAtTime(onb ? (this.mech ? 1.8 : 3.2) : 1, t, 0.15);   // mech: intake already sits at its physical level
       this.cabin.gain.setTargetAtTime(onb ? 5 : 0, t, 0.15);
       this.camLP.frequency.setTargetAtTime(Math.max(1800, 18000 / (1 + dist / 45)), t, 0.1);
       this.simGain.gain.setTargetAtTime(1 / (1 + dist / 14), t, 0.08);

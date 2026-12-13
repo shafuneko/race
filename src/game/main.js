@@ -54,7 +54,7 @@ const b64 = {
 function loadStore() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
 function saveStore(o) { try { localStorage.setItem(STORE, JSON.stringify(o)); } catch (e) { console.warn(e); } }
 const store = loadStore();
-const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, quality: qLevel, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, exhaustIR: 'D', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {});
+const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, quality: qLevel, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, exhaustIR: 'D', engineSynth: isTouch ? 'lite' : 'mech', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {});
 
 // ---------- renderer ----------
 const renderer = new THREE.WebGLRenderer({ antialias: quality.level !== 'high', powerPreference: 'high-performance' });
@@ -265,7 +265,7 @@ function applySettings() {
   for (const id of ['tele', 'scrimBl']) { const el = document.getElementById(id); if (el) el.style.display = settings.tele === false ? 'none' : ''; }
   car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
   setOffTrack('real'); world.timing.strict = strictTiming();
-  audio.setVolume(settings.volume); audio.setIR(settings.exhaustIR || 'D');
+  audio.setVolume(settings.volume); audio.setIR(settings.exhaustIR || 'D'); audio.setSynth(settings.engineSynth);
   store.settings = settings; saveStore(store);
 }
 applySettings();

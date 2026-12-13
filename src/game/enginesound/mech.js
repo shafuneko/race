@@ -1,0 +1,533 @@
+// Mechanism-faithful engine sound ("機構版"). Selected in settings; the classic model stays in worklet.js.
+//   gas cycle per chamber (slider-crank or Wankel volume, Wiebe heat release, compressible valve/port flow)
+//   -> the exhaust valve's volume velocity drives a pipe network built like the real exhaust:
+//      primaries -> collectors -> (turbine / wastegate) -> crossover (H/X) -> muffler chamber -> tailpipe(s)
+//      every pipe is a two-way delay line at the hot-gas speed of sound; junctions scatter by cross-section area
+//   -> each tailpipe radiates (dU/dt) to its own side of a stereo microphone
+//   turbo: Greitzer surge model of compressor + charge-air plenum; blow-off valve opens on pressure, not on pedal speed
+// Self-contained: stringified and loaded from a Blob, so nothing outside this function may be referenced.
+export function mechWorkletMain() {
+  const TAU = Math.PI * 2, D2R = Math.PI / 180;
+  const R = 287, CV = 718, CP = 1005, G1 = 0.4, PATM = 101325, TATM = 300;
+  let seed = 22222;
+  const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const gauss = () => (rnd() + rnd() + rnd() - 1.5) * 1.15;
+  const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
+  // root of an increasing g on [lo, hi] with g(lo) <= 0 <= g(hi): Illinois (regula falsi) — same answer as bisection in ~1/4 of the evaluations
+  const root = (g, lo, hi, glo, ghi, tol) => {
+    let side = 0, m = hi;
+    for (let it = 0; it < 40; it++) {
+      m = ghi - glo > 0 ? (lo * ghi - hi * glo) / (ghi - glo) : 0.5 * (lo + hi);
+      if (!(m > lo && m < hi)) m = 0.5 * (lo + hi);
+      const gm = g(m);
+      if (Math.abs(gm) < tol || hi - lo < tol) break;
+      if (gm > 0) { hi = m; ghi = gm; if (side === 1) glo *= 0.5; side = 1; } else { lo = m; glo = gm; if (side === -1) ghi *= 0.5; side = -1; }
+    }
+    return m;
+  };
+  // turbulent flow noise of a jet through a gap (valve, throttle plate): broadband, peak at the Strouhal frequency
+  //   f_peak = St v / D (St ~ 0.2),  p' ~ Cf * (rho v^2 / 2) * (v / c)^0.5  (sound power ~ v^5: measured duct flow-noise laws give v^4.5..v^5.5)
+  const turb = (st, v, D, rho, c, sr, Cf) => {
+    if (!(v > 0.5)) return 0;
+    const fc = clamp(0.2 * v / Math.max(1e-3, D), 150, 0.4 * sr), Q = 0.7;
+    const g = Math.tan(Math.PI * fc / sr), k = 1 / Q, a1 = 1 / (1 + g * (g + k)), a2 = g * a1, a3 = g * a2;
+    const x = (rnd() * 2 - 1) * 1.732, v3 = x - st.i2, v1 = a1 * st.i1 + a2 * v3, v2 = st.i2 + a2 * st.i1 + a3 * v3;
+    st.i1 = 2 * v1 - st.i1; st.i2 = 2 * v2 - st.i2;
+    return k * v1 / Math.sqrt(Math.PI * fc / (Q * sr)) * Cf * 0.5 * rho * v * v * Math.sqrt(Math.min(1, v / c));
+  };
+
+  class Delay {
+    constructor(maxLen) { this.n = Math.ceil(maxLen) + 4; this.b = new Float32Array(this.n); this.w = 0; this.d = 2; }
+    setD(d) { this.d = clamp(d, 1.5, this.n - 3); }
+    read() { const p = this.w - this.d, i = Math.floor(p), f = p - i, n = this.n; const a = this.b[((i % n) + n) % n], b = this.b[(((i + 1) % n) + n) % n]; return a + (b - a) * f; }
+    write(x) { this.b[this.w % this.n] = x; this.w++; if (this.w > 1e9) this.w -= this.n * Math.floor(1e9 / this.n); }
+  }
+  class Biquad {
+    constructor(type, f, q, sr) { this.x1 = this.x2 = this.y1 = this.y2 = 0; this.set(type, f, q, sr); }
+    set(type, f, q, sr) {
+      const w = TAU * Math.min(f, sr * 0.45) / sr, c = Math.cos(w), s = Math.sin(w), a = s / (2 * q);
+      let b0, b1, b2;
+      if (type === 'lp') { b0 = (1 - c) / 2; b1 = 1 - c; b2 = b0; } else if (type === 'hp') { b0 = (1 + c) / 2; b1 = -(1 + c); b2 = b0; } else { b0 = a; b1 = 0; b2 = -a; }
+      const a0 = 1 + a; this.b0 = b0 / a0; this.b1 = b1 / a0; this.b2 = b2 / a0; this.a1 = -2 * c / a0; this.a2 = (1 - a) / a0;
+    }
+    run(x) { const y = this.b0 * x + this.b1 * this.x1 + this.b2 * this.x2 - this.a1 * this.y1 - this.a2 * this.y2; this.x2 = this.x1; this.x1 = x; this.y2 = this.y1; this.y1 = y; return y; }
+  }
+  const gas = (V, p = PATM, T = TATM) => ({ V, m: p * V / (R * T), E: p * V / G1 });
+  const pres = (g) => G1 * g.E / g.V;
+  const temp = (g) => g.E / (g.m * CV);
+  function flow(a, b, A, dt, resA, resB) {
+    if (A <= 0) return 0;
+    const pa = resA ? resA.p : pres(a), pb = resB ? resB.p : pres(b);
+    const dp = pa - pb; if (dp === 0) return 0;
+    const pu = dp > 0 ? pa : pb, Tu = dp > 0 ? (resA ? resA.T : temp(a)) : (resB ? resB.T : temp(b));
+    const rho = pu / (R * Tu);
+    const v = Math.min(Math.sqrt(2 * Math.abs(dp) / rho), Math.sqrt(1.4 * R * Tu));
+    let dm = 0.62 * A * rho * v * dt * Math.sign(dp);
+    const ka = resA ? 0 : pa / a.m, kb = resB ? 0 : pb / b.m;
+    const lim = 0.45 * Math.abs(dp) / Math.max(1e-9, ka + kb);
+    if (Math.abs(dm) > lim) dm = Math.sign(dm) * lim;
+    const e = dm * CP * Tu;
+    if (!resA) { a.m -= dm; a.E -= e; }
+    if (!resB) { b.m += dm; b.E += e; }
+    return dm;
+  }
+  const floorGas = (g) => { if (g.m < 1e-7) g.m = 1e-7; if (g.E < g.m * CV * 150) g.E = g.m * CV * 150; };
+
+  // ---- pipe: forward (a->b) and backward (b->a) travelling pressure waves
+  class Pipe {
+    constructor(spec, sr) {
+      this.L = spec.L; this.d = spec.d; this.A = Math.PI * spec.d * spec.d / 4; this.zone = spec.zone || 'p';
+      const maxD = spec.L / 190 * sr + 4; this.f = new Delay(maxD); this.b = new Delay(maxD);
+      this.g = Math.exp(-(spec.loss ?? 0.05) * spec.L);                 // wall friction per pass
+      this.k = 1 - Math.exp(-TAU * (spec.fc ?? 6000) / sr);              // HF loss per pass (absorption in a muffler)
+      this.lf = 0; this.lb = 0; this.inA = 0; this.inB = 0; this.mf = 0; this.mb = 0; this.u = 0;
+      this.dyn = spec.throttle ? 'thr' : spec.valve || null; this.A0 = this.A;
+    }
+    // mean flow u convects the waves: forward travels at c+u, backward at c-u  (u from the mean of the travelling waves)
+    setC(c, sr, rhoMean, convect) {
+      this.c = c; this.u = convect ? clamp((this.mf - this.mb) / (rhoMean * c), -0.3 * c, 0.3 * c) : 0;
+      this.f.setD(this.L / (c + this.u) * sr); this.b.setD(this.L / (c - this.u) * sr);
+    }
+    arrive(km) { this.lf += (this.f.read() - this.lf) * this.k; this.lb += (this.b.read() - this.lb) * this.k; this.inB = this.lf * this.g; this.inA = this.lb * this.g; this.mf += (this.lf - this.mf) * km; this.mb += (this.lb - this.mb) * km; }
+  }
+
+  class EngineDSP {
+    constructor(sr) { this.sr = sr; this.p = null; this.s = { rpm: 900, load: 0, thr: 0, cut: 0 }; this.theta = 0; }
+
+    setPreset(P) {
+      this.p = P; const sr = this.sr;
+      const N = P.cyl;                                // chambers (rotary: rotors x 3 faces)
+      const cyc = P.cycle;
+      this.fire = new Float32Array(N);
+      if (P.fire) for (let k = 0; k < N; k++) this.fire[k] = P.fire[k];
+      else P.order.forEach((c, j) => { this.fire[c - 1] = j * cyc / N; });
+      if (P.rotary) { this.Vd = P.faceVol; this.Vc = P.faceVol / (P.cr - 1); }
+      else { this.Ap = Math.PI * P.bore * P.bore / 4; this.crk = P.stroke / 2; this.rod = P.rod || P.stroke * 1.65; this.Vd = this.Ap * P.stroke; this.Vc = this.Vd / (P.cr - 1); }
+      // pipes and nodes
+      this.pipes = {}; for (const [id, sp] of Object.entries(P.topo.pipes)) this.pipes[id] = new Pipe(sp, sr);
+      // intake side (optional): runners -> plenum -> throttle / airbox duct, open end radiates into the dry layer
+      const it = P.itopo, ipre = (pe) => ['i_' + pe[0], pe[1]];
+      if (it) for (const [id, sp] of Object.entries(it.pipes)) this.pipes['i_' + id] = new Pipe({ ...sp, zone: 'i' }, sr);
+      const allNodes = [...P.topo.nodes, ...(it ? it.nodes.map((n) => ({ ...n, intake: true, t: n.t === 'valve' ? 'ivalve' : n.t,
+        at: n.at && ipre(n.at), ports: n.ports && n.ports.map(ipre) })) : [])];
+      this.plist = Object.values(this.pipes);
+      const pe = ([id, end]) => ({ p: this.pipes[id], end, A: this.pipes[id].A });
+      this.nodes = allNodes.map((n) => {
+        const o = { t: n.t, inj: 0 };
+        if (n.t === 'valve' || n.t === 'ivalve') { o.port = pe(n.at); o.last = 0; o.pac = 0; o.rho = 0.4; o.c = 600; o.u = 0; o.tz = { i1: 0, i2: 0 }; }
+        else if (n.t === 'junc') o.ports = n.ports.map(pe);
+        else if (n.t === 'turbine') { o.ups = n.up.map(pe); o.down = pe(n.down); o.pv = 0; o.At = n.At ?? 6e-4; o.Awg = n.Awg ?? 4.5e-4; o.Vv = n.Vv ?? 5e-4; o.gate = n.gate || null; o.q = 0; }
+        else if (n.t === 'closed') o.port = pe(n.at);
+        else if (n.t === 'open') { o.intake = !!n.intake; o.port = pe(n.at); o.pan = n.pan || 0; o.uPrev = 0; o.lr = 0; o.u = 0; o.dist = n.dist || 0; }
+        if (n.name) this[n.name] = o;
+        return o;
+      });
+      this.valves = this.nodes.filter((n) => n.t === 'valve');
+      this.opens = this.nodes.filter((n) => n.t === 'open' && !n.intake);
+      this.iopens = this.nodes.filter((n) => n.t === 'open' && n.intake);
+      this.ivalves = this.nodes.filter((n) => n.t === 'ivalve');
+      this.turbines = this.nodes.filter((n) => n.t === 'turbine');
+      this.dynPipes = this.plist.filter((pp) => pp.dyn); this.thrPipes = this.dynPipes.filter((pp) => pp.dyn === 'thr'); for (const pp of this.thrPipes) pp.tz = { i1: 0, i2: 0 };
+      this.J = P.J ?? (0.05 + 0.06 * (this.Vd * N / (P.rotary ? 2 : 1)) * 1e3);   // crank + flywheel + clutch inertia [kg m^2] (estimate from displacement)
+      this.dw = 0; this.Tld = 0; this.Wt = 0; this.inFlowLast = 0;
+      this.mv = 0; this.egcv = 0; this.egcvCmd = 0; this.vvtOff = 0; this.Qex = 0;
+      // chamber -> port node
+      const portOf = new Int32Array(N); P.topo.ports.forEach((list, j) => list.forEach((c) => { portOf[c - 1] = j; }));
+      this.cyl = Array.from({ length: N }, (_, k) => ({
+        g: gas(this.Vc + this.Vd * 0.5), port: this.valves[portOf[k]], prevTh: -1, Q: 0, xb: 0, burnStart: 0, burnDur: P.burnDur, mTrap: this.Vd * 0.4 * 1.2,
+        scale: 1 + (rnd() - 0.5) * (P.cylVar ?? 0.08), lastV: this.Vc + this.Vd * 0.5, mb: 0, burnF: 1, unb: 0, nFire: 0, nWeak: 0, dil: 0,
+      }));
+      const camSet = (c) => ({ ivo: c.ivo, ivc: c.ivc, evo: c.evo, evc: c.evc, inA: c.inValveArea, exA: c.exValveArea, ivo2: c.ivo2, ivc2: c.ivc2, inA2: c.inValveArea2 || 0 });
+      this.camLo = camSet(P.vtec ? { ...P, ...P.vtec.low } : P); this.camHi = P.vtec ? camSet({ ...P, ...P.vtec.high }) : null;
+      this.vt = { cmd: 0, oil: 0, nSw: 0 }; this.ssvO = 0;
+      if (it) { const iport = new Int32Array(N); it.ports.forEach((l, j) => l.forEach((c) => { iport[c - 1] = j; })); this.cyl.forEach((cy, k) => { cy.iv = this.ivalves[iport[k]]; }); }
+      for (const cy of this.cyl) { cy.ci = this.camLo; cy.ce = this.camLo; cy.dmi = 0; }
+      this.man = { p: PATM * 0.35, T: 310 };
+      this.heat = 0.3; this.ovT = 0; this.voices = [];
+      this.ov = Object.assign({ mode: 'crackle', time: 0.8, rate: 0.6, cool: 1.0, crack: 0.6, bang: 0.4, soft: 0.4, retard: 50, bov: 'atm' }, P.ov || {});
+      this.inLP = new Biquad('lp', 900, 0.707, sr); this.inHP = new Biquad('hp', 60, 0.707, sr);
+      this.inNz = new Biquad('bp', 1400, 0.7, sr);
+      this.jet = [new Biquad('bp', 1500, 0.7, sr), new Biquad('bp', 1500, 0.7, sr)];
+      this.outLP = [new Biquad('lp', 8000, 0.707, sr), new Biquad('lp', 8000, 0.707, sr)];
+      this.micD = [new Delay(0.004 * sr), new Delay(0.004 * sr)];
+      // turbo(s): Greitzer compressor/plenum, wheel speed, wastegate, blow-off valve
+      if (P.turbo && P.comp) {   // Helmholtz frequency of compressor duct + charge-air volume, Greitzer B from tip speed
+        const C = P.comp, cA = Math.sqrt(1.4 * R * 330), Ac = Math.PI * C.d * C.d / 4;
+        this.wH = cA * Math.sqrt(Ac / (C.V * C.L)); this.B0 = C.Utip / (2 * this.wH * C.L);
+      } else { this.wH = TAU * (P.helmholtz ?? 11); this.B0 = P.greitzerB ?? 1.5; }
+      this.tc = P.turbo ? { phi: 0.3, psi: 0.3, U: 0.3, bov: 0, wg: 0, wh: 0, nzBP: new Biquad('bp', 3200, 0.6, sr), bovBP: new Biquad('bp', 2600, 0.5, sr), revLP: 0, rev: 0 } : null;
+      this.cTick = 0; this.lg = 1; this.ms = 0.01; this.bad = 0;
+      this.out = [0, 0]; this.dryOut = 0;
+      this.updC(1);
+    }
+    updC(heat) {
+      const P = this.p, sr = this.sr, h = clamp(heat, 0, 1.2);
+      const Tp = (P.Tex ?? 1) * (620 + 480 * h), Ts = 0.82 * Tp, Tt = 380 + 260 * h * (P.Tex ?? 1);
+      this.T = { p: Tp, s: Ts, t: Tt, i: 320 };
+      for (const pp of this.plist) { const Tz = this.T[pp.zone]; pp.setC(Math.sqrt(1.4 * R * Tz), sr, PATM / (R * Tz) * (pp.zone === 's' || pp.zone === 't' ? Tp / Tz : 1), P.convect !== false); }   // waves carry volume velocity; the cooled gas downstream moves slower (mass is conserved)
+      this.cP = Math.sqrt(1.4 * R * Tp);
+    }
+    volumeAt(th) {
+      if (this.p.rotary) return this.Vc + this.Vd * 0.5 * (1 - Math.cos(TAU * th / 540));   // Wankel face: smooth, no con-rod
+      const a = (this.p.cycle === 720 ? th : th * 2) * D2R, r = this.crk, l = this.rod, s = Math.sin(a);
+      return this.Vc + this.Ap * (r * (1 - Math.cos(a)) + l - Math.sqrt(l * l - r * r * s * s));
+    }
+    // port/valve open fraction: poppet valve (sin^2 lift) or Wankel port (the apex seal uncovers it: fast ramp, flat top)
+    open(th, o, c) {
+      const cyc = this.p.cycle, u = (th - o + cyc) % cyc, d = (c - o + cyc) % cyc;
+      if (u >= d) return 0;
+      if (this.p.rotary) { const r = this.p.portRamp || 18; return Math.min(1, u / r, (d - u) / r); }
+      return Math.pow(Math.sin(Math.PI * u / d), 2);
+    }
+    pop(st) { if (this.p) this.afterfire(this.mufIn || this.valves[0], st, 1); }   // request from the game (e.g. a shift)
+    afterfire(node, st, type) {
+      if (this.onPop && (type === 1 || st > 0.75) && !(this.popGate > 0)) { this.onPop(Math.min(1, st)); this.popGate = 0.06 * this.sr; }
+      const sr = this.sr, T = (type === 0 ? 0.0006 : type === 1 ? 0.0022 : 0.004) * (0.8 + 0.4 * rnd()) * sr;
+      if (this.voices.length < 16) this.voices.push({ node, A: st, T, t: 0, type });
+    }
+
+    tick(tg) {
+      const P = this.p, sr = this.sr, s = this.s, dt = 1 / sr;
+      if (this.popGate > 0) this.popGate--;
+      const red = P.redline || 9000;
+      if (!(tg.rpm < red * 1.35)) tg.rpm = red * 1.35;
+      const k = 0.006;
+      s.rpm += (tg.rpm - s.rpm) * k; s.load += (tg.load - s.load) * k; s.thr += (tg.thr - s.thr) * k; s.cut = tg.cut;
+      const N = P.cyl, cyc = P.cycle, rpmN = Math.min(1.3, s.rpm / red);
+      // crank speed is not constant: the gas torque of each firing accelerates the crank + flywheel (J), the car takes the mean
+      const w0 = s.rpm / 60 * TAU;
+      if (P.crankFluct !== false && w0 > 10) {
+        const Tg = this.Wt * sr / (w0 + this.dw); this.Wt = 0;          // gas torque from p dV of all chambers this sample
+        this.Tld += (Tg - this.Tld) * (1 - Math.exp(-TAU * 3 / sr));   // load torque = mean gas torque (speed set by the car)
+        this.dw += ((Tg - this.Tld) / this.J - this.dw * 4) * dt;       // slow pull back to the commanded speed
+        this.dw = clamp(this.dw, -0.25 * w0, 0.25 * w0);
+      } else { this.dw = 0; this.Wt = 0; }
+      const degPerS = (w0 + this.dw) / TAU * 360;                       // crank / eccentric-shaft deg per second
+      this.theta = (this.theta + degPerS * dt) % cyc;
+      // ---- turbo: wheel speed, compressor surge model, wastegate, BOV  (all from pressure state)
+      const tc = this.tc; let boostG = 0;
+      if (tc) {
+        const b = tg.boost || 0, Ut = 0.3 + 0.7 * b;
+        tc.U += (Ut - tc.U) * dt / (Ut > tc.U ? 0.08 : (P.turboTau ?? 1.3));
+        const U = Math.max(0.12, tc.U), B = this.B0 * U, wH = this.wH;
+        const W = 0.25, psi0 = 0.25, H = 0.36, x = tc.phi / (U * W) - 1;
+        const psiC = U * U * (psi0 + H * (1 + 1.5 * x - 0.5 * x * x * x));
+        const gThr = 0.04 + 1.0 * Math.pow(s.thr, 1.2) * (0.3 + 0.7 * rpmN);
+        // blow-off valve: diaphragm sees boost on one side, manifold vacuum on the other (vacuum appears when the plate shuts)
+        const vac = 1 - s.thr; const dpB = tc.psi / (U * U * 0.9 + 1e-3) * 0.6 + vac * 0.8;
+        const bovT = P.ov && P.ov.bov !== 'flutter' && dpB > 0.75 && tc.psi > 0.12 ? 1 : 0;
+        tc.bov += (bovT - tc.bov) * dt / (bovT ? 0.012 : 0.05);
+        const gBov = 0.9 * tc.bov;
+        const psiP = Math.max(0, tc.psi), phiT = (gThr + gBov) * Math.sqrt(psiP);
+        tc.phi += dt * wH * B * (psiC - tc.psi);
+        tc.psi += dt * wH / B * (tc.phi - phiT);
+        tc.phi = clamp(tc.phi, -1.5, 2); tc.psi = clamp(tc.psi, -0.2, 2);
+        tc.bovFlow = gBov * Math.sqrt(psiP);
+        boostG = Math.max(0, tc.psi - 0.12 * U * U) * 1.1;          // plenum boost [bar gauge, rough]
+        tc.wg += ((tc.psi > (P.wgOpen ?? 0.75) ? 1 : 0) - tc.wg) * dt / 0.08;   // wastegate opens at its set boost
+      }
+      // manifold (behind the throttle plate)
+      const pTarget = PATM * (0.28 + 0.7 * Math.pow(Math.max(s.thr, s.load * 0.9), 0.75)) * (1 + boostG * Math.min(1, s.thr * 1.5));
+      this.man.p += (pTarget - this.man.p) * 0.002;
+      // overrun / exhaust heat
+      const O = this.ov, ovOn = s.thr < 0.03 && s.rpm > (P.idle || 1200) * 1.6;
+      this.ovT = ovOn ? this.ovT + dt : 0;
+      const fuelW = ovOn ? Math.exp(-this.ovT / (O.mode === 'cut' ? 0.12 : O.time)) : 0;
+      const hT = s.cut > 0.5 ? this.heat : ovOn ? (O.mode === 'burble' ? 0.55 * fuelW : 0) : 0.2 + 0.8 * s.load * Math.min(1, 0.3 + rpmN);
+      this.heat += (hT - this.heat) * dt / (hT > this.heat ? 0.8 : O.cool);
+      if (++this.cTick >= 64) { this.cTick = 0; this.updC(this.heat); }
+      const pBack = PATM * (1 + 0.04 * s.load + (tc && !P.turbPhys ? 0.9 * boostG * (1 - 0.5 * tc.wg) : 0));
+      // spark map: idle timing is retarded (~0.4x), full advance from about a third of the rev range
+      const sparkAt = (cyc - P.spark * (0.4 + 0.6 * Math.min(1, s.rpm / (0.35 * red)))) % cyc;
+      if (P.vtec) { const V = P.vtec, vt = this.vt;
+        if (!vt.cmd && s.rpm > V.on && s.load > V.minLoad) vt.cmd = 1; else if (vt.cmd && (s.rpm < V.off || s.load < V.minLoad * 0.6)) vt.cmd = 0;
+        vt.oil += (vt.cmd - vt.oil) * dt / (V.tau ?? 0.06); }
+      if (P.ssv) this.ssvO += (((s.load > P.ssv.load && s.rpm > P.ssv.rpm) ? 1 : 0) - this.ssvO) * dt / 0.15; else this.ssvO = 1;
+      if (P.mvalve) { const V = P.mvalve, want = (s.rpm > V.rpm || (V.thr != null && s.thr > V.thr && s.rpm > (V.minRpm ?? 0))) ? 1 : 0; this.mv += (want - this.mv) * dt / 0.25; }   // muffler bypass valve (vacuum/servo actuator)
+      if (P.egcv) { const V = P.egcv; if (!this.egcvCmd && s.rpm > V.on && s.load > V.minLoad) this.egcvCmd = 1; else if (this.egcvCmd && (s.rpm < V.off || s.load < V.minLoad * 0.6)) this.egcvCmd = 0;
+        this.egcv += (this.egcvCmd - this.egcv) * dt / 0.12; }
+      if (P.vvt) this.vvtOff += ((P.vvt.idleRetard * (1 - Math.min(1, s.load / 0.5))) - this.vvtOff) * dt / 0.3;   // intake cam phaser: retarded (little overlap) at light load
+      for (const pp of this.dynPipes) {
+        if (pp.dyn === 'thr') { pp.A = pp.A0 * (0.02 + 0.98 * Math.pow(s.thr, 1.5)); pp.g = 0.08 + 0.92 * Math.sqrt(s.thr); }   // throttle plate = constriction; a nearly shut plate chokes the pulses
+        else if (pp.dyn === 'mv') { pp.A = pp.A0 * (0.01 + 0.99 * this.mv); pp.g = Math.exp(-0.05 * pp.L) * (0.05 + 0.95 * this.mv); }
+      }   // a nearly shut plate chokes: pulses do not get through   // throttle plate = a constriction whose area follows the pedal
+      // ---- 1. waves arriving at every pipe end
+      { const km = 1 - Math.exp(-TAU * 4 / sr); for (const pp of this.plist) pp.arrive(km); }
+      for (const n of this.valves) n.pin = n.port.end === 'a' ? n.port.p.inA : n.port.p.inB;
+      // ---- 2. chambers: gas cycle, flow through their exhaust port into the pipe
+      let inFlow = 0;
+      for (let c = 0; c < N; c++) {
+        const cy = this.cyl[c], g = cy.g, nd = cy.port;
+        const th = ((this.theta - this.fire[c]) % cyc + cyc) % cyc;
+        if (P.vtec) {   // the lock pins can only slide while that rocker sits on the base circle of both lobes
+          const lo = this.camLo, hi = this.camHi, want = this.vt.oil > 0.5 ? hi : lo;
+          if (cy.ci !== want && this.open(th, lo.ivo, lo.ivc) === 0 && this.open(th, hi.ivo, hi.ivc) === 0) { cy.ci = want; this.vt.nSw++; }
+          if (cy.ce !== want && this.open(th, lo.evo, lo.evc) === 0 && this.open(th, hi.evo, hi.evc) === 0) cy.ce = want;
+        }
+        const V = this.volumeAt(th);
+        { const w = pres(g) * (V - cy.lastV); g.E -= w; cy.work = (cy.work || 0) + w; this.Wt += w; } g.V = V; cy.lastV = V;
+        const crossed = (a) => cy.prevTh >= 0 && (cy.prevTh < th ? (cy.prevTh < a && th >= a) : (cy.prevTh < a || th >= a));
+        const io = this.vvtOff;
+        if (crossed((cy.ci.ivc + io) % cyc)) cy.mTrap = g.m;
+        if (crossed(sparkAt)) {
+          const dfco = ovOn;
+          let burn = s.cut > 0.5 ? 0 : 1, retard = 0;
+          if (s.cut <= 0.5 && dfco) {
+            if (O.mode === 'burble' && rnd() < 0.8 * fuelW) { burn = 0.08 + 0.3 * rnd(); retard = O.retard * (0.6 + 0.8 * rnd()); }
+            else burn = rnd() < 0.04 ? 0.2 : 0;
+          }
+          // exhaust gas that flowed back in during valve overlap dilutes the next charge: slow, partial, missed burns
+          // burnt-gas fraction of the trapped charge (residual + exhaust pulled back in during valve/port overlap)
+          const dil = clamp(cy.mb / Math.max(1e-9, g.m), 0, 1); cy.dil = dil;
+          if (burn > 0 && dil > (P.dilTol ?? 0.36)) { const q = clamp((dil - (P.dilTol ?? 0.36)) / 0.5, 0, 0.85); if (rnd() < q) burn *= 0.05 + 0.4 * rnd(); }
+          cy.nFire++; if (burn < 0.5) cy.nWeak++;
+          cy.mb = g.m * Math.max(dil, Math.min(1, burn));            // after this cycle the chamber holds burnt gas
+          const cv = P.cycleVar * (1 + (1 - Math.min(1, s.load * 2)) * 1.5) * (1 + 3 * Math.min(1, dil));
+          cy.Q = burn * cy.mTrap * (1 - dil) / 15.5 * 44e6 * (P.qHeat ?? 0.7) * cy.scale * Math.max(0.15, 1 + cv * gauss());
+          cy.burnDur = P.burnDur * (1 + 0.25 * cv * gauss()) * (retard ? 1.6 : 1) * (1 + Math.min(1, dil)); cy.burnStart = (sparkAt + retard) % cyc; cy.xb = 0;
+          cy.burnF = burn;
+          cy.unb = s.cut > 0.5 ? 1 : dfco ? (1 - burn) * (O.mode === 'cut' ? fuelW : Math.max(fuelW, 0.15)) : 0;
+        }
+        if (cy.Q > 0) {
+          const u = ((th - cy.burnStart + cyc) % cyc) / cy.burnDur;
+          if (u < 1.2) { const xb = 1 - Math.exp(-6.9 * Math.pow(Math.min(1, u), 3)); g.E += cy.Q * (xb - cy.xb); cy.xb = xb; } else cy.Q = 0;
+        }
+        g.E -= (P.wallLoss ?? 8) * (temp(g) - 450) * dt;
+        { // intake runner keeps the burnt gas pushed back into it during overlap; the next charge pulls it in again
+          const ci = cy.ci, aIn = ci.inA * this.open(th, ci.ivo + io, ci.ivc + io) + (ci.inA2 ? ci.inA2 * this.ssvO * this.open(th, ci.ivo2, ci.ivc2) : 0);
+          cy.aIn = aIn; if (this.ivalves.length) { cy.dmi = 0; } else {   // with an intake pipe network, solved below with the runner wave
+          const m0 = g.m, dmi = flow(null, g, aIn, dt, this.man, null); inFlow += dmi; cy.dmi = dmi;
+          const mRun = this.man.p * (P.runnerVol ?? 4e-4) / (R * 330);
+          if (dmi < 0) { const b = -dmi * cy.mb / Math.max(1e-9, m0); cy.mb = Math.max(0, cy.mb - b); cy.rb = Math.min(mRun, (cy.rb || 0) + b); }
+          else if (dmi > 0 && cy.rb > 0) { const b = Math.min(cy.rb, dmi * cy.rb / mRun); cy.rb -= b; cy.mb += b; } } }
+        if (crossed(cy.ce.evo) && cy.unb > 0 && this.heat > 0.05) {
+          const pA = O.rate * cy.unb * this.heat * (s.cut > 0.5 ? 0.035 : 0.13) * (0.4 + rpmN);
+          if (rnd() < pA) {
+            const w = O.crack + O.bang + O.soft || 1, r = rnd() * w, type = r < O.crack ? 0 : r < O.crack + O.bang ? 1 : 2;
+            const node = type === 0 ? nd : type === 1 ? (this.mufIn || nd) : (this.mufOut || nd);
+            this.afterfire(node, (0.45 + 0.55 * rnd()) * (0.4 + 0.6 * this.heat), type);
+          }
+        }
+        cy.Aex = cy.ce.exA * this.open(th, cy.ce.evo, cy.ce.evc);
+        cy.prevTh = th;
+      }
+      // exhaust port <-> pipe, solved together: the port pressure p (acoustic, gauge over pBack) must satisfy
+      //   p = 2*p_in + Zc*U(p)      (rigid end with a volume-velocity source)  and  U(p) = orifice flow out of the chambers
+      const Tport = this.T.p, rhoB = pBack / (R * Tport), cP = this.cP;
+      for (const nd of this.valves) {
+        const ch = nd.ch || (nd.ch = this.cyl.filter((c) => c.port === nd));
+        let anyOpen = false; for (const c of ch) if (c.Aex > 0) { anyOpen = true; break; }
+        const Zc = rhoB * cP / nd.port.A;
+        nd.Zc = Zc;
+        if (!anyOpen) { nd.p = 2 * nd.pin; nd.u = 0; for (const c of ch) c.dm = 0; continue; }
+        const U = (p, store) => {           // volume velocity into the pipe at port gauge pressure p
+          const pp = pBack + p, rhoP = pp / (R * Tport); let u = 0;
+          for (const c of ch) {
+            if (!(c.Aex > 0)) { if (store) c.dm = 0; continue; }
+            const g = c.g, pc = pres(g), dp = pc - pp;
+            let m;
+            if (dp >= 0) { const Tc = temp(g), rho = pc / (R * Tc); m = 0.62 * c.Aex * rho * Math.min(Math.sqrt(2 * dp / rho), Math.sqrt(1.4 * R * Tc)); }
+            else { m = -0.62 * c.Aex * rhoP * Math.min(Math.sqrt(-2 * dp / rhoP), Math.sqrt(1.4 * R * Tport)); }
+            const lim = 0.45 * Math.abs(dp) / (pc / g.m) * sr; if (Math.abs(m) > lim) m = Math.sign(m) * lim;
+            if (store) c.dm = m * dt;
+            u += m / rhoP;
+          }
+          return u;
+        };
+        let lo = -0.7 * pBack, hi;
+        const glo = lo - 2 * nd.pin - Zc * U(lo, false);
+        if (glo >= 0) hi = lo;
+        else {
+          hi = 2 * nd.pin + Zc * U(lo, false);
+          const gx = (p) => p - 2 * nd.pin - Zc * U(p, false);
+          hi = root(gx, lo, hi, glo, gx(hi), 0.02);
+        }
+        nd.p = hi; nd.u = U(hi, true);
+        { let A = 0; for (const c of ch) if (c.Aex > 0) A += c.Aex;
+          const v = Math.min(1.1 * cP, Math.abs(nd.u) / (0.62 * A)); nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoB, cP, sr, P.flowNz ?? 0.02); }
+      }
+      { let q = 0; for (const nd of this.valves) q += nd.u; this.Qex += (q - this.Qex) * (1 - Math.exp(-TAU * 3 / sr)); }
+      if (this.ivalves.length) {   // intake valve <-> runner, solved together like the exhaust: the runner wave sets the pressure at the valve
+        const TI = 320, pM = this.man.p, cI = Math.sqrt(1.4 * R * TI);
+        for (const nd of this.ivalves) {
+          nd.pin = nd.port.end === 'a' ? nd.port.p.inA : nd.port.p.inB;
+          const ch = nd.ich || (nd.ich = this.cyl.filter((c) => c.iv === nd)), rhoI = pM / (R * TI), Zc = rhoI * cI / nd.port.A;
+          if (!ch.some((c) => c.aIn > 0)) { nd.p = 2 * nd.pin; nd.u = 0; continue; }
+          const M = (p, store) => {   // mass flow into the chambers [kg/s] at runner gauge pressure p
+            const pr = Math.max(0.05 * PATM, pM + p), rr = pr / (R * TI); let m = 0;
+            for (const c of ch) { if (!(c.aIn > 0)) { if (store) c.dmi = 0; continue; }
+              const g = c.g, pc = pres(g), dp = pr - pc; let mm;
+              if (dp >= 0) mm = 0.62 * c.aIn * rr * Math.min(Math.sqrt(2 * dp / rr), Math.sqrt(1.4 * R * TI));
+              else { const Tc = temp(g), rc = pc / (R * Tc); mm = -0.62 * c.aIn * rc * Math.min(Math.sqrt(-2 * dp / rc), Math.sqrt(1.4 * R * Tc)); }
+              const lim = 0.45 * Math.abs(dp) / (pc / g.m) * sr; if (Math.abs(mm) > lim) mm = Math.sign(mm) * lim;
+              if (store) c.dmi = mm * dt; m += mm; }
+            return m; };
+          const f = (p) => p - 2 * nd.pin + Zc * M(p, false) / (Math.max(0.05 * PATM, pM + p) / (R * TI));
+          let lo = -0.9 * pM, hi = 1.5 * pM;
+          const flo = f(lo), fhi = f(hi);
+          if (flo >= 0) hi = lo; else if (fhi <= 0) lo = hi; else hi = root(f, lo, hi, flo, fhi, 0.02);
+          nd.p = hi; const mT = M(hi, true); nd.u = -mT / (Math.max(0.05 * PATM, pM + hi) / (R * TI));
+          { let A = 0; for (const c of ch) if (c.aIn > 0) A += c.aIn;
+            const v = Math.min(1.1 * cI, Math.abs(nd.u) / (0.62 * A)); nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoI, cI, sr, P.flowNz ?? 0.02); }
+        }
+        for (const cy of this.cyl) { const dmi = cy.dmi; if (!dmi) continue; const g = cy.g, m0 = g.m; inFlow += dmi;
+          if (dmi > 0) { g.m += dmi; g.E += dmi * CP * 320; } else { g.E += dmi * CP * temp(g); g.m += dmi; floorGas(g); }
+          const mRun = this.man.p * (P.runnerVol ?? 4e-4) / (R * 330);
+          if (dmi < 0) { const b = -dmi * cy.mb / Math.max(1e-9, m0); cy.mb = Math.max(0, cy.mb - b); cy.rb = Math.min(mRun, (cy.rb || 0) + b); }
+          else if (cy.rb > 0) { const b = Math.min(cy.rb, dmi * cy.rb / mRun); cy.rb -= b; cy.mb += b; } }
+      }
+      if (this.thrPipes.length) {   // throttle plate: the air squeezing past the plate hisses (strong at part throttle, gone at WOT)
+        this.inFlowLast += (inFlow * sr - this.inFlowLast) * (1 - Math.exp(-TAU * 50 / sr));
+        const rhoT = PATM / (R * 320), cT = Math.sqrt(1.4 * R * 320), nT = this.thrPipes.length;
+        for (const pp of this.thrPipes) {
+          const v = Math.min(1.1 * cT, Math.abs(this.inFlowLast) / nT / (rhoT * 0.62 * pp.A));
+          const x = turb(pp.tz, v, Math.sqrt(4 * pp.A / Math.PI), rhoT, cT, sr, P.flowNz ?? 0.02) * 0.5;
+          pp.inA += x; pp.inB -= x;                                      // force on the gas: dipole, opposite sign up- and downstream
+        }
+      }
+      for (const cy of this.cyl) {
+        const dm = cy.dm || 0; if (dm === 0) continue;
+        const g = cy.g;
+        if (dm > 0) { g.E -= dm * CP * temp(g); cy.mb = Math.max(0, cy.mb - dm * cy.mb / Math.max(1e-9, g.m)); } else { g.E -= dm * CP * Tport; cy.mb -= dm; }
+        g.m -= dm; floorGas(g);
+      }
+      // ---- 3. scatter at every node, write the outgoing waves
+      const send = (pe, x) => { if (pe.end === 'a') pe.p.f.write(x); else pe.p.b.write(x); };
+      const pin = (pe) => pe.end === 'a' ? pe.p.inA : pe.p.inB;
+      for (const v of this.voices) {                                     // afterfire: pressure N-wave where the mixture lights
+        const t = v.t++, T = v.T, nw = t < T ? Math.sin(Math.PI * t / T) : t < 2.4 * T ? -0.55 * Math.sin(Math.PI * (t - T) / (1.4 * T)) : 0;
+        v.node.inj += v.A * nw * (P.ovGain ?? 1) * 9000;
+      }
+      this.voices = this.voices.filter((v) => v.t < 2.5 * v.T);
+      for (const n of this.nodes) {
+        if (n.t === 'valve' || n.t === 'ivalve') {
+          send(n.port, n.p - n.pin + n.inj);
+        } else if (n.t === 'junc') {
+          let sA = 0, sP = 0; for (const pe of n.ports) { const A = pe.p.A; sA += A; sP += A * pin(pe); }
+          const pJ = 2 * sP / sA + n.inj * 2 / n.ports.length;
+          for (const pe of n.ports) send(pe, pJ - pin(pe));
+        } else if (n.t === 'turbine') {
+          // radial turbine = volute volume + nozzle orifice (wastegate in parallel), solved implicitly with the pipes:
+          //   dpv/dt = (gamma p / Vv) (sum q_in - q_out),  q_in = sum (2 p_in - pv)/Z_up,  orifice  pv - p_down = rho q|q| / (2 Aeff^2)
+          const Tu = this.T.p, rU = pBack / (R * Tu), cU = Math.sqrt(1.4 * R * Tu), Td = this.T[n.down.p.zone], rD = pBack / (R * Td), cD = Math.sqrt(1.4 * R * Td);
+          const gt = n.gate === 'egcv' ? 0.08 + 0.92 * this.egcv : 1;
+          const Aeff = 0.7 * (n.At * gt + n.Awg * (tc ? tc.wg : 0)), a = 0.5 * rU / (Aeff * Aeff), Zd = rD * cD / n.down.p.A, pd2 = 2 * pin(n.down);
+          let Y = 0, S = 0; for (const pe of n.ups) { const y = pe.p.A / (rU * cU); Y += y; S += 2 * pin(pe) * y; }
+          const K = 1.4 * pBack / n.Vv * dt;
+          const qo = (pv) => { const C = pv - pd2; return 2 * C / (Zd + Math.sqrt(Zd * Zd + 4 * a * Math.abs(C))); };
+          let lo = n.pv - 2e5, hi = n.pv + 2e5;
+          const gt2 = (m) => m - n.pv - K * (S - Y * m - qo(m));
+          n.pv = root(gt2, lo, hi, gt2(lo), gt2(hi), 0.02); n.q = qo(n.pv);
+          for (const pe of n.ups) send(pe, n.pv - pin(pe));
+          send(n.down, pd2 + Zd * n.q - pin(n.down) + n.inj);
+        } else if (n.t === 'closed') {
+          send(n.port, pin(n.port) + n.inj);   // rigid end (side-branch resonator)
+        } else if (n.t === 'open') {
+          const pe = n.port, x = pin(pe);
+          const Tn = n.intake ? this.T.i : this.T.t;
+          n.lr += (x - n.lr) * (1 - Math.exp(-TAU * (0.35 * Tn / 300 * 343 / (TAU * Math.sqrt(pe.A / Math.PI))) / sr));
+          const out = -0.97 * n.lr + n.inj; send(pe, out);
+          const Zc = (PATM / (R * Tn)) * Math.sqrt(1.4 * R * Tn) / pe.A;
+          n.u = (x - out) / Zc;                                          // volume velocity leaving the tailpipe
+        }
+        n.inj = 0;
+      }
+      // ---- 4. radiation: each tailpipe is a monopole p ~ dU/dt, plus jet turbulence ~ U^2
+      let L = 0, Rr = 0;
+      for (let i = 0; i < this.opens.length; i++) {
+        const n = this.opens[i];
+        const du = (n.u - n.uPrev) * sr; n.uPrev = n.u;
+        n.dc = (n.dc || 0) + (n.u - (n.dc || 0)) * (TAU * 25 / sr);   // mean exhaust flow is not sound
+        // jet mixing noise of the tailpipe flow: broadband, peak at the Strouhal frequency of the mean jet (St ~ 0.2 -> 100-400 Hz)
+        if (!n.tz) { n.tz = { i1: 0, i2: 0 }; n.D = Math.sqrt(4 * n.port.A / Math.PI); }
+        const vJ = Math.abs(n.dc) / n.port.A;
+        const jet = turb(n.tz, Math.max(vJ, 3), n.D, 1, 1, sr, 1) / (0.5 * Math.max(vJ, 3) ** 2) * 0.3 * n.u * Math.abs(n.u) * (P.jet ?? 400) * (0.3 + s.load);
+        const y = du + TAU * (P.radLow ?? 120) * (n.u - n.dc) + jet;   // monopole dU/dt, flattened below ~120 Hz (close mic, body/ground)
+        const gl = Math.cos((n.pan + 1) * Math.PI / 4), gr = Math.sin((n.pan + 1) * Math.PI / 4);
+        L += y * gl; Rr += y * gr;
+      }
+      // ---- 5. dry layer: induction (intake valve flow pulses + rush), turbo compressor
+      let iRad = 0;
+      for (const n of this.iopens) { const du = (n.u - (n.uPrev || 0)) * sr; n.uPrev = n.u; n.dc = (n.dc || 0) + (n.u - (n.dc || 0)) * (TAU * 25 / sr); iRad += du + TAU * 120 * (n.u - n.dc); }
+      if (P.intakeLP) { this.iLP = (this.iLP || 0) + (iRad - (this.iLP || 0)) * (1 - Math.exp(-TAU * P.intakeLP / sr)); iRad = this.iLP; }   // path through the body
+      const intake = this.iopens.length ? iRad * (P.intakeRad ?? 1) : (this.inLP.run(this.inHP.run(inFlow * sr)) * 4e3 + this.inNz.run(rnd() * 2 - 1) * Math.abs(inFlow) * sr * 2e3) * (P.intake ?? 0.5);
+      let dry = 0;
+      if (tc) {
+        const U = tc.U;
+        // compressor: whine at wheel speed, flow rush ~ |flow|*U; surge = flow reversal through the wheel
+        tc.wh += (2400 + 7200 * U) * (1 + 0.04 * tc.phi) / sr; tc.wh -= Math.floor(tc.wh);
+        const nz = tc.nzBP.run(rnd() * 2 - 1);
+        const rev = Math.max(0, -tc.phi); tc.revLP += (rev - tc.revLP) * 0.02;
+        dry += Math.sin(TAU * tc.wh) * 0.02 * U * U * Math.min(1, Math.abs(tc.phi) * 2) + nz * (0.25 * Math.abs(tc.phi) * U * U + 3.5 * tc.revLP * U);
+        const bv = this.tc.bovBP.run(rnd() * 2 - 1) * tc.bovFlow;
+        dry += bv * (P.ov && P.ov.bov === 'recirc' ? 0.25 : 1.6);
+      }
+      // ---- 6. microphone (behind the car), leveler
+      const g0 = (P.norm || 1) * 1.2e-3;
+      this.ldG = (this.ldG || 1) + ((0.6 + 0.4 * Math.sqrt(Math.max(s.load, s.thr))) - (this.ldG || 1)) * 0.0006;
+      let yl = L * g0, yr = Rr * g0;
+      const pk = 0.5 * (yl * yl + yr * yr);
+      if (!this.voices.length) this.ms += (pk - this.ms) * 0.0004;
+      const gT = clamp(Math.sqrt(0.1 / Math.sqrt(Math.max(1e-10, this.ms))), 0.3, P.levelMax || 8);
+      this.lg += (gT - this.lg) * 0.0008;
+      yl = this.outLP[0].run(yl * this.lg * this.ldG); yr = this.outLP[1].run(yr * this.lg * this.ldG);
+      this.dryOut = intake * g0 * this.lg * 0.5 + dry * 0.2;
+      if (!(Math.abs(this.dryOut) < 4)) this.dryOut = 0;
+      if (!(Math.abs(yl) < 4 && Math.abs(yr) < 4)) { yl = yr = 0; if (++this.bad > 256) { this.setPreset(this.p); this.bad = 0; } } else if (this.bad > 0) this.bad--;
+      this.out[0] = yl; this.out[1] = yr;
+      return yl;
+    }
+  }
+  if (typeof AudioWorkletProcessor !== 'undefined') {
+    // outputs: ch0/ch1 = exhaust left/right (each tailpipe panned to its side; through the exhaust IR), ch2 = intake + turbo (dry)
+    class MechProc extends AudioWorkletProcessor {
+      static get parameterDescriptors() {
+        return [
+          { name: 'rpm', defaultValue: 900, minValue: 0, maxValue: 20000, automationRate: 'k-rate' },
+          { name: 'load', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+          { name: 'throttle', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+          { name: 'cut', defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+          { name: 'ext', defaultValue: 1, minValue: 0, maxValue: 1, automationRate: 'k-rate' },
+          { name: 'boost', defaultValue: 0, minValue: 0, maxValue: 2, automationRate: 'k-rate' },
+        ];
+      }
+      constructor(opt) {
+        super();
+        // light mode: the model runs at half rate and is upsampled 2x (half-band FIR, 8 taps per phase) -> about half the CPU
+        const div = this.div = opt && opt.processorOptions && opt.processorOptions.div === 2 ? 2 : 1;
+        this.dsp = new EngineDSP(sampleRate / div);
+        if (div === 2) {
+          const c = new Float32Array(8); let sum = 0;
+          for (let j = 0; j < 8; j++) { const t = j - 3.5, u = t / 4.5, w = 0.42 + 0.5 * Math.cos(Math.PI * u) + 0.08 * Math.cos(2 * Math.PI * u); c[j] = Math.sin(Math.PI * t) / (Math.PI * t) * w; sum += c[j]; }
+          for (let j = 0; j < 8; j++) c[j] /= sum;
+          this.hc = c; this.hx = [new Float32Array(8), new Float32Array(8), new Float32Array(8)]; this.ph = 0; this.y = [[0, 0], [0, 0], [0, 0]];
+        }
+        this.dsp.onPop = (st) => this.port.postMessage({ type: 'popped', s: st });
+        this.port.onmessage = (e) => {
+          const m = e.data;
+          if (m.type === 'preset') this.dsp.setPreset(m.p);
+          else if (m.type === 'pop') this.dsp.pop(m.s);
+        };
+      }
+      process(inputs, outputs, params) {
+        const out = outputs[0], o0 = out[0], o1 = out[1], o2 = out[2];
+        if (!this.dsp.p) { for (const c of out) c.fill(0); return true; }
+        const tg = { rpm: params.rpm[0], load: params.load[0], thr: params.throttle[0], cut: params.cut[0], boost: params.boost[0] };
+        const d = this.dsp;
+        if (this.div === 1) { for (let i = 0; i < o0.length; i++) { d.tick(tg); o0[i] = d.out[0]; if (o1) o1[i] = d.out[1]; if (o2) o2[i] = d.dryOut; } return true; }
+        const c = this.hc, H = this.hx, Y = this.y;
+        for (let i = 0; i < o0.length; i++) {
+          if (this.ph === 0) {   // one model step gives two output samples
+            const tg2 = { rpm: tg.rpm, load: tg.load, thr: tg.thr, cut: tg.cut, boost: tg.boost }; d.tick(tg2);
+            const v = [d.out[0], d.out[1], d.dryOut];
+            for (let ch = 0; ch < 3; ch++) { const h = H[ch]; h.copyWithin(1, 0, 7); h[0] = v[ch]; let acc = 0; for (let j = 0; j < 8; j++) acc += c[j] * h[j]; Y[ch][0] = h[4]; Y[ch][1] = acc; }
+          }
+          const k = this.ph; o0[i] = Y[0][k]; if (o1) o1[i] = Y[1][k]; if (o2) o2[i] = Y[2][k]; this.ph ^= 1;
+        }
+        return true;
+      }
+    }
+    registerProcessor('engine-mech', MechProc);
+  }
+  return EngineDSP;
+}

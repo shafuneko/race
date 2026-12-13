@@ -377,6 +377,7 @@ export function createUI(ctx) {
       ],
       snd: [
         ['音量', '', `<input type="range" id="optVol" min="0" max="1" step="0.05" value="${settings.volume}">`],
+        ['エンジン音の方式', '機構版：エンジンごとのカム・排気管・マフラー・吸気を再現。軽量：機構版を半分の計算量で（音が途切れるときに）。従来版：以前の方式', seg('engineSynth', [['mech', '機構版'], ['lite', '軽量'], ['classic', '従来版']])],
         ['排気の響き', 'マフラーと周囲の響き（インパルス応答）。走行中に切り替えて聴き比べられます', seg('exhaustIR', [['A', 'A'], ['B', 'B'], ['C', 'C'], ['D', 'D'], ['E', 'E']])],
       ],
     };
