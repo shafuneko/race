@@ -9,6 +9,7 @@ import { exteriorSourceGains, hasExteriorSources } from './enginesound/exterior.
 import { recordedSourceDelay } from './enginesound/tv-propagation.js';
 import { checkReplayBoost, recordedReplayBoost, readReplayBoost, replayBoostAt, checkReplayCuts, recordedReplayCuts, readReplayCuts, writeReplayStore, audioPeakTorque, engineAudioLoad, checkReplayLoad, recordedReplayLoad, readReplayLoad, replayLoadAt } from './enginesound/replay-source.js';
 import { captureCutTransition, captureReplayCutStep, engineCutFlags, engineAudioCut } from './enginesound/replay-cut.js';
+import { startReplayShaft, captureReplayShaftEdge, sampleReplayShaft, recordedReplayShaft, readReplayShaft, writeReplayShaft, checkReplayShaft, replayShaftAt } from './enginesound/replay-shaft.js';
 import { buildWorld, buildSkyAndLights, grassTime } from './scene.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -301,7 +302,7 @@ let history = store.history || [];
 const coursePrefix = () => (settings.course && settings.course !== 'kirishima' ? settings.course + ':' : '');
 const curCode = () => coursePrefix() + layoutCode(settings.engine, settings.drive, settings.motor, settings.car);
 function loadBest() {
-  bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; world.timing.best = null;
+  bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; bestReplayShaft = null; world.timing.best = null;
   const b = store.bests[curCode()];
   if (!b) return;
   try {
@@ -311,6 +312,7 @@ function loadBest() {
     if (car.spec.turbo) bestReplayBoost = readReplayBoost(b.xb1, curCode(), bestGhost, bestReplayX, b64.dec);
     bestReplayCut = readReplayCuts(b.xc1, curCode(), bestGhost, bestReplayX, GHOST_HZ, b64.dec);
     bestReplayLoad = readReplayLoad(b.xl1, curCode(), bestGhost, bestReplayX, b64.dec);
+    bestReplayShaft = readReplayShaft(b.xs1, curCode(), bestGhost, bestReplayX, GHOST_HZ, car.spec.gears.length);
   } catch (e) { console.warn('bad save', e); }
 }
 store.setups = store.setups || {};
@@ -357,8 +359,8 @@ function applyLayout() {
 
 // ---------- ghost recording ----------
 const GHOST_HZ = 30;
-let rec = [], recX = [], recBoost = [], recCut = [], recLoad = [];
-let lastReplay = null, bestReplayX = null, bestReplayBoost = null, bestReplayCut = null, bestReplayLoad = null, replay = null;
+let rec = [], recX = [], recBoost = [], recCut = [], recLoad = [], recShaft = null;
+let lastReplay = null, bestReplayX = null, bestReplayBoost = null, bestReplayCut = null, bestReplayLoad = null, bestReplayShaft = null, replay = null;
 let recNext = 0;
 function ghostSample(t) {
   if (!bestGhost) return null;
@@ -438,7 +440,7 @@ function startRace() {
   world.race = race;
   raceMode = { race, level: lvl.name, laps, finished: false, resT: 0 };
   world.timing.reset();
-  skids.clear(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recNext = 0; hud.resetSectors(); camState.init = false;
+  skids.clear(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = null; recNext = 0; hud.resetSectors(); camState.init = false;
   ghostView.root.visible = false;
   document.body.classList.add('racing');
   started = true; ui.close(); paused = false;
@@ -462,14 +464,14 @@ function raceResult() {
   return { rows, playerPos: R.entrants.find((e) => e.player).finish != null ? me + 1 : 0, course: LAY.jp, laps: R.laps, level: raceMode.level };
 }
 let sprintBackT = 0;
-function resetRun() { skids.clear(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recNext = 0; hud.resetSectors(); camState.init = false; }
+function resetRun() { skids.clear(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = null; recNext = 0; hud.resetSectors(); camState.init = false; }
 function restart() {
   if (raceMode) clearRace();
   if (CITY) { respawnHome(); skids.clear(); camState.init = false; return; }
   const beforeRpm = car.rpm;
   world.respawn(track.layout.spawnS);
   audio.livePitRestart(beforeRpm, car.rpm);
-  skids.clear(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recNext = 0; hud.resetSectors();
+  skids.clear(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = null; recNext = 0; hud.resetSectors();
   camState.init = false;
   hud.message('アウトラップ ― スタートラインを越えると計測開始', '', 3);
 }
@@ -491,7 +493,7 @@ function onEvent(e) {
   }
   if (e.type === 'start') {
     hud.resetSectors();
-    rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recNext = 0;
+    rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = !raceMode ? startReplayShaft(car) : null; recNext = 0;
     captureCutTransition(recCut, 0, engineAudioCut(car));
     if (tm.lapCount === 1) hud.message('計測開始', '', 1.2);
   } else if (e.type === 'sector') {
@@ -505,6 +507,7 @@ function onEvent(e) {
     if (car.spec.turbo) lastReplay.boost = recordedReplayBoost(recBoost, curCode(), lastReplay.g, lastReplay.x);
     lastReplay.cut = recordedReplayCuts(recCut, curCode(), lastReplay.g, lastReplay.x, GHOST_HZ);
     lastReplay.load = recordedReplayLoad(recLoad, curCode(), lastReplay.g, lastReplay.x);
+    lastReplay.shaft = recordedReplayShaft(recShaft, curCode(), lastReplay.g, lastReplay.x, GHOST_HZ, car.spec.gears.length);
     hud.sector(2, lap.time, lap.prevBest, (store.splits || {})[curCode()]);
     if (!lap.invalid) {
       // all-time best split per sector (purple)
@@ -528,10 +531,12 @@ function onEvent(e) {
     bestReplayBoost = car.spec.turbo ? recordedReplayBoost(recBoost, key, bestGhost, bestReplayX) : null;
     bestReplayCut = recordedReplayCuts(recCut, key, bestGhost, bestReplayX, GHOST_HZ);
     bestReplayLoad = recordedReplayLoad(recLoad, key, bestGhost, bestReplayX);
+    bestReplayShaft = recordedReplayShaft(recShaft, key, bestGhost, bestReplayX, GHOST_HZ, car.spec.gears.length);
     const saved = store.bests[key] = { time: lap.time, sectors: lap.sectors, trace: b64.enc(lap.trace), ghost: b64.enc(bestGhost), xr: b64.enc(bestReplayX) };
     if (bestReplayBoost) saved.xb1 = { key, data: b64.enc(bestReplayBoost.samples), savedAt: Date.now() };
     if (bestReplayCut) saved.xc1 = { key, data: b64.enc(bestReplayCut.events), savedAt: Date.now() };
     if (bestReplayLoad) saved.xl1 = { key, data: b64.enc(bestReplayLoad.samples), savedAt: Date.now() };
+    if (bestReplayShaft) saved.xs1 = { key, data: writeReplayShaft(bestReplayShaft) };
     saveStore(store, saved);
   } else if (e.type === 'invalid') {
     hud.message('トラックリミット違反 ― このラップは無効', 'bad', 2.5);
@@ -555,13 +560,14 @@ const tvCams = CITY ? [] : (() => {
 const RCAM = ['TV', 'CHASE', 'ONBOARD'];
 const RCAM_JP = ['TVカメラ', '追従', '車載'];
 function startReplay(kind) {
-  const src = kind === 'best' ? (bestGhost ? { g: bestGhost, x: bestReplayX, boost: bestReplayBoost, cut: bestReplayCut, load: bestReplayLoad, time: world.timing.best.time } : null) : lastReplay;
+  const src = kind === 'best' ? (bestGhost ? { g: bestGhost, x: bestReplayX, boost: bestReplayBoost, cut: bestReplayCut, load: bestReplayLoad, shaft: bestReplayShaft, time: world.timing.best.time } : null) : lastReplay;
   if (!src || src.g.length < 16) { hud.message('リプレイできるラップがありません', 'bad', 1.5); return; }
   const boost = car.spec.turbo ? checkReplayBoost(src.boost, curCode(), src.g, src.x) : null;
   const cut = checkReplayCuts(src.cut, curCode(), src.g, src.x, GHOST_HZ);
   const load = checkReplayLoad(src.load, curCode(), src.g, src.x);
+  const shaft = checkReplayShaft(src.shaft, curCode(), src.g, src.x);
   audio.resetCoastSource();
-  replay = { ...src, boost, load, cutPlayback: cut ? {events:cut.events,time:0,loop:0} : null, t: 0, mode: 0, cam: -1, spin: 0, prevP: null, resetAudio: true, firstCutFrame:!!cut, kind };
+  replay = { ...src, boost, load, shaft, cutPlayback: cut ? {events:cut.events,time:0,loop:0} : null, t: 0, mode: 0, cam: -1, spin: 0, prevP: null, resetAudio: true, firstCutFrame:!!cut, kind };
   ui.close(); paused = false;
   document.body.classList.remove('driving'); document.body.classList.add('replay');
   ghostView.root.visible = false;
@@ -573,6 +579,7 @@ function stopReplay() {
   replay = null; document.body.classList.remove('replay'); camState.init = false;
   respawnHome(); ui.show('pause');
 }
+const rpShaftFrame = { shaft: 0, gear: 0 };
 const rpProxy = { rpm: 1000, throttleEff: 0, engineT: 0, limiterCut: false, speed: 0, wheels: [] };
 function replayFrame(dt) {
   if (camera.view && camera.view.enabled) camera.clearViewOffset();
@@ -647,6 +654,8 @@ function replayFrame(dt) {
     const tv = delay == null ? null : {delay, replayTime:r.t, cut:r.cam!==oldCamera, reset:wrapped || r.resetAudio};
     audio.listen = { dist, doppler: r.dop, tv };
     audio.ext = r.mode === 2 ? 0.25 : 1;
+    // This layer goes straight to master, outside the TV distance/delay path.
+    rpProxy.replayShaft = replayShaftAt(r.shaft, r.t, GHOST_HZ, r.mode !== 0, rpShaftFrame);
     rpProxy.spec = car.spec; audio.update(rpProxy, false);
     if (tv) r.resetAudio = false;
   }
@@ -678,7 +687,7 @@ const ui = createUI({
   quick: () => { if (CITY) return restart(); world.quickStart(); resetRun(); },
   restart: () => { restart(); },
   startReplay, stopReplay, cycleReplayCam: () => { if (replay) { replay.mode = (replay.mode + 1) % RCAM.length; replay.cam = -1; } },
-  deleteRecords: () => { delete store.bests[curCode()]; if (store.splits) delete store.splits[curCode()]; history = history.filter((h) => (h.code || 'FR') !== curCode()); store.history = history; saveStore(store); bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; world.timing.best = null; },
+  deleteRecords: () => { delete store.bests[curCode()]; if (store.splits) delete store.splits[curCode()]; history = history.filter((h) => (h.code || 'FR') !== curCode()); store.history = history; saveStore(store); bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; bestReplayShaft = null; world.timing.best = null; },
   toTitle: () => { clearRace(); started = false; audio.endDrive(); if (!CITY) world.respawn(track.layout.spawnS); resetRun(); },
   startRace, quitRace: () => quitRace(), isRacing: () => !!raceMode, raceResult,
   course: () => ({ id: settings.course, name: LAY.name, jp: LAY.jp, length: CITY ? 0 : track.length, tag: courseInfo(settings.course).tag }),
@@ -765,6 +774,7 @@ function frame(now) {
       const tm = world.timing, recordCut = !raceMode && tm.lapActive;
       const from = tm.lapTime, lapStart = tm.lapStartT, cutEpoch = car.controlEpoch;
       const beforeCut = recordCut ? engineCutFlags(car) : 0;
+      if (recordCut && recShaft && recShaft.epoch !== cutEpoch) captureReplayShaftEdge(recShaft, from, car);
       world.step();
       // Capture a completed tick before lap/Best/start events can replace
       // the current tape. The ordinary per-picture live audio is unchanged.
@@ -772,6 +782,7 @@ function frame(now) {
         const sameLap = tm.lapActive && tm.lapStartT === lapStart;
         const to = sameLap ? tm.lapTime : world.t - lapStart;
         captureReplayCutStep(recCut, from, to, beforeCut, engineCutFlags(car), car.controlEpoch === cutEpoch);
+        if (sameLap) captureReplayShaftEdge(recShaft, to, car);
       }
       if (!raceMode && tm.lapActive && tm.lapTime >= recNext) {
         recNext += 1 / GHOST_HZ;
@@ -779,6 +790,7 @@ function frame(now) {
         recX.push(car.rpm, car.throttleEff, car.speed, car.input.brake);
         if (car.spec.turbo) recBoost.push(car.boost);
         recLoad.push(engineAudioLoad(car.engineT,audioPeakTorque(car.spec)));
+        sampleReplayShaft(recShaft, car);
       }
       if (world.events.length) { for (const e of world.events) onEvent(e); world.events.length = 0; }
     }

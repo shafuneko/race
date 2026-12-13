@@ -122,6 +122,15 @@ export function writeReplayStore(storage, key, store, optionalRecord) {
   // Camera/source personalization and the original lap bytes aren't
   // involved. On quota only, try the just-added optional audio sidecar
   // before older optional history, even on a later ordinary settings save.
+  const staged={...store.bests}, value={...store,bests:staged};
+  const shafts=Object.entries(staged).filter(([,r])=>r && Object.prototype.hasOwnProperty.call(r,'xs1'));
+  const dropShafts=()=>{ for (const [,r] of shafts) delete r.xs1; };
+  if (shafts.length) {
+    // New ancillary whine never displaces the established source tracks.
+    for (const [id,r] of shafts) { const {xs1, ...copy}=r; staged[id]=copy; }
+    try { write(value); dropShafts(); return; }
+    catch (e) { if (!storeQuota(e)) throw e; error=e; }
+  }
   const optionalFields=['xb1','xc1','xl1'];
   const stamp=r=>Math.min(...optionalFields.map(k=>r[k] ? r[k].savedAt || 0 : Infinity));
   const optional=Object.entries(store.bests || {})
@@ -132,20 +141,20 @@ export function writeReplayStore(storage, key, store, optionalRecord) {
   });
   if (!optional.length) throw error;
 
-  const staged={...store.bests}, value={...store,bests:staged};
   let used=0;
-  // At most three writes: full, omit the preferred sidecar, then legacy
-  // core data only. Failed attempts leave both durable and in-memory originals
+  // After the independent shaft-only attempt, omit the preferred engine
+  // sidecar, then legacy core only. Failed attempts leave both durable and in-memory originals
   // intact. Commit the optional deletions only after storage succeeds.
   for (const cap of [1, optional.length]) {
     if (cap<=used) continue;
     for (;used<cap;used++) {
-      const [id,r]=optional[used], copy={...r};
+      const [id]=optional[used], copy={...staged[id]};
       for(const k of optionalFields) delete copy[k];
       staged[id]=copy;
     }
     try {
       write(value);
+      dropShafts();
       for (let j=0;j<used;j++) for(const k of optionalFields) delete optional[j][1][k];
       return;
     } catch (e) {

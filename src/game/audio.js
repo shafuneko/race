@@ -597,15 +597,17 @@ export class CarAudio {
     this.eGain.gain.setTargetAtTime(this.sim ? 0 : (0.15 + 0.24 * thr + 0.12 * (rpm / red)) * limiter, t, tc);
     // Gearbox mesh order: the transmission side of the clutch follows the
     // driven axles through final drive and selected gear, not road speed or
-    // crank speed. Replay has no shaft telemetry; keep its existing proxy.
+    // crank speed. A direct replay may carry these already ratio-applied
+    // measurements; without them keep the legacy silent proxy.
+    const replayShaft = car.replayShaft;
     const ratio = car.gearRatio ? Math.abs(car.gearRatio()) : 10;
     const wheelOmega = car.inputShaft?.(); // aggregate before those ratios, rad/s
     const wheelRate = Number.isFinite(wheelOmega) && car.gearRatio ? Math.abs(wheelOmega)
       : fin(car.speed, 0, 150, 0) / ((car.spec && car.spec.wheelRadius) || 0.34);
-    const shaft = wheelRate * ratio / Math.PI / 2;
+    const shaft = (replayShaft ? replayShaft.shaft : wheelRate * ratio) / Math.PI / 2;
     this.whOsc.frequency.setTargetAtTime(fin(shaft * 19, 30, 20000, 30), t, 0.03);
     this.whBP.frequency.setTargetAtTime(fin(shaft * 19, 200, 20000, 200), t, 0.03);
-    this.whGain.gain.setTargetAtTime(car.gear > 0 && car.speed > 3 ? (0.006 + 0.014 * Math.min(1, car.speed / 60) * (0.5 + 0.5 * Math.abs(thr - 0.3))) * (this.ext < 0.5 ? 1.6 : 1) : 0, t, 0.08);
+    this.whGain.gain.setTargetAtTime((replayShaft?.gear ?? car.gear) > 0 && car.speed > 3 ? (0.006 + 0.014 * Math.min(1, car.speed / 60) * (0.5 + 0.5 * Math.abs(thr - 0.3))) * (this.ext < 0.5 ? 1.6 : 1) : 0, t, 0.08);
     this.iBP.frequency.setTargetAtTime(f * 12 + 300, t, tc);
     this.iGain.gain.setTargetAtTime(this.sim ? 0 : 0.05 + thr * 0.28 * (rpm / red), t, tc);
 
