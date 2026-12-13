@@ -37,13 +37,16 @@ export function mechWorkletMain() {
   };
   // turbulent flow noise of a jet through a gap (valve, throttle plate): broadband, peak at the Strouhal frequency
   //   f_peak = St v / D (St ~ 0.2),  p' ~ Cf * (rho v^2 / 2) * (v / c)^0.5  (sound power ~ v^5: measured duct flow-noise laws give v^4.5..v^5.5)
-  const turb = (st, v, D, rho, c, sr, Cf, rnd) => {
+  const turb = (st, v, D, rho, c, sr, Cf, rnd, receiverSpeed) => {
     if (!(v > 0.5)) return 0;
     const fc = clamp(0.2 * v / Math.max(1e-3, D), 150, 0.4 * sr), Q = 0.7;
     const g = Math.tan(Math.PI * fc / sr), k = 1 / Q, a1 = 1 / (1 + g * (g + k)), a2 = g * a1, a3 = g * a2;
     const x = (rnd() * 2 - 1) * 1.732, v3 = x - st.i2, v1 = a1 * st.i1 + a2 * v3, v2 = st.i2 + a2 * st.i1 + a3 * v3;
     st.i1 = 2 * v1 - st.i1; st.i2 = 2 * v2 - st.i2;
-    return k * v1 / Math.sqrt(Math.PI * fc / (Q * sr)) * Cf * 0.5 * rho * v * v * Math.sqrt(Math.min(1, v / c));
+    // At a compact valve, scale the force by transported momentum
+    // (rho * |U| * v) and the pressure by receiver area. Other paths
+    // keep their original pressure law, including throttle/tail noise.
+    return k * v1 / Math.sqrt(Math.PI * fc / (Q * sr)) * Cf * 0.5 * rho * v * (receiverSpeed ?? v) * Math.sqrt(Math.min(1, v / c));
   };
 
   class Delay {
@@ -237,7 +240,7 @@ export function mechWorkletMain() {
       this.isgPlenum = null;
       this.nodes = allNodes.map((n) => {
         const o = { t: n.t, inj: 0 };
-        if (n.t === 'valve' || n.t === 'ivalve') { o.port = pe(n.at); o.last = 0; o.pac = 0; o.rho = 0.4; o.c = 600; o.u = 0; o.tz = { i1: 0, i2: 0 }; }
+        if (n.t === 'valve' || n.t === 'ivalve') { o.port = pe(n.at); o.invReceiverArea = 1 / o.port.A; o.last = 0; o.pac = 0; o.rho = 0.4; o.c = 600; o.u = 0; o.tz = { i1: 0, i2: 0 }; }
         else if (n.t === 'junc') o.ports = n.ports.map(pe);
         else if (n.t === 'turbine') { o.ups = n.up.map(pe); o.down = pe(n.down); o.pv = 0; o.At = n.At ?? 6e-4; o.Awg = n.Awg ?? 4.5e-4; o.Vv = n.Vv ?? 5e-4; o.gate = n.gate || null; o.q = 0; }
         else if (n.t === 'closed') o.port = pe(n.at);
@@ -584,8 +587,8 @@ export function mechWorkletMain() {
           hi = root(exhaustValveResidual, lo, hi, glo, exhaustValveResidual(hi, vw), 0.02, vw);
         }
         nd.p = hi; nd.u = exhaustValveU(hi, vw, true);
-        const A = vw.area, v = Math.min(1.1 * cP, Math.abs(nd.u) / (0.62 * A));
-        nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoB, cP, sr, P.flowNz ?? 0.02, rndFlow);
+        const A = vw.area, U = Math.abs(nd.u), v = Math.min(1.1 * cP, U / (0.62 * A));
+        nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoB, cP, sr, P.flowNz ?? 0.02, rndFlow, U * nd.invReceiverArea);
       }
       { let q = 0; for (const nd of this.valves) q += nd.u; this.Qex += (q - this.Qex) * this.kGas; }
       if (this.ivalves.length) {   // intake valve <-> runner, solved together like the exhaust
@@ -603,8 +606,8 @@ export function mechWorkletMain() {
           const flo = intakeValveResidual(lo, vw), fhi = intakeValveResidual(hi, vw);
           if (flo >= 0) hi = lo; else if (!(fhi <= 0)) hi = root(intakeValveResidual, lo, hi, flo, fhi, 0.02, vw);
           nd.p = hi; const mT = intakeValveM(hi, vw, true); nd.u = -mT / (Math.max(0.05 * PATM, pM + hi) / (R * TI));
-          const A = vw.area, v = Math.min(1.1 * cI, Math.abs(nd.u) / (0.62 * A));
-          nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoI, cI, sr, P.flowNz ?? 0.02, rndFlow);
+          const A = vw.area, U = Math.abs(nd.u), v = Math.min(1.1 * cI, U / (0.62 * A));
+          nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoI, cI, sr, P.flowNz ?? 0.02, rndFlow, U * nd.invReceiverArea);
         }
         for (const cy of this.cyl) { const dmi = cy.dmi; if (!dmi) continue; const g = cy.g, m0 = g.m; inFlow += dmi;
           if (dmi > 0) { g.m += dmi; g.E += dmi * CP * 320; } else { g.E += dmi * CP * temp(g); g.m += dmi; floorGas(g); }
