@@ -5,6 +5,7 @@ import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { SURF } from '../sim/track-core.js';
 import { idealLap } from '../sim/laptime.js';
 import { buildSpec } from '../sim/carspec.js';
+import { naturalDaySky } from './day-sky.js';
 
 function canvasTex(w, h, draw, repeat = true) {
   const c = document.createElement('canvas'); c.width = w; c.height = h;
@@ -1218,6 +1219,8 @@ export function buildSkyAndLights(scene, renderer, quality, night = false) {
   sun.castShadow = true;
   // one wide shadow map over the scenery in front of the camera (trees, stands, hills), snapped to texels each frame
   const sz = quality.level === 'high' ? 4096 : quality.level === 'mid' ? 2048 : 1024;
+  // Only the visible daytime sky changes; leave light-probe and night shaders alone.
+  sky.material.fragmentShader = naturalDaySky(sky.material.fragmentShader);
   sun.shadow.mapSize.set(sz, sz);
   const sc = sun.shadow.camera; const ext = quality.level === 'high' ? 170 : quality.level === 'mid' ? 120 : 45;
   sc.left = -ext; sc.right = ext; sc.top = ext; sc.bottom = -ext; sc.near = 50; sc.far = 1400;
