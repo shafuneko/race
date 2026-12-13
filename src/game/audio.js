@@ -538,10 +538,13 @@ export class CarAudio {
     const E = this.env || {}, wd = fin(E.wall, 0.3, 60, 60), near = Math.max(0, Math.min(1, 1 - (wd - 0.6) / 5.5));
     this.refDelay.delayTime.setTargetAtTime(Math.min(0.19, 2 * wd / 343 + 0.002), t, 0.05);
     this.refGain.gain.setTargetAtTime(near * Math.min(1, v / 15) * 0.5, t, 0.05);
-    if (this.refPan.pan) this.refPan.pan.setTargetAtTime(E.side > 0 ? -0.65 : 0.65, t, 0.1);
+    // Driving provides a listener-axis projection. Replays and older
+    // callers without a camera witness retain the existing fixed side.
+    const barrierPan = fin(this.listen?.barrierPan, -1, 1, E.side > 0 ? -1 : 1);
+    if (this.refPan.pan) this.refPan.pan.setTargetAtTime(0.65 * barrierPan, t, 0.1);
     this.whoGain.gain.setTargetAtTime(near * Math.min(1, (v / 55) ** 2) * 0.3, t, 0.05);
     this.whoBP.frequency.setTargetAtTime(700 + v * 22, t, 0.1);
-    if (this.whoPan.pan) this.whoPan.pan.setTargetAtTime(E.side > 0 ? -0.5 : 0.5, t, 0.1);
+    if (this.whoPan.pan) this.whoPan.pan.setTargetAtTime(0.5 * barrierPan, t, 0.1);
     this.tunGain.gain.setTargetAtTime(E.tunnel ? 0.75 : 0, t, 0.25);
     const wc = car.wallContact, scr = wc && wc.t > 0 ? Math.min(0.7, wc.vt / 18) : 0;
     this.scGain.gain.setTargetAtTime(scr, t, scr > 0 ? 0.01 : 0.06);

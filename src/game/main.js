@@ -4,6 +4,7 @@ import { Controls } from './input.js';
 import { setTractionMode } from '../sim/control/traction-mode.js';
 import { CarAudio } from './audio.js';
 import { resolveEngineAudioMode } from './enginesound/rate.js';
+import { barrierCameraPan } from './enginesound/barrier-camera.js';
 import { exteriorSourceGains, hasExteriorSources } from './enginesound/exterior.js';
 import { recordedSourceDelay } from './enginesound/tv-propagation.js';
 import { checkReplayBoost, recordedReplayBoost, readReplayBoost, replayBoostAt, checkReplayCuts, recordedReplayCuts, readReplayCuts, writeReplayStore, audioPeakTorque, engineAudioLoad, checkReplayLoad, recordedReplayLoad, readReplayLoad, replayLoadAt } from './enginesound/replay-source.js';
@@ -37,7 +38,7 @@ import { updateAttractCamera } from './camera/attract.js';
 
 const inletRxP = new THREE.Vector3(), tailRxP = new THREE.Vector3();
 const listenerLocal = new THREE.Vector3(), receiverInvQ = new THREE.Quaternion();
-const rivalHeading = new THREE.Vector3();
+const audioHeading = new THREE.Vector3();
 const COURSE_INFO = {
   kirishima: { desc: '標高差25mの山岳コース。下りで飛び込むT1、ブラインドの登りエス、560mのストレートが2本。', tag: '標高差25mの山岳サーキット。自分のゴーストと0.001秒を削るタイムアタックか、CPUとの周回レースか。' },
   wangan: { desc: '3車線の首都高速風ループ。壁は路肩のすぐ横、ランオフなし。1kmの直線2本とジャンクションのS字。', tag: '壁が迫る3車線の高速道路ループ。スリップストリームで並び、ジャンクションで仕掛ける。' },
@@ -824,8 +825,9 @@ function frame(now) {
     if (window.__camOverride) window.__camOverride(camera, car);
     else if (!started) attractCam(dt);
     else updateCamera(dt);
+    const wallListener = !CITY && !paused ? audio.env : null;
+    const f = wallListener || (rivalSounds && !paused) ? camera.getWorldDirection(audioHeading) : null;
     if (rivalSounds && !paused) {
-      const f=camera.getWorldDirection(rivalHeading);
       audio.opps(rivalSounds,camera.position,{x:-f.z,z:f.x},now/1000,2*settings.camera+Number(lookBack),car.controlEpoch,car.pos);
     } else if (raceMode) audio.oppsOff();
     const nearBumper = camModes[settings.camera] === 'BUMPER';
@@ -855,6 +857,10 @@ function frame(now) {
       const right = Math.max(0.5, camera.position.distanceTo(inletRxP));
       tailRxP.set(0, 0.68 - h, -0.48 * len).applyQuaternion(pose.quaternion).add(pose.position);
       audio.listen = { inletM: Math.SQRT2 / Math.hypot(1 / left, 1 / right), tailM: camera.position.distanceTo(tailRxP), nearBumper };
+    }
+    if (wallListener) {
+      const i = world.proj.i | 0;
+      (audio.listen ||= {}).barrierPan = barrierCameraPan(wallListener.side, track.lx[i], track.lz[i], f.x, f.z);
     }
     if (!paused && !raceMode && !cityPending && world.timing.lapActive) captureCutTransition(recCut, world.timing.lapTime, engineAudioCut(car));
     audio.update(car, paused);
