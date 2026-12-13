@@ -43,3 +43,5 @@ routing check, its 250–2600 Hz contribution was about −16 dB and −10 dB re
 to the respective whole-cockpit lift windows; it was negligible under steady
 load or at near-zero boost. Samples compare the same two passes with one shared
 gain. These are game-simulator audio renders, not real-car recordings.
+
+The live tuned S15 BUMPER receiver is a separate near-field case. Its effective inlet distance cannot fall below 64% of the tail distance. That prevents a nominal point source inside the nose radiator from receiving the unbounded cabin leakage gain. The HOOD, replay, external reference calculations and pressure signals keep their original transfer; this does not hard-clip any samples.

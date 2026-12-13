@@ -29,6 +29,15 @@ assert.equal(inletDistanceGain(2, 2.4, false), 1.2);
 assert.ok(Math.abs(inletDistanceGain(2, 2.4, true) - 7.2) < 1e-12);
 assert.equal(inletDistanceGain(NaN, 2), 1);
 assert.equal(inletDistanceGain(0, 0), 1);
+// Nominal game hood and bumper geometry for S15. Front-mic fixture, replay
+// defaults, and non-tuned receivers are deliberately before/after identical.
+assert.equal(inletDistanceGain(0.55, 4.49, true), (4.49 / 0.55) * 6);
+assert.equal(inletDistanceGain(1.80, 2.80, true), (2.80 / 1.80) * 6);
+assert.equal(inletDistanceGain(undefined, undefined, true, true), 6);
+assert.equal(inletDistanceGain(0.55, 4.49, false, true), 4.49 / 0.55);
+assert.ok(Math.abs(inletDistanceGain(0.55, 4.49, true, true) - 9.375) < 1e-12);
+assert.ok(Math.abs(inletDistanceGain(0, 30, true, true) - 9.375) < 1e-12);
+assert.equal(inletDistanceGain(2, 2, true, true), 6);
 assert(cabinTransfer(toy, true).fa20Creator > 0);
 assert.equal(cabinTransfer(toy, false).fa20Creator, 0);
 for (const sound of ['F4_EJ','I4_TURBO','V8_FLAT_TT','I6_TURBO']) {

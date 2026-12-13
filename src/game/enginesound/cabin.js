@@ -31,8 +31,17 @@ export function cabinTransfer(spec, onboard) {
 // Relative free-field distance transfer vs the tail outlet at the same
 // listener position. The enclosure still uses the separate cabin filter.
 // The floor excludes near-field point-source singularities.
-export function inletDistanceGain(inletM, tailM, tunedCockpit = false) {
-  const geometric = Number.isFinite(inletM) && Number.isFinite(tailM) ? Math.max(0.5, tailM) / Math.max(0.5, inletM) : 1;
+export function inletDistanceGain(inletM, tailM, tunedCockpit = false, nearBumper = false) {
+  let geometric = 1;
+  if (Number.isFinite(inletM) && Number.isFinite(tailM)) {
+    const tail = Math.max(0.5, tailM);
+    // The tuned path uses cabin leakage; the bumper camera can lie inside
+    // the equivalent nose radiator, where a free-field point source is not
+    // a cabin listener. Bound its effective distance relative to the tail
+    // at the nominal hood-region ratio, before the existing 6x calibration.
+    const inlet = Math.max(0.5, inletM, nearBumper && tunedCockpit ? 0.64 * tail : 0);
+    geometric = tail / inlet;
+  }
   // Artist-calibrated leakage for the game’s tuned S15, not a measured
   // factory cabin transfer. Only the radiated inlet stem is raised.
   return geometric * (tunedCockpit ? 6.0 : 1);
@@ -59,8 +68,8 @@ export function connectCabinTransfer(ctx, tail, dry, out, inlet = null) {
   const inletDistance = ctx.createGain();
   if (inlet) { inlet.connect(inletDistance); inletDistance.connect(dryG); inletDistance.connect(dryLP); }
   mode.connect(out);
-  function applyInletPosition(inletM, tailM, t = ctx.currentTime, tunedCockpit = false) {
-    inletDistance.gain.setTargetAtTime(inletDistanceGain(inletM, tailM, tunedCockpit), t, 0.08);
+  function applyInletPosition(inletM, tailM, t = ctx.currentTime, tunedCockpit = false, nearBumper = false) {
+    inletDistance.gain.setTargetAtTime(inletDistanceGain(inletM, tailM, tunedCockpit, nearBumper), t, 0.08);
   }
   function apply(v, t = ctx.currentTime, tau = 0.15) {
     const set = (p, val) => tau ? p.setTargetAtTime(val, t, tau) : p.setValueAtTime(val, t);
