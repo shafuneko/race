@@ -710,7 +710,10 @@ function frame(now) {
   let dt = Math.min(0.1, (now - last) / 1000); last = now;
   controls.poll();
   if (replay) {
-    for (const a of controls.take()) { if (a === 'pause') stopReplay(); if (a === 'camera') { replay.mode = (replay.mode + 1) % RCAM.length; replay.cam = -1; } }
+    for (const a of controls.take()) {
+      if (a === 'pause') { stopReplay(); break; }
+      if (a === 'camera') { replay.mode = (replay.mode + 1) % RCAM.length; replay.cam = -1; }
+    }
   }
   for (const a of replay ? [] : controls.take()) {
     if (a === 'pause') { if (!ui.isOpen() && started) { ui.show('pause'); continue; } }
