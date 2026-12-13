@@ -135,28 +135,67 @@ B.V6_60 = () => { const b = net(); b.headers([0.7, 0.7, 0.68, 0.72, 0.7, 0.71], 
   b.muffler('L', 'yL', -0.7, { ...R4, first: true, rzHz: drone(6) }); b.muffler('R', 'yR', 0.7, { ...R4, rzHz: drone(6) });
   return { ...P4('V6_60'), topo: b.topo([[1], [2], [3], [4], [5], [6]]), itopo: kazeAPath(intake(6, { rl: 0.38, rd: 0.04, pld: 0.12, plL: 0.4 }), 'V6_60'), intakeRad: IR_F, intakeLP: LP_F }; };
 // V8 クロスプレーン (LS型 6.2, firing order 1-8-7-2-6-5-4-3, odd cylinders on one bank): long-tube 4-1 per bank (bank fires 90/180/270° apart), true dual with an H balance pipe
-const v8cross = (cross, muf = 'valved') => { const b = net(); b.headers([0.78, 0.95, 0.7, 0.88, 0.85, 0.74, 0.92, 0.8], 0.046);
+const v8cross = (cross, muf = 'valved', hNeck = 0.05) => { const b = net(); b.headers([0.78, 0.95, 0.7, 0.88, 0.85, 0.74, 0.92, 0.8], 0.046);
   b.pipe('cL', 0.3, 0.076, 's'); b.pipe('cR', 0.3, 0.076, 's'); b.join(['h0', 'h2', 'h4', 'h6'], 'cL'); b.join(['h1', 'h3', 'h5', 'h7'], 'cR');
   b.pipe('sL1', 0.7, 0.064, 's'); b.pipe('sR1', 0.7, 0.064, 's'); b.join(['cL'], 'sL1'); b.join(['cR'], 'sR1');
   b.pipe('sL2', 1.0, 0.064, 't'); b.pipe('sR2', 1.0, 0.064, 't');
   if (cross === 'X') b.nodes.push({ t: 'junc', ports: [['sL1', 'b'], ['sR1', 'b'], ['sL2', 'a'], ['sR2', 'a']] });
-  else { b.pipe('hb', 0.3, 0.05, 't'); b.nodes.push({ t: 'junc', ports: [['sL1', 'b'], ['sL2', 'a'], ['hb', 'a']] }); b.nodes.push({ t: 'junc', ports: [['sR1', 'b'], ['sR2', 'a'], ['hb', 'b']] }); }
+  else { b.pipe('hb', 0.3, hNeck, 't'); b.nodes.push({ t: 'junc', ports: [['sL1', 'b'], ['sL2', 'a'], ['hb', 'a']] }); b.nodes.push({ t: 'junc', ports: [['sR1', 'b'], ['sR2', 'a'], ['hb', 'b']] }); }
   // C6 Corvette NPP-type dual-mode mufflers: bypass valves open at high rpm or a hard throttle (opening point estimated)
   b.muffler('L', 'sL2', -0.85, { type: muf, first: true, td: 0.064, rzHz: drone(8) }); b.muffler('R', 'sR2', 0.85, { type: muf, td: 0.064, rzHz: drone(8) });
   return { ...P4('V8_CROSS'), bore: 0.10325, order: [1, 8, 7, 2, 6, 5, 4, 3], topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8]]),
     itopo: intake(8, { rl: 0.36, rd: 0.048, pld: 0.15, plL: 0.45, thd: 0.09, tbd: 0.09, snd: 0.09 }), intakeRad: IR_F, intakeLP: LP_F, mvalve: { rpm: 3500, thr: 0.6, minRpm: 2000 } }; };
-B.V8_CROSS = () => v8cross('H');
+// A balance tube exchanges waves but is not a near-full-bore merger. Preserve
+// the irregular bank orders rather than acoustically blending them like the X.
+B.V8_CROSS = () => v8cross('H', 'valved', 0.029);
 B.V8_CROSS_X = () => ({ ...v8cross('X'), name: 'V8クロスプレーン（Xパイプ）' });
 B.V8_CROSS_REACT = () => ({ ...v8cross('H', 'reactive'), name: 'V8クロスプレーン（多室マフラー）' });
 B.V8_CROSS_STRAIGHT = () => ({ ...v8cross('H', 'straight'), name: 'V8クロスプレーン（ストレートマフラー）' });
-// V8 フラットプレーン (458型): per bank 4-2-1 (bank fires every 180° = an inline-4), valved mufflers, tips close together
-B.V8_FLAT = () => { const b = net(); b.headers(Array(8).fill(0.62), 0.042);
-  // bank L = 1-4 (pairs 1&4, 2&3 are 360° apart), bank R = 5-8 (5&8, 6&7)
-  for (const [s, a, c] of [['L1', 0, 3], ['L2', 1, 2], ['R1', 4, 7], ['R2', 5, 6]]) { b.pipe(s, 0.4, 0.05, 's'); b.join(['h' + a, 'h' + c], s); }
-  b.pipe('cL', 1.0, 0.06, 's'); b.pipe('cR', 1.0, 0.06, 's'); b.join(['L1', 'L2'], 'cL'); b.join(['R1', 'R2'], 'cR');
-  b.muffler('L', 'cL', -0.3, { type: 'valved', first: true, rzHz: drone(8) }); b.muffler('R', 'cR', 0.3, { type: 'valved', rzHz: drone(8) });
-  return { ...P4('V8_FLAT'), topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8]]), itopo: intake(8, { rl: 0.26, rd: 0.044, pld: 0.15, plL: 0.5, thd: 0.085, tbd: 0.085 }), intakeRad: IR_M, intakeLP: LP_M,
-    mvalve: { rpm: 3500, thr: 0.7, minRpm: 2500 } }; };
+// Two acoustic plenums behind two throttles, fed by a shared airbox/mouth.
+// With individual throttles the pipe after each runner is that cylinder's
+// butterfly; the two coupled boxes then approximate a split surge volume.
+// The layout lengths and diameters are game acoustics, not OEM measurements.
+function bankInduction(n, o) {
+  const b = net(), ends = [];
+  for (let side = 0; side < 2; side++) {
+    const ports = [];
+    for (let i = 0; i < n; i++) {
+      const j = n * side + i, length = typeof o.rl === 'function' ? o.rl(i) : o.rl;
+      const r = b.pipe('r' + j, length, o.rd, 'i');
+      b.nodes.push({ t: 'valve', at: [r, 'a'] });
+      if (o.itb) {
+        const t = b.pipe('t' + j, 0.05, o.rd, 'i', { throttle: true }); b.join([r], t);
+        const mp = b.pipe('bm' + j, 0.07, o.rd * 1.24, 'i'); b.join([t], mp); ports.push(mp);
+      } else ports.push(r);
+    }
+    const p = b.pipe('pl' + side, o.plL[side], o.pld, 'i', { loss: 0.27, fc: o.itb ? 2600 : 3200 });
+    b.join(ports, p);
+    if (o.itb) ends.push(p);
+    else {
+      const t = b.pipe('th' + side, o.thL ?? 0.06, o.thd, 'i', { throttle: true });
+      b.join([p], t); ends.push(t);
+    }
+  }
+  const sn = b.pipe('sn', o.snL, o.snd, 'i');
+  if (o.itb) b.join(ends, sn);
+  else {
+    const ab = b.pipe('ab', o.abL, o.abd, 'i', { loss: 0.35, fc: 2500 });
+    b.join(ends, ab); b.join([ab], sn);
+  }
+  b.nodes.push({ t: 'open', at: [sn, 'b'] });
+  return b.topo(Array.from({ length: n * 2 }, (_, j) => [j + 1]));
+}
+
+// V8 flat-plane: evenly spaced in each bank; pair cylinders 360° apart.
+// Keep the 4-2-1 sides independent, with short primaries and long secondaries;
+// tuned length split separates their upper-range acoustic character from the cross.
+B.V8_FLAT = () => { const b = net(); b.headers(Array(8).fill(0.46), 0.042);
+  for (const [s, a, c] of [['L1', 0, 3], ['L2', 1, 2], ['R1', 4, 7], ['R2', 5, 6]]) { b.pipe(s, 0.52, 0.05, 's'); b.join(['h' + a, 'h' + c], s); }
+  b.pipe('cL', 0.63, 0.061, 's'); b.pipe('cR', 0.63, 0.061, 's'); b.join(['L1', 'L2'], 'cL'); b.join(['R1', 'R2'], 'cR');
+  b.muffler('L', 'cL', -0.3, { type: 'valved', first: true, rzHz: drone(8), byLen: 0.34, rcLen: 0.18, tail: 0.37 }); b.muffler('R', 'cR', 0.3, { type: 'valved', rzHz: drone(8), byLen: 0.34, rcLen: 0.18, tail: 0.37 });
+  return { ...P4('V8_FLAT'), topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8]]),
+    itopo: bankInduction(4, { rl: 0.26, rd: 0.044, plL: [0.32, 0.32], pld: 0.106, thd: 0.060, abL: 0.31, abd: 0.19, snL: 0.26, snd: 0.085 }),
+    intakeRad: IR_M, intakeLP: LP_M, mvalve: { rpm: 3500, thr: 0.7, minRpm: 2500 } }; };
 // M840T / 720S: McLaren specifies two electrically actuated twin-scroll turbochargers.
 // Represent each scroll as its own acoustic volute/nozzle. The paired cylinders on
 // a bank fire 360 shaft degrees apart, so the neighbouring pulses enter the other
@@ -179,21 +218,50 @@ B.V8_FLAT_TT = () => { const b = net(); b.headers(Array(8).fill(0.3), 0.04);
   b.muffler('L', 'dL', -0.5, { type: 'valved', first: true, td: 0.065, rzHz: drone(8) }); b.muffler('R', 'dR', 0.5, { type: 'valved', td: 0.065, rzHz: drone(8) });
   return { ...P4('V8_FLAT_TT'), name: 'V8 ツインスクロール 4.0L（M840T型）', topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8]]), itopo: intake(8, { rl: 0.24, rd: 0.042, turbo: true, pld: 0.15, plL: 0.5 }), intakeRad: IR_M, intakeLP: LP_M,
     wgOpen: 0.52, turbPhys: true, comp: { d: 0.046, L: 0.6, V: 0.010, Utip: 430 }, mvalve: { rpm: 3500, thr: 0.7, minRpm: 2500 } }; };
-// V10 72° (LFA型): equal-length 5-into-1 per bank (bank fires every 144°), banks meet at one titanium silencer:
-//   below 3000 rpm the gas goes through its chambers, above 3000 rpm a valve sends it straight to one resonance chamber, out of three stacked tips
+// 72° V10, LFA-inspired routing. Equal 5-into-1 banks stay separate until
+// the central can; above 3000 rpm the short valved path leads to one common
+// resonance chamber and three outlets. The split intake surge volume comes
+// from the architecture inspiration, but its lumped lengths are estimates.
 B.V10 = () => { const b = net(); b.headers(Array(10).fill(0.6), 0.04);
-  b.pipe('cL', 0.7, 0.06, 's'); b.pipe('cR', 0.7, 0.06, 's'); b.join(['h0', 'h1', 'h2', 'h3', 'h4'], 'cL'); b.join(['h5', 'h6', 'h7', 'h8', 'h9'], 'cR');
-  b.pipe('c', 0.6, 0.075, 's'); b.join(['cL', 'cR'], 'c');
-  b.muffler('M', 'c', 0, { type: 'valved', first: true, td: 0.06, pans: [0, -0.12, 0.12], rzHz: drone(10), rcLen: 0.3, rcd: 0.2, byLen: 0.4 });
-  // 10 individual throttle bodies into one airbox
-  return { ...P4('V10'), topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8], [9], [10]]), itopo: intake(10, { rl: 0.22, rd: 0.042, itb: true, abd: 0.32, snd: 0.09 }), intakeRad: IR_F, intakeLP: LP_F,
-    mvalve: { rpm: 3000 } }; };
-// V12 60°: each bank 6-into-1 (bank fires every 120°), two valved mufflers, center exit
+  b.pipe('cL', 1.11, 0.06, 's'); b.pipe('cR', 1.11, 0.06, 's'); b.join(['h0', 'h1', 'h2', 'h3', 'h4'], 'cL'); b.join(['h5', 'h6', 'h7', 'h8', 'h9'], 'cR');
+  b.pipe('c', 0.14, 0.082, 's'); b.join(['cL', 'cR'], 'c', 'rearCanEntry');
+  b.muffler('M', 'c', 0, { type: 'valved', first: true, td: 0.058, pans: [0, -0.12, 0.12], rzHz: drone(10), rcLen: 0.27, rcd: 0.17, byLen: 0.32 });
+  // Different exit-neck travel distances give weak, plausible decorrelation;
+  // perfectly identical branches had (apart from pan) the same pressure trace.
+  for (const [j, L] of [0.37, 0.44, 0.41].entries()) b.pipes['Mt' + j].L = L;
+  return { ...P4('V10'), topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8], [9], [10]]),
+    itopo: bankInduction(5, { rl: 0.22, rd: 0.042, itb: true, plL: [0.31, 0.37], pld: 0.224, snL: 0.24, snd: 0.09 }),
+    intakeRad: IR_F, intakeLP: LP_F, mvalve: { rpm: 3000 } }; };
+
+// 60° V12. Each bank fires 120° apart. Stage the exhaust as two trios per
+// bank, each firing 240° apart, before its final collector and valve. The
+// twin inlet paths use two fixed runner lengths as an acoustic estimate;
+// this does not implement continuously variable geometry or its torque effect.
 B.V12 = () => { const b = net(); b.headers(Array(12).fill(0.6), 0.04);
-  b.pipe('cL', 1.2, 0.065, 's'); b.pipe('cR', 1.2, 0.065, 's'); b.join(['h0', 'h1', 'h2', 'h3', 'h4', 'h5'], 'cL'); b.join(['h6', 'h7', 'h8', 'h9', 'h10', 'h11'], 'cR');
-  b.muffler('L', 'cL', -0.25, { type: 'valved', first: true, td: 0.065, rzHz: drone(12) }); b.muffler('R', 'cR', 0.25, { type: 'valved', td: 0.065, rzHz: drone(12) });
-  return { ...P4('V12'), topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8], [9], [10], [11], [12]]), itopo: intake(12, { rl: 0.3, rd: 0.04, pld: 0.16, plL: 0.6, thd: 0.09, tbd: 0.09 }), intakeRad: IR_F, intakeLP: LP_F,
-    mvalve: { rpm: 3500, thr: 0.7, minRpm: 2500 } }; };
+  for (const [side, start] of [['L', 0], ['R', 6]]) {
+    const subs = [0, 1].map(j => {
+      const p = b.pipe('v12' + side + j, j ? 0.36 : 0.31, 0.053, 's');
+      b.join([0, 1, 2].map(k => 'h' + (start + j * 3 + k)), p); return p;
+    });
+    const c = b.pipe('c' + side, 0.77, 0.068, 's'); b.join(subs, c);
+    // The collector is the entrance neck: don't allocate the common model's
+    // two extra adapter tubes as well as the new staged branch collectors.
+    const tube = (id, L, d, extra) => b.pipe(side + id, L, d, 't', extra);
+    const m1 = tube('m1', 0.22, 0.16, { loss: 0.3, fc: 1600 });
+    const m2 = tube('m2', 0.26, 0.16, { loss: 0.3, fc: 1600 });
+    const link = tube('ln', 0.20, 0.052, { loss: 0.2 });
+    const neck = tube('rn', 0.08, 0.035, { loss: 0.5 });
+    const cavity = tube('rv', 0.069, 0.12, { loss: 0.3 });  // approx. 0.78 L side volume
+    const bypass = tube('by', 0.53, 0.065, { valve: 'mv' });
+    const rear = tube('rc', 0.22, 0.10, { loss: 0.3, fc: 2000 });
+    b.split(c, [m1, bypass], side === 'L' ? 'mufIn' : undefined);
+    b.split(m1, [link, neck]); b.join([neck], cavity); b.nodes.push({ t: 'closed', at: [cavity, 'b'] });
+    b.join([link], m2); b.join([m2, bypass], rear);
+    b.tails(side, rear, [side === 'L' ? -0.25 : 0.25], 0.065, 0.55, side === 'L' ? 'mufOut' : undefined);
+  }
+  return { ...P4('V12'), topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8], [9], [10], [11], [12]]),
+    itopo: bankInduction(6, { rl: i => i < 3 ? 0.35 : 0.24, rd: 0.04, plL: [0.38, 0.38], pld: 0.115, thd: 0.064, abL: 0.33, abd: 0.19, snL: 0.29, snd: 0.09 }),
+    intakeRad: IR_F, intakeLP: LP_F, mvalve: { rpm: 3500, thr: 0.7, minRpm: 2500 } }; };
 // 水平対向6 (GT3型): each bank 3-1 (every 240°), into a central muffler with flaps, two center tips
 B.F6_NA = () => { const b = net(); b.headers([0.7, 0.74, 0.78, 0.7, 0.74, 0.78], 0.044);
   b.pipe('cL', 0.9, 0.06, 's'); b.pipe('cR', 0.9, 0.06, 's'); b.join(['h0', 'h1', 'h2'], 'cL'); b.join(['h3', 'h4', 'h5'], 'cR');
