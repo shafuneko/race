@@ -10,10 +10,15 @@ function net() {
     // one primary per exhaust port, valve node at its head
     headers(lens, d) { lens.forEach((L, j) => { b.pipe('h' + j, L, d, 'p'); nodes.push({ t: 'valve', at: ['h' + j, 'a'] }); }); },
     join(ins, out, name) { nodes.push({ t: 'junc', name, ports: [...ins.map((i) => [i, 'b']), [out, 'a']] }); return out; },
-    split(inp, outs, name) { nodes.push({ t: 'junc', name, ports: [[inp, 'b'], ...outs.map((o) => [o, 'a'])] }); },
-    tails(p, from, pans, td, len = 0.55, name) {   // one or more tailpipes leaving `from`, each radiating at its pan (-1 left .. +1 right)
+    split(inp, outs, name) {
+      const n = { t: 'junc', name, ports: [[inp, 'b'], ...outs.map((o) => [o, 'a'])] };
+      nodes.push(n); return n;
+    },
+    tails(p, from, pans, td, len = 0.55, name, mufflerOutlet = false) {   // one or more tailpipes leaving `from`, each radiating at its pan (-1 left .. +1 right)
       const ids = pans.map((_, k) => b.pipe(p + 't' + (pans.length > 1 ? k : ''), len, td, 't', { loss: 0.1 }));
-      b.split(from, ids, name); ids.forEach((id, k) => nodes.push({ t: 'open', at: [id, 'b'], pan: pans[k] }));
+      const n = b.split(from, ids, name);
+      if (mufflerOutlet) n.afterfireSite = 'out';
+      ids.forEach((id, k) => nodes.push({ t: 'open', at: [id, 'b'], pan: pans[k] }));
     },
     // mufflers. reactive: 2 chambers + connecting tube + quarter-wave side resonator (cancels its own band)
     //           straight: perforated straight-through core in packing (no area step, HF absorbed)
@@ -31,20 +36,22 @@ function net() {
     },
     muffler(p, inp, pan, o = {}) {
       const td = o.td ?? 0.06, ty = globalThis.FORCE_MUF || o.type || 'reactive', pans = o.pans || [pan], nm = !!o.first;
+      const inlet = nodes.length; // first junction of this silencer, before any bypass split
       if (ty === 'chamber') {   // single expansion chamber (the earlier prototype's muffler; kept for timing audits)
-        b.pipe(p + 'm', o.len ?? 0.42, 0.15, 't', { loss: 0.3, fc: 1600 }); nodes.push({ t: 'junc', name: nm ? 'mufIn' : undefined, ports: [[inp, 'b'], [p + 'm', 'a']] }); b.tails(p, p + 'm', pans, td, o.tail, nm ? 'mufOut' : undefined);
+        b.pipe(p + 'm', o.len ?? 0.42, 0.15, 't', { loss: 0.3, fc: 1600 }); nodes.push({ t: 'junc', name: nm ? 'mufIn' : undefined, ports: [[inp, 'b'], [p + 'm', 'a']] }); b.tails(p, p + 'm', pans, td, o.tail, nm ? 'mufOut' : undefined, true);
       } else if (ty === 'straight') {
         b.pipe(p + 'm', o.len ?? 0.5, td * 1.05, 't', { loss: 0.15, fc: o.fc ?? 700 });
-        nodes.push({ t: 'junc', name: nm ? 'mufIn' : undefined, ports: [[inp, 'b'], [p + 'm', 'a']] }); b.tails(p, p + 'm', pans, td, o.tail, nm ? 'mufOut' : undefined);
+        nodes.push({ t: 'junc', name: nm ? 'mufIn' : undefined, ports: [[inp, 'b'], [p + 'm', 'a']] }); b.tails(p, p + 'm', pans, td, o.tail, nm ? 'mufOut' : undefined, true);
       } else if (ty === 'reactive') {
-        const out = b.reactive(p, inp, { ...o, td }, nm); b.tails(p, out, pans, o.outletTd ?? td, o.tail, nm ? 'mufOut' : undefined);
+        const out = b.reactive(p, inp, { ...o, td }, nm); b.tails(p, out, pans, o.outletTd ?? td, o.tail, nm ? 'mufOut' : undefined, true);
       } else {   // valved
         b.pipe(p + 'in', 0.1, td, 't'); b.join([inp], p + 'in', nm ? 'mufIn' : undefined);
         b.pipe(p + 'ra', 0.05, td, 't'); b.pipe(p + 'by', o.byLen ?? 0.6, td, 't', { valve: 'mv' }); b.split(p + 'in', [p + 'ra', p + 'by']);
         const out = b.reactive(p + 'r', p + 'ra', { ...o, td }, false);
         b.pipe(p + 'rc', o.rcLen ?? 0.15, o.rcd ?? 0.1, 't', { loss: 0.3, fc: 2000 }); b.join([out, p + 'by'], p + 'rc');
-        b.tails(p, p + 'rc', pans, td, o.tail, nm ? 'mufOut' : undefined);
+        b.tails(p, p + 'rc', pans, td, o.tail, nm ? 'mufOut' : undefined, true);
       }
+      nodes[inlet].afterfireSite = 'in';
     },
     turbine(ups, down, o = {}) { nodes.push({ t: 'turbine', up: ups.map((u) => [u, 'b']), down: [down, 'a'], ...o }); },
     topo(ports) { return { ports, pipes, nodes }; },
@@ -267,10 +274,10 @@ B.V12 = () => { const b = net(); b.headers(Array(12).fill(0.6), 0.04);
     const cavity = tube('rv', 0.069, 0.12, { loss: 0.3 });  // approx. 0.78 L side volume
     const bypass = tube('by', 0.53, 0.065, { valve: 'mv' });
     const rear = tube('rc', 0.22, 0.10, { loss: 0.3, fc: 2000 });
-    b.split(c, [m1, bypass], side === 'L' ? 'mufIn' : undefined);
+    b.split(c, [m1, bypass], side === 'L' ? 'mufIn' : undefined).afterfireSite = 'in';
     b.split(m1, [link, neck]); b.join([neck], cavity); b.nodes.push({ t: 'closed', at: [cavity, 'b'] });
     b.join([link], m2); b.join([m2, bypass], rear);
-    b.tails(side, rear, [side === 'L' ? -0.25 : 0.25], 0.065, 0.55, side === 'L' ? 'mufOut' : undefined);
+    b.tails(side, rear, [side === 'L' ? -0.25 : 0.25], 0.065, 0.55, side === 'L' ? 'mufOut' : undefined, true);
   }
   return { ...P4('V12'), topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8], [9], [10], [11], [12]]),
     itopo: bankInduction(6, { rl: i => i < 3 ? 0.35 : 0.24, rd: 0.04, plL: [0.38, 0.38], pld: 0.115, thd: 0.064, abL: 0.33, abd: 0.19, snL: 0.29, snd: 0.09 }),

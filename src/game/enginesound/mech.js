@@ -202,6 +202,44 @@ export function mechWorkletMain() {
   // skip or repeat an event. A crank wrap cannot reach either edge in one tick.
   const camCrossed = (prev, th, oldEdge, edge) => prev >= 0 && prev < oldEdge && th >= edge;
 
+  // Resolve automatic cylinder-sourced afterfire positions from the exhaust
+  // circuit only. A shared intake is not a path to the other tailpipe.
+  // The original anchor remains the choice in any connected circuit.
+  const bindAfterfire = (spec, nodes, valves, sharedIn, sharedOut) => {
+    for (const n of valves) { n.afterfireIn = sharedIn || n; n.afterfireOut = sharedOut || n; }
+    if (!spec.some(n => n.afterfireSite && !n.name)) return;
+    const pipes = n => n.ports ?? (n.at ? [n.at] : [...n.up, n.down]);
+    const parent = new Map();
+    const component = id => {
+      while (parent.has(id)) id = parent.get(id);
+      return id;
+    };
+    for (const n of spec) {
+      const ends = pipes(n), root = component(ends[0][0]);
+      for (const [id] of ends) {
+        const other = component(id);
+        if (root !== other) parent.set(other, root);
+      }
+    }
+    const anchors = new Map();
+    for (let i = 0; i < spec.length; i++) {
+      const n = spec[i], role = n.afterfireSite;
+      if (!role && n.name !== 'mufIn' && n.name !== 'mufOut') continue;
+      const root = component(pipes(n)[0][0]), entry = anchors.get(root) ?? {};
+      const target = nodes[i];
+      if (role === 'in' || n.name === 'mufIn') { if (!entry.in || target === sharedIn) entry.in = target; }
+      if (role === 'out' || n.name === 'mufOut') { if (!entry.out || target === sharedOut) entry.out = target; }
+      anchors.set(root, entry);
+    }
+    let v = 0;
+    for (const n of spec) {
+      if (n.t !== 'valve') continue;
+      const valve = valves[v++], entry = anchors.get(component(n.at[0]));
+      valve.afterfireIn = entry?.in ?? valve;
+      valve.afterfireOut = entry?.out ?? valve;
+    }
+  };
+
   class EngineDSP {
     constructor(sr, seed = 22222) {
       this.sr = sr; this.p = null; this.s = { rpm: 900, load: 0, thr: 0, cut: 0 }; this.theta = 0;
@@ -238,6 +276,7 @@ export function mechWorkletMain() {
       };
       this.compressorInlet = null;
       this.isgPlenum = null;
+      this.mufIn = this.mufOut = null;
       this.nodes = allNodes.map((n) => {
         const o = { t: n.t, inj: 0 };
         if (n.t === 'valve' || n.t === 'ivalve') { o.port = pe(n.at); o.invReceiverArea = 1 / o.port.A; o.last = 0; o.pac = 0; o.rho = 0.4; o.c = 600; o.u = 0; o.tz = { i1: 0, i2: 0 }; }
@@ -249,6 +288,7 @@ export function mechWorkletMain() {
         return o;
       });
       this.valves = this.nodes.filter((n) => n.t === 'valve');
+      bindAfterfire(P.topo.nodes, this.nodes, this.valves, this.mufIn, this.mufOut);
       this.opens = this.nodes.filter((n) => n.t === 'open' && !n.intake);
       this.iopens = this.nodes.filter((n) => n.t === 'open' && n.intake);
       this.ivalves = this.nodes.filter((n) => n.t === 'ivalve');
@@ -559,7 +599,7 @@ export function mechWorkletMain() {
           const pA = O.rate * cy.unb * this.heat * (s.cut > 0.5 ? 0.035 : 0.13) * (0.4 + rpmN);
           if (rndPop() < pA) {
             const w = O.crack + O.bang + O.soft || 1, r = rndPop() * w, type = r < O.crack ? 0 : r < O.crack + O.bang ? 1 : 2;
-            const node = type === 0 ? nd : type === 1 ? (this.mufIn || nd) : (this.mufOut || nd);
+            const node = type === 0 ? nd : type === 1 ? nd.afterfireIn : nd.afterfireOut;
             this.afterfire(node, (0.45 + 0.55 * rndPop()) * (0.4 + 0.6 * this.heat), type);
           }
         }
