@@ -7,6 +7,14 @@ export function createUI(ctx) {
   const { settings, store, fmtTime, ENGINE_POS, DRIVE, SETUP_FIELDS } = ctx;
   const { ENGINES, MOTOR_ORDER, peakPower } = ctx.engines;
   const { CARS, CAR_ORDER } = ctx.cars;
+  // DOM listeners belong to this driving session, not the lifetime of the page.
+  const scoped = (target, name, fn, options) =>
+    target.addEventListener(name, fn, { ...options, signal: ctx.signal });
+  ctx.signal?.addEventListener('abort', () => {
+    for (const el of document.querySelectorAll('#menu *, #replayBar *')) {
+      for (const attr of ['onclick', 'oninput', 'onchange']) if (el[attr]) el[attr] = null;
+    }
+  }, { once: true });
   const menu = $('menu');
   const screens = { title: $('scrTitle'), garage: $('scrGarage'), settings: $('scrSettings'), pause: $('scrPause'), race: $('scrRace'), course: $('scrCourse'), result: $('scrResult'), map: $('scrMap') };
   const stack = [];
@@ -66,13 +74,13 @@ export function createUI(ctx) {
     $('raceSub').textContent = `${L.jp}／${sp.carId && sp.carId !== 'KAZE_GT' ? sp.carName : 'KAZE GT'}`;
     const rows = [
       ['相手の台数', 'CPUはKAZE GT・720S・S15・86に乗ります', seg('rOpps', [1, 2, 3, 4, 5, 6, 7].map((n) => [n, String(n)]))],
-      ['周回数', '', seg('rLaps', [[1, '1'], [2, '2'], [3, '3'], [5, '5'], [8, '8'], [10, '10']])],
+      ...(ctx.world.track.sprint ? [] : [['周回数', '', seg('rLaps', [[1, '1'], [2, '2'], [3, '3'], [5, '5'], [8, '8'], [10, '10']])]]),
       ['CPUの強さ', 'エースはタイヤを限界近くまで使います', seg('rLevel', LV)],
       ['スタート位置', '', seg('rGrid', [['back', '最後尾'], ['mid', '中団'], ['pole', 'ポール'], ['random', 'ランダム']])],
     ];
     $('raceBody').innerHTML = rows.map(([t, s2, c]) => `<div class="opt"><p>${t}${s2 ? `<small>${s2}</small>` : ''}</p>${c}</div>`).join('');
   }
-  $('raceBody').addEventListener('click', (ev) => {
+  scoped($('raceBody'), 'click', (ev) => {
     const b = ev.target.closest('.segc button'); if (!b) return;
     const key = b.parentElement.dataset.key; let v = b.dataset.v; if (/^\d+$/.test(v)) v = +v;
     settings[key] = v; ctx.applySettings();
@@ -89,7 +97,7 @@ export function createUI(ctx) {
       if (cv.dataset.pv === 'city') {
         const g = cv.getContext('2d'), im = mapImg();
         const draw = () => { const W = cv.width, H = cv.height, s2 = Math.max(W / im.naturalWidth, H / im.naturalHeight) * 1.9; g.drawImage(im, W / 2 - im.naturalWidth * 0.56 * s2, H / 2 - im.naturalHeight * 0.6 * s2, im.naturalWidth * s2, im.naturalHeight * s2); };
-        if (im.complete && im.naturalWidth) draw(); else im.addEventListener('load', draw, { once: true });
+        if (im.complete && im.naturalWidth) draw(); else scoped(im, 'load', draw, { once: true });
         continue;
       }
       const pts = ctx.coursePreview(cv.dataset.pv), g = cv.getContext('2d'), W = cv.width, H = cv.height;
@@ -101,7 +109,7 @@ export function createUI(ctx) {
       g.strokeStyle = cv.dataset.pv === settings.course ? '#ffd23f' : 'rgba(244,246,248,.9)'; g.lineWidth = 5; path(); g.stroke();
     }
   }
-  $('courses').addEventListener('click', (ev) => { const b = ev.target.closest('[data-crs]'); if (!b) return; if (b.dataset.crs === 'city') return show('map'); if (b.dataset.crs === settings.course) return back(); ctx.selectCourse(b.dataset.crs); });
+  scoped($('courses'), 'click', (ev) => { const b = ev.target.closest('[data-crs]'); if (!b) return; if (b.dataset.crs === 'city') return show('map'); if (b.dataset.crs === settings.course) return back(); ctx.selectCourse(b.dataset.crs); });
 
   // ---------- city map: drag to pan, wheel / pinch / buttons to zoom, tap to drop the pin ----------
   let _mapImg = null;
@@ -146,8 +154,8 @@ export function createUI(ctx) {
   }
   {
     const view = $('mapView'), pts = new Map(); let moved = 0, pinch = 0;
-    view.addEventListener('pointerdown', (e) => { view.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); } });
-    view.addEventListener('pointermove', (e) => {
+    scoped(view, 'pointerdown', (e) => { view.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); moved = 0; if (pts.size === 2) { const [a, b] = [...pts.values()]; pinch = Math.hypot(a[0] - b[0], a[1] - b[1]); } });
+    scoped(view, 'pointermove', (e) => {
       if (!pts.has(e.pointerId)) return;
       const p = pts.get(e.pointerId), dx = e.clientX - p[0], dy = e.clientY - p[1];
       pts.set(e.pointerId, [e.clientX, e.clientY]);
@@ -158,12 +166,12 @@ export function createUI(ctx) {
       if (!pts.has(e.pointerId)) return; pts.delete(e.pointerId); if (pts.size < 2) pinch = 0;
       if (moved < 8 && pts.size === 0) { const r = view.getBoundingClientRect(); MV.pin = toLocal((e.clientX - r.left - MV.x) / MV.s, (e.clientY - r.top - MV.y) / MV.s); mapApply(); }
     };
-    view.addEventListener('pointerup', up); view.addEventListener('pointercancel', (e) => { pts.delete(e.pointerId); pinch = 0; });
-    view.addEventListener('wheel', (e) => { e.preventDefault(); const r = view.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+    scoped(view, 'pointerup', up); scoped(view, 'pointercancel', (e) => { pts.delete(e.pointerId); pinch = 0; });
+    scoped(view, 'wheel', (e) => { e.preventDefault(); const r = view.getBoundingClientRect(); zoomAt(Math.exp(-e.deltaY * 0.0015), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
     $('mapZin').onclick = () => { const r = view.getBoundingClientRect(); zoomAt(1.5, r.width / 2, r.height / 2); };
     $('mapZout').onclick = () => { const r = view.getBoundingClientRect(); zoomAt(1 / 1.5, r.width / 2, r.height / 2); };
     $('mapGo').onclick = () => { if (MV.pin && hasData(MV.pin[0], MV.pin[1])) ctx.pickCity(MV.pin[0], MV.pin[1]); };
-    addEventListener('resize', () => { if (current === 'map') mapApply(); });
+    scoped(window, 'resize', () => { if (current === 'map') mapApply(); });
   }
 
   // ---------- race result ----------
@@ -273,25 +281,25 @@ export function createUI(ctx) {
     $('setup').oninput = (e) => { const k = e.target.dataset.k; if (!k) return; setupDraft[k] = +e.target.value; show(); };
     show();
   }
-  $('matrix').addEventListener('click', (ev) => {
+  scoped($('matrix'), 'click', (ev) => {
     const b = ev.target.closest('.cell'); if (!b) return;
     settings.engine = b.dataset.e; settings.drive = b.dataset.d;
     ctx.applySettings(); ctx.applyLayout(); renderGarage();
     const f = $('matrix').querySelector('.cell.on'); if (f && !ctx.isTouch) f.focus({ preventScroll: true });
   });
-  $('cars').addEventListener('click', (ev) => {
+  scoped($('cars'), 'click', (ev) => {
     const b = ev.target.closest('.carb'); if (!b) return;
     settings.car = b.dataset.c;
     ctx.applySettings(); ctx.applyLayout(); renderGarage();
     const f = $('cars').querySelector('.carb.on'); if (f && !ctx.isTouch) f.focus({ preventScroll: true });
   });
-  $('motors').addEventListener('click', (ev) => {
+  scoped($('motors'), 'click', (ev) => {
     const b = ev.target.closest('.mot'); if (!b) return;
     settings.motor = b.dataset.m;
     ctx.applySettings(); ctx.applyLayout(); renderGarage();
     const f = $('motors').querySelector('.mot.on'); if (f && !ctx.isTouch) f.focus({ preventScroll: true });
   });
-  $('setupTabs').addEventListener('click', (ev) => { const b = ev.target.closest('.tab'); if (!b) return; setupGroup = b.dataset.g; for (const t of $('setupTabs').children) t.classList.toggle('on', t === b); renderSetupRows(); });
+  scoped($('setupTabs'), 'click', (ev) => { const b = ev.target.closest('.tab'); if (!b) return; setupGroup = b.dataset.g; for (const t of $('setupTabs').children) t.classList.toggle('on', t === b); renderSetupRows(); });
   $('btnSetupApply').onclick = () => {
     store.setups[ctx.curCode()] = setupDraft; ctx.saveStore();
     ctx.applyLayout();
@@ -403,8 +411,8 @@ export function createUI(ctx) {
       ctx.applySettings();
     };
   }
-  $('setTabs').addEventListener('click', (ev) => { const b = ev.target.closest('.tab'); if (!b) return; setTab = b.dataset.tab; for (const t of $('setTabs').children) t.classList.toggle('on', t === b); renderSettings(); });
-  $('setBody').addEventListener('click', async (ev) => {
+  scoped($('setTabs'), 'click', (ev) => { const b = ev.target.closest('.tab'); if (!b) return; setTab = b.dataset.tab; for (const t of $('setTabs').children) t.classList.toggle('on', t === b); renderSettings(); });
+  scoped($('setBody'), 'click', async (ev) => {
     const bk = ev.target.closest('[data-bk]'), bp = ev.target.closest('[data-bp]');
     if (bk) { startCapture('key', bk.dataset.bk, bk); return; }
     if (bp) { startCapture('pad', bp.dataset.bp, bp); return; }
@@ -438,7 +446,7 @@ export function createUI(ctx) {
   };
 
   // ---------- menu actions ----------
-  menu.addEventListener('click', (ev) => {
+  scoped(menu, 'click', (ev) => {
     const b = ev.target.closest('button'); if (!b) return;
     if (b.hasAttribute('data-back')) return back();
     const go = b.dataset.go, act = b.dataset.act;
@@ -449,7 +457,7 @@ export function createUI(ctx) {
     if (act === 'restart') { ctx.restart(); return close(); }
     if (act === 'rpLast') return ctx.startReplay('last');
     if (act === 'rpBest') return ctx.startReplay('best');
-    if (act === 'title') { stack.length = 0; ctx.toTitle(); return show('title', false); }
+    if (act === 'title') { stack.length = 0; return ctx.toTitle(); }
     if (act === 'raceRestart') return ctx.startRace();
     if (act === 'raceQuit') { ctx.quitRace(); return close(); }
   });
@@ -478,8 +486,9 @@ export function createUI(ctx) {
     }
     if (best) { best.focus(); best.scrollIntoView({ block: 'nearest' }); }
   }
-  addEventListener('keydown', (e) => {
+  scoped(window, 'keydown', (e) => {
     if (!isOpen()) return;
+    if (e.code === 'Enter' && document.activeElement?.tagName === 'BUTTON') { e.preventDefault(); document.activeElement.click(); return; }
     const map = { ArrowDown: 'down', ArrowUp: 'up', ArrowLeft: 'left', ArrowRight: 'right' };
     if (map[e.code]) { e.preventDefault(); move(map[e.code]); }
     if (e.code === 'Escape' || e.code === 'Backspace') { e.preventDefault(); if (current === 'pause') close(); else if (current !== 'title') back(); }
@@ -514,10 +523,10 @@ export function createUI(ctx) {
     let sid = null, x0 = 0;
     const half = () => track.getBoundingClientRect().width / 2 - 34;
     const setK = (dx) => { const h = half(); const c = Math.max(-h, Math.min(h, dx)); knob.style.transform = `translateX(${c}px)`; T.steer = -c / h; };
-    zone.addEventListener('touchstart', (e) => { const t = e.changedTouches[0]; sid = t.identifier; x0 = t.clientX; knob.classList.add('drag'); setK(0); e.preventDefault(); }, { passive: false });
-    zone.addEventListener('touchmove', (e) => { for (const t of e.changedTouches) if (t.identifier === sid) setK(t.clientX - x0); e.preventDefault(); }, { passive: false });
+    scoped(zone, 'touchstart', (e) => { const t = e.changedTouches[0]; sid = t.identifier; x0 = t.clientX; knob.classList.add('drag'); setK(0); e.preventDefault(); }, { passive: false });
+    scoped(zone, 'touchmove', (e) => { for (const t of e.changedTouches) if (t.identifier === sid) setK(t.clientX - x0); e.preventDefault(); }, { passive: false });
     const end = (e) => { for (const t of e.changedTouches) if (t.identifier === sid) { sid = null; T.steer = 0; knob.style.transform = ''; knob.classList.remove('drag'); } };
-    zone.addEventListener('touchend', end); zone.addEventListener('touchcancel', end);
+    scoped(zone, 'touchend', end); scoped(zone, 'touchcancel', end);
     // pedals: depth from where the thumb sits (higher = more), any touch over the pedal counts
     const pedal = (el, key) => {
       const set = (e) => {
@@ -529,12 +538,12 @@ export function createUI(ctx) {
         T[key] = v; el.style.setProperty('--v', v);
         if (e.cancelable) e.preventDefault();
       };
-      for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) el.addEventListener(ev, set, { passive: false });
+      for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) scoped(el, ev, set, { passive: false });
     };
     pedal($('tThr'), 'throttle'); pedal($('tBrk'), 'brake');
     const tap = (id, act) => $(id).addEventListener('touchstart', (e) => { ctx.controls.actions.push(act); e.preventDefault(); }, { passive: false });
     tap('tUp', 'shiftUp'); tap('tDown', 'shiftDown'); tap('hbCam', 'camera'); tap('hbRetry', 'quick');
-    $('hbPause').addEventListener('touchstart', (e) => { e.preventDefault(); show('pause'); }, { passive: false });
+    scoped($('hbPause'), 'touchstart', (e) => { e.preventDefault(); show('pause'); }, { passive: false });
   }
   bindTouch();
   $('hbPause').onclick = () => show('pause');

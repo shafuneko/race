@@ -32,9 +32,9 @@ Chrome/Edgeで http://localhost:8081 を開く（R1と別ポートにして保�
 ## ビルド
 ```
 npm install
-./build.sh          # dist/ に game.js と index.html を出力
+./build.sh          # dist/ に選択画面・走行用チャンク・コース別データを出力
 ```
-`dist/` を静的サーバーで配信して `index.html` を開く。
+`dist/` を静的サーバーで配信して `index.html` を開く。モード → コース → 車両を選ぶと、出走時に走行エンジン・対象コースと車両を読み込む。ホームのシルエットはビルド時に生成される軽量な2Dデータ。
 
 ## 主なテスト
 ```
@@ -48,6 +48,8 @@ node test/sprint.mjs           # 峠（片道）の AI 走行
 ```
 
 ## コース生成（Python 3、numpy / scipy）
+- [筑波コース1000のデータ出典と再生成手順](docs/TSUKUBA_1000.md)
+
 `pipeline/courses/touge.py` が峠、`build.py` がサーキット・C1 を生成。OSM と国土地理院タイルのキャッシュ（数百MB）は同梱していないので、初回実行時にダウンロードされます。
 
 ## R4.2

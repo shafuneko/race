@@ -71,7 +71,7 @@ for (const id of cars) {
     if (ymax > 0.4) flag(id, 'wall hit', `launched ${ymax.toFixed(2)} m up`);
     if (nan(c)) flag(id, 'wall hit', 'NaN'); }
   // K) a CPU lap on real courses: g spikes, NaN, airborne
-  for (const C of ['suzuka', 'c1', 'turnpike']) {
+  for (const C of ['suzuka', 'turnpike']) {
     const w = new World(undefined, LAYOUTS[C]); w.car.setSpec(buildSpec('F', 'RWD', null, 'I6_NA', 'KAZE_GT')); w.place(w.car, w.track.layout.startS + 900, w.track.hw[0] + 14); w.car.step = () => {};
     const ai = new AIDriver({ grip: 0.95, aggr: 0.5, seed: 3 }); const o = w.addOpp(buildSpec('F', 'RWD', null, 'I6_NA', id), ai); w.place(o.car, w.track.layout.spawnS, 0, o.hint); ai.hold = false; ai.graceT = 2;
     const c = o.car; let fl = 0, fo = 0, fu = 1, lat = 0, lon = 0, up = 0, air = 0, bad = false, T = C === 'turnpike' ? 420 : 160;

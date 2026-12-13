@@ -4,14 +4,14 @@ import { EXHAUST_IRS } from './enginesound/irs.js';
 // Procedural car audio (WebAudio): engine (firing-order harmonics + load-dependent distortion),
 // intake, tire squeal, road/curb rumble, surface crunch, wind, impacts, gear shifts.
 export class CarAudio {
-  constructor() { this.ctx = null; this.volume = 0.8; this.muted = false; this.sim = null; this.simKey = ''; this.ext = 1; this.onPop = null; }
+  constructor(context) { this.pendingContext = context; this.ctx = null; this.volume = 0.8; this.muted = false; this.sim = null; this.simKey = ''; this.ext = 1; this.onPop = null; }
 
   // physical engine sound (AudioWorklet). Falls back to the additive synth if worklets are unavailable.
   _startSim(ctx) {
     if (!ctx.audioWorklet || typeof AudioWorkletNode === 'undefined') return;
     const src = '(' + engineWorkletMain.toString() + ')();';
     const url = URL.createObjectURL(new Blob([src], { type: 'application/javascript' }));
-    ctx.audioWorklet.addModule(url).then(() => { this._buildSim(ctx); }).catch((e) => console.warn('engine worklet unavailable, using synth', e));
+    ctx.audioWorklet.addModule(url).then(() => { if (this.ctx === ctx) this._buildSim(ctx); }).catch((e) => { if (this.ctx === ctx) console.warn('engine worklet unavailable, using synth', e); }).finally(() => URL.revokeObjectURL(url));
   }
   // engine node + its exhaust chain. Rebuilt by the watchdog if it ever goes silent or non-finite.
   _buildSim(ctx) {
@@ -85,11 +85,18 @@ export class CarAudio {
     this.sim.port.postMessage({ type: 'preset', p: { ...p, redline: spec.redline } });
   }
 
+  dispose() {
+    const ctx = this.ctx || this.pendingContext;
+    this.ctx = this.pendingContext = null;
+    if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {});
+  }
+
   start() {
     if (this.ctx) { this.ctx.resume(); return; }
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return;
-    const ctx = this.ctx = new AC();
+    const ctx = this.ctx = this.pendingContext || new AC();
+    this.pendingContext = null;
     const master = this.master = ctx.createGain();
     master.gain.value = this.volume;
     const comp = ctx.createDynamicsCompressor();
