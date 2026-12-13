@@ -206,6 +206,11 @@ export function mechWorkletMain() {
       this.outLP = [new Biquad('lp', 8000, 0.707, sr), new Biquad('lp', 8000, 0.707, sr)];
       this.micD = [new Delay(0.004 * sr), new Delay(0.004 * sr)];
       // turbo(s): Greitzer compressor/plenum, wheel speed, wastegate, blow-off valve
+      this.referenceFlow = !!P.comp?.referenceFlow;
+      // Fixed units for this model: phi = axial velocity / U_ref;
+      // psi = gauge pressure / (rho_inlet * U_ref^2 / 2). Neither
+      // conversion factor changes when the modeled shaft slows.
+      this.chargeHeadPa = this.referenceFlow ? 0.5 * PATM / (R * TATM) * P.comp.Utip ** 2 : PATM;
       if (P.turbo && P.comp) {   // Helmholtz frequency of compressor duct + charge-air volume, Greitzer B from tip speed
         const C = P.comp, cA = Math.sqrt(1.4 * R * 330), Ac = Math.PI * C.d * C.d / 4;
         // Series flow inertance sums L/A; the downstream volumes provide
@@ -241,7 +246,9 @@ export function mechWorkletMain() {
         this.inletProbe.endK = 1 - Math.exp(-0.35 * c / (Math.sqrt(sn.A / Math.PI) * rate));
         this.inletProbe.bodyK = 1 - Math.exp(-TAU * (P.intakeLP ?? 5000) / rate);
       }
-      this.tc = P.turbo ? { phi: 0.3, psi: 0.3, U: 0.3, bov: 0, wg: 0, wh: 0, charge: 0, surgeAir: 0, reliefAir: 0, sourceAdmittance, inducerFlowUnit: inducerArea * (P.comp?.Utip ?? 400), qAcMean: 0, pathFlow: 0, pathPressure: 0, plate: 0, plateIir: P.comp?.plateTau ? 1 - Math.exp(-1 / (P.comp.plateTau * sr)) : 0, nzBP: new Biquad('bp', 3200, 0.6, sr), bovBP: new Biquad('bp', 2600, 0.5, sr), surgeBP: new Biquad('bp', 1250, 0.54, sr), revLP: 0, revAir: 0, revAtk: 1 - Math.exp(-1 / (0.0035 * sr)), revRel: 1 - Math.exp(-1 / (0.011 * sr)) } : null;
+      const startU = 0.3;
+      this.tc = P.turbo ? { phi: this.referenceFlow ? 0.3 * startU : 0.3,
+        psi: this.referenceFlow ? 0.3 * startU * startU : 0.3, U: startU, bov: 0, wg: 0, wh: 0, charge: 0, surgeAir: 0, reliefAir: 0, sourceAdmittance, inducerFlowUnit: inducerArea * (P.comp?.Utip ?? 400), qAcMean: 0, pathFlow: 0, pathPressure: 0, plate: 0, plateIir: P.comp?.plateTau ? 1 - Math.exp(-1 / (P.comp.plateTau * sr)) : 0, nzBP: new Biquad('bp', 3200, 0.6, sr), bovBP: new Biquad('bp', 2600, 0.5, sr), surgeBP: new Biquad('bp', 1250, 0.54, sr), revLP: 0, revAir: 0, revAtk: 1 - Math.exp(-1 / (0.0035 * sr)), revRel: 1 - Math.exp(-1 / (0.011 * sr)) } : null;
       // Coefficients constant for this engine preset and audio sample rate.
       this.kGas = 1 - Math.exp(-TAU * 3 / sr);
       this.kPipe = 1 - Math.exp(-TAU * 4 / sr);
@@ -329,9 +336,20 @@ export function mechWorkletMain() {
         // real charge, allowing a short tail after the throttle closes.
         tc.charge += (clamp(b, 0, 1.5) - tc.charge) * dt / (b > tc.charge ? 0.055 : 0.14);
         tc.U += (Ut - tc.U) * dt / (Ut > tc.U ? 0.08 : (P.turboTau ?? 1.3));
-        const U = Math.max(0.12, tc.U), B = this.B0 * U, wH = this.wH;
-        const W = 0.25, psi0 = 0.25, H = 0.36, x = tc.phi / (U * W) - 1;
-        const psiC = U * U * (psi0 + H * (1 + 1.5 * x - 0.5 * x * x * x));
+        // In fixed reference coordinates wH*B0 = U_ref/(2 L);
+        // wH/B0 = 2 a_charge^2 A/(U_ref V). Instantaneous shaft speed
+        // shapes the map, not the length/area inertia or the gas volume.
+        const U = Math.max(0.12, tc.U), B = this.referenceFlow ? this.B0 : this.B0 * U, wH = this.wH;
+        const u2 = U * U;
+        // Re-express the legacy constant-proxy operating curves in fixed
+        // units: phi_ref = U*phi_old, psi_ref = U^2*psi_old. This preserves
+        // settled orbits (including stability), but when U moves we now evolve
+        // physical flow and head, rather than silently re-scaling the states.
+        // For the map only, U^2 is the effective shaft fraction; neither U
+        // nor U^2 is a measured turbo speed. The dry whine is still artistic.
+        const mapSpeed = this.referenceFlow ? u2 : U;
+        const W = 0.25, psi0 = 0.25, H = 0.36, x = tc.phi / (mapSpeed * W) - 1;
+        const psiC = mapSpeed * mapSpeed * (psi0 + H * (1 + 1.5 * x - 0.5 * x * x * x));
         // Only the compressor sees the finite effective plate response.
         // Do not delay combustion, simulation throttle, or the intake valves.
         tc.plate += (s.thr - tc.plate) * tc.plateIir;
@@ -353,10 +371,16 @@ export function mechWorkletMain() {
         const psiP = Math.max(0, tc.psi), phiT = (gThr + gBov) * Math.sqrt(psiP);
         tc.phi += dt * wH * B * (psiC - tc.psi);
         tc.psi += dt * wH / B * (tc.phi - phiT);
-        tc.phi = clamp(tc.phi, -1.5, 2); tc.psi = clamp(tc.psi, -0.2, 2);
+        // Original bounds expressed in the corresponding fixed units.
+        // These are numerical guards, not a pressure cap used by the map.
+        const fLim = this.referenceFlow ? U : 1, pLim = this.referenceFlow ? u2 : 1;
+        tc.phi = clamp(tc.phi, -1.5 * fLim, 2 * fLim); tc.psi = clamp(tc.psi, -0.2 * pLim, 2 * pLim);
         tc.bovFlow = gBov * Math.sqrt(psiP);
-        boostG = Math.max(0, tc.psi - 0.12 * U * U) * 1.1;          // plenum boost [bar gauge, rough]
-        tc.wg += ((tc.psi > (P.wgOpen ?? 0.75) ? 1 : 0) - tc.wg) * dt / 0.08;   // wastegate opens at its set boost
+        // Continue feeding the existing game heuristics their legacy input;
+        // downstream acoustic source pressure uses the physical scale instead.
+        const psiLegacy = this.referenceFlow ? tc.psi / u2 : tc.psi;
+        boostG = Math.max(0, psiLegacy - 0.12 * U * U) * 1.1;
+        tc.wg += ((psiLegacy > (P.wgOpen ?? 0.75) ? 1 : 0) - tc.wg) * dt / 0.08;
       }
       // manifold (behind the throttle plate)
       const pTarget = PATM * (0.28 + 0.7 * Math.pow(Math.max(s.thr, s.load * 0.9), 0.75)) * (1 + boostG * Math.min(1, s.thr * 1.5));
@@ -621,7 +645,8 @@ export function mechWorkletMain() {
       if (tc) {
         const U = tc.U;
         // compressor: whine at wheel speed, flow rush ~ |flow|*U; surge = flow reversal through the wheel
-        tc.wh += (2400 + 7200 * U) * (1 + 0.04 * tc.phi) / sr; tc.wh -= Math.floor(tc.wh);
+        const phiDry = this.referenceFlow ? tc.phi / Math.max(0.12, U) : tc.phi;
+        tc.wh += (2400 + 7200 * U) * (1 + 0.04 * phiDry) / sr; tc.wh -= Math.floor(tc.wh);
         const air = rnd() * 2 - 1;
         const nz = tc.nzBP.run(air), reversingAir = tc.surgeBP.run(air);
         const rev = Math.max(0, -tc.phi);
@@ -630,9 +655,11 @@ export function mechWorkletMain() {
         tc.revLP += (rev - tc.revLP) * tc.revAtk;
         tc.revAir += (tc.revLP - tc.revAir) * (tc.revLP > tc.revAir ? tc.revAtk : tc.revRel);
         const t = clamp((tc.charge - 0.08) / 0.72, 0, 1), excited = t * t * (3 - 2 * t);
-        tc.surgeAir = tc.revAir * U * excited; // reversing flow at the compressor
+        // The fixed-reference flow is already in units of U_ref. Applying
+        // U here as well would change the emitted flow at the same phi.
+        tc.surgeAir = tc.revAir * (this.referenceFlow ? 1 : U) * excited;
         tc.reliefAir = tc.bovFlow * excited;  // distinct pressure-relief outlet
-        dry += Math.sin(TAU * tc.wh) * 0.02 * U * U * Math.min(1, Math.abs(tc.phi) * 2) + nz * (0.25 * Math.max(0, tc.phi) * U * U);
+        dry += Math.sin(TAU * tc.wh) * 0.02 * U * U * Math.min(1, Math.abs(phiDry) * 2) + nz * (0.25 * Math.max(0, phiDry) * U * U);
         if (tc.sourceAdmittance) {
           // Upstream volume released by actual reverse flow, plus any returned
           // charge air in a recirculating configuration. One source volume
@@ -650,7 +677,9 @@ export function mechWorkletMain() {
           // Limit the linear wave model to a 5% ambient perturbation, or
           // the available positive charge head if smaller. A soft bound
           // avoids generating clipping edges within the pipe source.
-          const head = PATM * clamp(tc.psi,0,0.05);
+          const head = this.referenceFlow
+            ? clamp(tc.psi * this.chargeHeadPa, 0, 0.05 * PATM)
+            : PATM * clamp(tc.psi,0,0.05);
           tc.pathFlow = q;
           const wave = pAc + shear, ratio = head > 0 ? wave / head : 0;
           tc.pathPressure = head > 0 ? wave / Math.sqrt(1 + ratio * ratio) : 0;

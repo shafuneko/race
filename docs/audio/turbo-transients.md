@@ -45,3 +45,70 @@ load or at near-zero boost. Samples compare the same two passes with one shared
 gain. These are game-simulator audio renders, not real-car recordings.
 
 The live tuned S15 BUMPER receiver is a separate near-field case. Its effective inlet distance cannot fall below 64% of the tail distance. That prevents a nominal point source inside the nose radiator from receiving the unbounded cabin leakage gain. The HOOD, replay, external reference calculations and pressure signals keep their original transfer; this does not hard-clip any samples.
+
+## Tuned S15 fixed-coordinate surge dynamics
+
+The blocked-return S15 used a Greitzer-like model that mixed reference units:
+its map's zero-flow head shrank with the square of normalized wheel speed
+and the width with wheel speed, but wheel speed also rescaled the flow and
+plenum integrator coefficients. In the fixed-reference formulation here,
+`phi = q / (A U_ref)` and `psi = (p_charge − p_inlet_ref) / (rho_inlet U_ref²/2)`,
+with inlet density at 300 K and a fixed 330 K charge sound speed. The
+coefficients are `U_ref/(2 L)` and `2 a_charge² A/(V U_ref)` respectively,
+where `L = A Σ(L_i/A_i)` for the existing equivalent compressor/charge path,
+and `V` is its effective intercooler and charge-pipe volume. Instantaneous
+wheel speed still changes the map's pressure rise; it no longer changes
+the fixed geometry's inertia or pneumatic compliance. Physical inlet flow
+uses the reference velocity once, not another instantaneous wheel-speed
+factor. The acoustic observer uses the same pressure scale for its existing
+small-signal guard. The numerical update still advances flow before the
+plenum; its semi-implicit update is unchanged.
+
+Keeping the old map coefficients in the new coordinates changed the
+steady-operating Jacobian and created reverse cycles with held partial
+throttle. Instead, the existing constant-proxy map is transformed from
+`phi_old, psi_old` into fixed coordinates by
+`phi = u * phi_old, psi = u² * psi_old`, where `u` is the inherited
+filtered wheel proxy. A constant `u` therefore preserves the prior
+operating point, stability and orbit, and the transformed map has
+effective shaft fraction `u²`. This is a modeling interpretation of
+the existing proxy, not a fitted shaft-speed or compressor map. When
+`u` changes, the integrator now advances the fixed coordinates rather
+than changing their units during the transient. The audio model's existing
+combustion boost and wastegate heuristics still take the legacy units;
+the pressure cap uses the new physical reference. Carrier and receiver
+are unchanged. An inherited marginal-surge zone under sustained load
+can still exist and is not claimed to be OEM-correct.
+
+See [Leufvén and Eriksson 2013, equations (3)–(4) and §5.1](https://liu.diva-portal.org/smash/get/diva2%3A620108/FULLTEXT01.pdf#page=6)
+for the signed compressor acceleration and discharge/recharge ordering, and
+[Dehner et al. 2013, Figures 8–9](https://mae.osu.edu/media/document/2021-12-03/j89.pdf#page=5)
+for the dependence on effective volume and measured mild versus deep surge
+periods. The low-frequency pressure/flow cycle times the audible flutter
+envelope; it is not the broadband inlet noise's carrier frequency. In-duct
+and external acoustic levels are not directly interchangeable. [Broatch
+et al. 2016](https://doi.org/10.1016/j.ijheatfluidflow.2016.04.003) characterize
+near-surge rotating-stall noise, not a verified carrier for each deep-surge
+event on this S15.
+
+`node test/s15-reference-flow.mjs` checks signed inertance, plenum
+continuity, discrete fluid energy accounting, geometry sensitivity,
+and no inlet surge source without stored charge. No new measured
+shaft-torque model is claimed: wheel speed is still driven by a filtered
+game-boost proxy, pressure gain is a reduced-order map, and the dimensions
+are those of the game's equivalent duct rather than any factory or
+aftermarket specification. Factory return and the other turbo presets
+retain their previously tested flow coordinates and sound paths.
+
+In the corresponding simulator check, both runs compared physical volume
+flow (old `A U_ref u phi_old`, new `A U_ref phi`). For the modeled 88% charged
+fast lift at 5600 rpm, three 48 kHz reverse-flow peak intervals were
+61/83/83 ms before and 61/85/83 ms after; the 61% slower lift at 4800 rpm
+was 45/64/67 ms in both. The weak 24% case still had reverse flow but its
+peak was under the 24 L/s analysis threshold. Those percentages refer to
+the game's dimensionless boost proxy, not actual boost or throttle opening.
+The outlet audio retained the existing carrier and receiver, and there
+is no gain adjustment masquerading as a flow change. Separately, held
+4800 rpm/20% pedal and 3600 rpm/50% pedal produced no inlet surging after
+spool; the inherited marginal case at 4800 rpm/35% pedal persists. These
+are controlled model checks, not measured S15 pressure or sound.

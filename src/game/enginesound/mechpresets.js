@@ -120,7 +120,7 @@ B.I4_TURBO = (inletBuild = 'tuned-blocked-return') => { const b = net(); b.heade
   const stock = inletBuild === 'factory-recirculating';
   return { ...base, ov: { ...base.ov, bov: stock ? 'recirc' : 'flutter' },
     topo: b.topo([[1], [2], [3], [4]]), itopo: intake(4, { rl: 0.28, rd: 0.04, turbo: true }), intakeRad: IR_F, intakeLP: LP_F,
-    wgOpen: 0.5, turbPhys: true, comp: { d: 0.046, L: 0.5, V: 0.006, Utip: 420, useChargeGeometry: true, plateTau: 0.025, returnD: stock ? 0.028 : 0, inletBuild: stock ? 'factory-recirculating' : 'tuned-blocked-return' } }; };
+    wgOpen: 0.5, turbPhys: true, comp: { d: 0.046, L: 0.5, V: 0.006, Utip: 420, useChargeGeometry: true, plateTau: 0.025, referenceFlow: !stock, returnD: stock ? 0.028 : 0, inletBuild: stock ? 'factory-recirculating' : 'tuned-blocked-return' } }; };
 // 直6 NA: two 3-into-1 collectors (1-2-3 / 4-5-6), each fires every 240°, then one pipe
 B.I6_NA = () => { const b = net(); b.headers([0.82, 0.8, 0.84, 0.81, 0.83, 0.8], 0.044);
   b.pipe('cA', 0.35, 0.058, 's'); b.pipe('cB', 0.35, 0.058, 's'); b.join(['h0', 'h1', 'h2'], 'cA'); b.join(['h3', 'h4', 'h5'], 'cB');
