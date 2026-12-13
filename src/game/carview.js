@@ -107,9 +107,29 @@ function carShader(mat, paintL) {
     sh.fragmentShader = 'uniform vec3 uTint; uniform float uTintOn; uniform float uPaintL;\n' + sh.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
         #ifdef USE_EMISSIVEMAP
-        { float pm = texture2D(emissiveMap, vEmissiveMapUv).b * uTintOn;
+        // The stock S15 atlas misclassifies a baked wing silhouette as trim.
+        // Shade this part of the deck as adjacent white paint before applying
+        // opponent tint. Bounds use the original 4096 px atlas at every LOD.
+        #ifdef S15_DECK
+          vec2 deckUV = vMapUv * 4096.0;
+          float deck = smoothstep(1885., 1897., deckUV.x) * (1. - smoothstep(2237., 2248., deckUV.x))
+                     * smoothstep(2100., 2139., deckUV.y) * (1. - smoothstep(2222., 2246., deckUV.y));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.663, 0.673, 0.663), deck);
+        #else
+          const float deck = 0.;
+        #endif
+        { float pm = mix(texture2D(emissiveMap, vEmissiveMapUv).b, 1., deck) * uTintOn;
           float l = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
           diffuseColor.rgb = mix(diffuseColor.rgb, uTint * clamp(l / uPaintL, 0.22, 1.5), pm); }
+        #endif`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        #ifdef S15_DECK
+          roughnessFactor = mix(roughnessFactor, 0.36, deck);
+          metalnessFactor = mix(metalnessFactor, 0.5, deck);
+        #endif`)
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        #ifdef S15_DECK
+          material.clearcoat = mix(material.clearcoat, 1., deck);
         #endif`)
       .replace('#include <emissivemap_fragment>', `#ifdef USE_EMISSIVEMAP
         { float lm = texture2D(emissiveMap, vEmissiveMapUv).r; lm *= lm; totalEmissiveRadiance *= vec3(lm, lm * 0.021, lm * 0.021); }
@@ -120,6 +140,9 @@ function carShader(mat, paintL) {
         float coatM = texture2D(clearcoatMap, vClearcoatMapUv).r;
         float metM = texture2D(metalnessMap, vMetalnessMapUv).b;
         float pm = coatM * smoothstep(0.2, 0.45, metM);
+        #ifdef S15_DECK
+          pm = mix(pm, 1., deck);
+        #endif
         vec2 fu = vClearcoatMapUv * 9000.0; vec2 fc = floor(fu);
         float px = length(fwidth(fu));
         vec3 fl = vec3(fract(sin(dot(fc, vec2(12.9898, 78.233))) * 43758.5453), fract(sin(dot(fc, vec2(39.3468, 11.135))) * 24634.6345), fract(sin(dot(fc, vec2(73.156, 52.235))) * 14375.7151)) - 0.5;
@@ -324,7 +347,10 @@ export class CarView {
       holder.scale.setScalar(s);
       holder.position.set(0, yWheel - s * yc, a - s * zF);
       prep(byName.body, true); holder.add(byName.body);
-      if (!this.ghost) this.tailMat = byName.body.material;
+      if (!this.ghost) {
+        this.tailMat = byName.body.material;
+        if (url === './s15.json' && this.tailMat.userData.carShader) this.tailMat.defines.S15_DECK = 1;
+      }
       this.body.add(holder);
       this.placeholder.visible = false;
       const names = ['FL', 'FR', 'RL', 'RR'];
