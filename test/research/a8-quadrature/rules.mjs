@@ -18,8 +18,8 @@ function equal4({nx,ny,width,length}){
 
 function variant(layout,nx,ny,change='standard'){
   const id=layout+'-'+nx+'x'+ny+(change==='standard'?'':'-'+change);
-  return {id,layout,nx,ny,points:nx*ny,seconds:change==='half'?.0000625:.000125,
-    phase:change==='phase'?.25:0,alignExits:change!=='local',
+  return {id,layout,nx,ny,points:nx*ny,seconds:change==='half' ? .0000625 : .000125,
+    phase:change==='phase' ? .25 : 0,alignExits:change!=='local',
     peer:change==='union'?(layout==='grid'?'transverse':'grid'):null,
     travel:.08,angle:.1};
 }
@@ -31,11 +31,16 @@ export function jobs(){
     const v=variant(...args);
     jobs[v.id]=v.peer?[v,variant(v.peer,v.nx,v.ny,'union')]:[v];
   }
+  const used=new Set();
   for(const [x,y] of [[16,6],[12,8],[24,8],[16,12],[32,12]]){
     for(const name of ['grid','transverse','stretch'])add(name,x,y);
     if(y%4===0)add('equal4',x,y);
-    if(x!==12&&!(x===16&&y===12))add('discrepancy',x,y);
-    if(y===6||x===24)add('interlaced',x,y);
+    // Reflected discrepancy uses only n, not its factorization.
+    if(!used.has(x*y)){
+      add('discrepancy',x,y);
+      if(x*y<=192)add('interlaced',x,y);
+      used.add(x*y);
+    }
   }
   for(const change of ['phase','local','half']){
     add('grid',16,6,change);
@@ -43,6 +48,7 @@ export function jobs(){
     add('stretch',16,12,change);
   }
   add('interlaced',16,6,'phase');
+  add('stretch',16,6,'phase');
   add('grid',16,6,'union');
   add('grid',16,12,'union');
   return jobs;
