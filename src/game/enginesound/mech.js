@@ -91,6 +91,44 @@ export function mechWorkletMain() {
     arrive(km) { this.lf += (this.f.read() - this.lf) * this.k; this.lb += (this.b.read() - this.lb) * this.k; this.inB = this.lf * this.g; this.inA = this.lb * this.g; this.mf += (this.lf - this.mf) * km; this.mb += (this.lb - this.mb) * km; }
   }
 
+  // Fixed-temperature upstream observation path. A constant-delay ring
+  // avoids the moving-delay calculation/modulo of the hot exhaust pipes.
+  class InletTap {
+    constructor(samples) {
+      let capacity = 8;
+      const last = Math.ceil(samples);
+      while (capacity <= last) capacity *= 2;
+      this.b = new Float32Array(capacity);
+      this.mask = capacity - 1; this.cursor = 0;
+      this.last = last; this.frac = last - samples;
+    }
+    read() {
+      const i = this.cursor - this.last;
+      const a = this.b[i & this.mask];
+      return a + (this.b[(i + 1) & this.mask] - a) * this.frac;
+    }
+    write(x) {
+      this.b[this.cursor] = x;
+      this.cursor = (this.cursor + 1) & this.mask;
+    }
+  }
+  class InletPipe {
+    constructor(spec, sr) {
+      const c = Math.sqrt(1.4 * R * TATM);
+      this.A = Math.PI * spec.d * spec.d / 4;
+      this.g = Math.exp(-(spec.loss ?? 0.05) * spec.L);
+      this.k = 1 - Math.exp(-TAU * (spec.fc ?? 6000) / sr);
+      const d = Math.max(1.5,spec.L / c * sr);
+      this.f = new InletTap(d); this.b = new InletTap(d);
+      this.lf = this.lb = this.inA = this.inB = 0;
+    }
+    arrive() {
+      this.lf += (this.f.read() - this.lf) * this.k;
+      this.lb += (this.b.read() - this.lb) * this.k;
+      this.inB = this.lf * this.g; this.inA = this.lb * this.g;
+    }
+  }
+
   class EngineDSP {
     constructor(sr) { this.sr = sr; this.p = null; this.s = { rpm: 900, load: 0, thr: 0, cut: 0 }; this.theta = 0; }
 
@@ -154,11 +192,47 @@ export function mechWorkletMain() {
       // turbo(s): Greitzer compressor/plenum, wheel speed, wastegate, blow-off valve
       if (P.turbo && P.comp) {   // Helmholtz frequency of compressor duct + charge-air volume, Greitzer B from tip speed
         const C = P.comp, cA = Math.sqrt(1.4 * R * 330), Ac = Math.PI * C.d * C.d / 4;
-        this.wH = cA * Math.sqrt(Ac / (C.V * C.L)); this.B0 = C.Utip / (2 * this.wH * C.L);
+        // Series flow inertance sums L/A; the downstream volumes provide
+        // charge compliance. These are equivalent network dimensions,
+        // not measurements of a fitted intercooler or the actual car.
+        const area = (p) => Math.PI * p.d * p.d / 4;
+        const pipes = C.useChargeGeometry && it?.pipes;
+        const L = pipes ? [pipes.cm, pipes.ic, pipes.cp].reduce((n, p) => n + p.L * Ac / area(p), 0) : C.L;
+        const V = pipes ? [pipes.ic, pipes.cp].reduce((n, p) => n + p.L * area(p), 0) : C.V;
+        this.wH = cA * Math.sqrt(Ac / (V * L)); this.B0 = C.Utip / (2 * this.wH * L);
       } else { this.wH = TAU * (P.helmholtz ?? 11); this.B0 = P.greitzerB ?? 1.5; }
-      this.tc = P.turbo ? { phi: 0.3, psi: 0.3, U: 0.3, bov: 0, wg: 0, wh: 0, charge: 0, surgeAir: 0, reliefAir: 0, nzBP: new Biquad('bp', 3200, 0.6, sr), bovBP: new Biquad('bp', 2600, 0.5, sr), surgeBP: new Biquad('bp', 1250, 0.54, sr), revLP: 0, revAir: 0, revAtk: 1 - Math.exp(-1 / (0.0035 * sr)), revRel: 1 - Math.exp(-1 / (0.011 * sr)) } : null;
+      const inletBuild = P.comp?.inletBuild;
+      const areaIn = this.compressorInlet?.ports.reduce((a, p) => a + p.p.A, 0);
+      const inducerArea = P.comp ? Math.PI * P.comp.d * P.comp.d / 4 : 0;
+      const sourceAdmittance = inletBuild && areaIn ? areaIn / (PATM / (R * TATM) * Math.sqrt(1.4 * R * TATM)) : 0;
+      // A separate linear observer of the same upstream tract. The
+      // one-way linearization prevents the acoustic estimate from driving
+      // the nonlinear cylinder model; compressor dynamics remain coupled
+      // through their own signed flow and plenum state.
+      // The inlet radiation is strongly low passed; use a 22–24 kHz
+      // observer for both modes without reducing the gas/exhaust sample rate.
+      const rate = sr >= 32000 ? sr / 2 : sr, divided = rate !== sr;
+      this.inletProbe = sourceAdmittance ? {
+        pipes: ['tb', 'ab', 'sn'].map(k => new InletPipe(it.pipes[k],rate)),
+        lr: 0, u: 0, prevU: 0, dc: 0, body: 0, tail: 0, tailSamples: Math.ceil(rate * 0.15), rate, divided, phase: 0, pending: 0, rendered: 0, previous: 0,
+      } : null;
+      if (this.inletProbe) {
+        const c = Math.sqrt(1.4 * R * TATM), rho = PATM / (R * TATM);
+        const [tb,ab,sn] = this.inletProbe.pipes;
+        this.inletProbe.area1 = 2 / (tb.A + ab.A);
+        this.inletProbe.area2 = 2 / (ab.A + sn.A);
+        this.inletProbe.z = rho * c / sn.A;
+        this.inletProbe.endK = 1 - Math.exp(-0.35 * c / (Math.sqrt(sn.A / Math.PI) * rate));
+        this.inletProbe.bodyK = 1 - Math.exp(-TAU * (P.intakeLP ?? 5000) / rate);
+      }
+      this.tc = P.turbo ? { phi: 0.3, psi: 0.3, U: 0.3, bov: 0, wg: 0, wh: 0, charge: 0, surgeAir: 0, reliefAir: 0, sourceAdmittance, inducerFlowUnit: inducerArea * (P.comp?.Utip ?? 400), qAcMean: 0, pathFlow: 0, pathPressure: 0, plate: 0, plateIir: P.comp?.plateTau ? 1 - Math.exp(-1 / (P.comp.plateTau * sr)) : 0, nzBP: new Biquad('bp', 3200, 0.6, sr), bovBP: new Biquad('bp', 2600, 0.5, sr), surgeBP: new Biquad('bp', 1250, 0.54, sr), revLP: 0, revAir: 0, revAtk: 1 - Math.exp(-1 / (0.0035 * sr)), revRel: 1 - Math.exp(-1 / (0.011 * sr)) } : null;
+      // Coefficients constant for this engine preset and audio sample rate.
+      this.kGas = 1 - Math.exp(-TAU * 3 / sr);
+      this.kPipe = 1 - Math.exp(-TAU * 4 / sr);
+      this.kThrottleFlow = 1 - Math.exp(-TAU * 50 / sr);
+      this.kIntakeBody = P.intakeLP ? 1 - Math.exp(-TAU * P.intakeLP / sr) : 0;
       this.cTick = 0; this.lg = 1; this.ms = 0.01; this.bad = 0;
-      this.out = [0, 0]; this.dryOut = 0;
+      this.out = [0, 0]; this.dryOut = this.inletOut = 0;
       this.updC(1);
     }
     updC(heat) {
@@ -199,7 +273,7 @@ export function mechWorkletMain() {
       const w0 = s.rpm / 60 * TAU;
       if (P.crankFluct !== false && w0 > 10) {
         const Tg = this.Wt * sr / (w0 + this.dw); this.Wt = 0;          // gas torque from p dV of all chambers this sample
-        this.Tld += (Tg - this.Tld) * (1 - Math.exp(-TAU * 3 / sr));   // load torque = mean gas torque (speed set by the car)
+        this.Tld += (Tg - this.Tld) * this.kGas;   // load torque = mean gas torque (speed set by the car)
         this.dw += ((Tg - this.Tld) / this.J - this.dw * 4) * dt;       // slow pull back to the commanded speed
         this.dw = clamp(this.dw, -0.25 * w0, 0.25 * w0);
       } else { this.dw = 0; this.Wt = 0; }
@@ -217,9 +291,13 @@ export function mechWorkletMain() {
         const U = Math.max(0.12, tc.U), B = this.B0 * U, wH = this.wH;
         const W = 0.25, psi0 = 0.25, H = 0.36, x = tc.phi / (U * W) - 1;
         const psiC = U * U * (psi0 + H * (1 + 1.5 * x - 0.5 * x * x * x));
-        const gThr = 0.04 + 1.0 * Math.pow(s.thr, 1.2) * (0.3 + 0.7 * rpmN);
+        // Only the compressor sees the finite effective plate response.
+        // Do not delay combustion, simulation throttle, or the intake valves.
+        tc.plate += (s.thr - tc.plate) * tc.plateIir;
+        const plate = tc.plateIir ? tc.plate : s.thr;
+        const gThr = 0.04 + Math.pow(plate, 1.2) * (0.3 + 0.7 * rpmN);
         // blow-off valve: diaphragm sees boost on one side, manifold vacuum on the other (vacuum appears when the plate shuts)
-        const vac = 1 - s.thr; const dpB = tc.psi / (U * U * 0.9 + 1e-3) * 0.6 + vac * 0.8;
+        const vac = 1 - plate; const dpB = tc.psi / (U * U * 0.9 + 1e-3) * 0.6 + vac * 0.8;
         const bovT = P.ov && P.ov.bov !== 'flutter' && dpB > 0.75 && tc.psi > 0.12 ? 1 : 0;
         tc.bov += (bovT - tc.bov) * dt / (bovT ? 0.012 : 0.05);
         const gBov = 0.9 * tc.bov;
@@ -257,7 +335,7 @@ export function mechWorkletMain() {
         else if (pp.dyn === 'mv') { pp.A = pp.A0 * (0.01 + 0.99 * this.mv); pp.g = Math.exp(-0.05 * pp.L) * (0.05 + 0.95 * this.mv); }
       }   // a nearly shut plate chokes: pulses do not get through   // throttle plate = a constriction whose area follows the pedal
       // ---- 1. waves arriving at every pipe end
-      { const km = 1 - Math.exp(-TAU * 4 / sr); for (const pp of this.plist) pp.arrive(km); }
+      for (const pp of this.plist) pp.arrive(this.kPipe);
       for (const n of this.valves) n.pin = n.port.end === 'a' ? n.port.p.inA : n.port.p.inB;
       // ---- 2. chambers: gas cycle, flow through their exhaust port into the pipe
       let inFlow = 0;
@@ -351,7 +429,7 @@ export function mechWorkletMain() {
         { let A = 0; for (const c of ch) if (c.Aex > 0) A += c.Aex;
           const v = Math.min(1.1 * cP, Math.abs(nd.u) / (0.62 * A)); nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoB, cP, sr, P.flowNz ?? 0.02); }
       }
-      { let q = 0; for (const nd of this.valves) q += nd.u; this.Qex += (q - this.Qex) * (1 - Math.exp(-TAU * 3 / sr)); }
+      { let q = 0; for (const nd of this.valves) q += nd.u; this.Qex += (q - this.Qex) * this.kGas; }
       if (this.ivalves.length) {   // intake valve <-> runner, solved together like the exhaust: the runner wave sets the pressure at the valve
         const TI = 320, pM = this.man.p, cI = Math.sqrt(1.4 * R * TI);
         for (const nd of this.ivalves) {
@@ -382,7 +460,7 @@ export function mechWorkletMain() {
           else if (cy.rb > 0) { const b = Math.min(cy.rb, dmi * cy.rb / mRun); cy.rb -= b; cy.mb += b; } }
       }
       if (this.thrPipes.length) {   // throttle plate: the air squeezing past the plate hisses (strong at part throttle, gone at WOT)
-        this.inFlowLast += (inFlow * sr - this.inFlowLast) * (1 - Math.exp(-TAU * 50 / sr));
+        this.inFlowLast += (inFlow * sr - this.inFlowLast) * this.kThrottleFlow;
         const rhoT = PATM / (R * 320), cT = Math.sqrt(1.4 * R * 320), nT = this.thrPipes.length;
         for (const pp of this.thrPipes) {
           const v = Math.min(1.1 * cT, Math.abs(this.inFlowLast) / nT / (rhoT * 0.62 * pp.A));
@@ -399,15 +477,17 @@ export function mechWorkletMain() {
       // ---- 3. scatter at every node, write the outgoing waves
       const send = (pe, x) => { if (pe.end === 'a') pe.p.f.write(x); else pe.p.b.write(x); };
       const pin = (pe) => pe.end === 'a' ? pe.p.inA : pe.p.inB;
+      let activeVoices = 0;
       for (const v of this.voices) {                                     // afterfire: pressure N-wave where the mixture lights
         const t = v.t++, T = v.T, nw = t < T ? Math.sin(Math.PI * t / T) : t < 2.4 * T ? -0.55 * Math.sin(Math.PI * (t - T) / (1.4 * T)) : 0;
         v.node.inj += v.A * nw * (P.ovGain ?? 1) * 9000;
+        if (v.t < 2.5 * v.T) this.voices[activeVoices++] = v;
       }
-      this.voices = this.voices.filter((v) => v.t < 2.5 * v.T);
+      this.voices.length = activeVoices;
       // A short acoustic pressure source on the low-pressure side of the
       // wheel. Scatter through the existing inlet duct, airbox and snorkel;
       // the charge-side wheel duct provides a separate, lossy return path.
-      if (tc && this.compressorInlet) this.compressorInlet.inj += tc.surgePa || 0;
+      if (tc && this.compressorInlet && !this.inletProbe) this.compressorInlet.inj += tc.surgePa || 0;
       for (const n of this.nodes) {
         if (n.t === 'valve' || n.t === 'ivalve') {
           send(n.port, n.p - n.pin + n.inj);
@@ -462,7 +542,7 @@ export function mechWorkletMain() {
       // ---- 5. dry layer: induction (intake valve flow pulses + rush), turbo compressor
       let iRad = 0;
       for (const n of this.iopens) { const du = (n.u - (n.uPrev || 0)) * sr; n.uPrev = n.u; n.dc = (n.dc || 0) + (n.u - (n.dc || 0)) * (TAU * 25 / sr); iRad += du + TAU * 120 * (n.u - n.dc); }
-      if (P.intakeLP) { this.iLP = (this.iLP || 0) + (iRad - (this.iLP || 0)) * (1 - Math.exp(-TAU * P.intakeLP / sr)); iRad = this.iLP; }   // path through the body
+      if (P.intakeLP) { this.iLP = (this.iLP || 0) + (iRad - (this.iLP || 0)) * this.kIntakeBody; iRad = this.iLP; }   // path through the body
       const intake = this.iopens.length ? iRad * (P.intakeRad ?? 1) : (this.inLP.run(this.inHP.run(inFlow * sr)) * 4e3 + this.inNz.run(rnd() * 2 - 1) * Math.abs(inFlow) * sr * 2e3) * (P.intake ?? 0.5);
       let dry = 0;
       if (tc) {
@@ -480,9 +560,31 @@ export function mechWorkletMain() {
         tc.surgeAir = tc.revAir * U * excited; // reversing flow at the compressor
         tc.reliefAir = tc.bovFlow * excited;  // distinct pressure-relief outlet
         dry += Math.sin(TAU * tc.wh) * 0.02 * U * U * Math.min(1, Math.abs(tc.phi) * 2) + nz * (0.25 * Math.max(0, tc.phi) * U * U);
-        tc.surgePa = (P.surgePa ?? 1800) * tc.surgeAir * reversingAir;
+        if (tc.sourceAdmittance) {
+          // Upstream volume released by actual reverse flow, plus any returned
+          // charge air in a recirculating configuration. One source volume
+          // velocity scatters into the two acoustic ducts at their junction.
+          const D = tc.inducerFlowUnit;
+          const returnRatio = P.comp.returnD ? (P.comp.returnD / P.comp.d) ** 2 : 0;
+          const q = D * (tc.surgeAir + returnRatio * tc.reliefAir);
+          tc.qAcMean += (q - tc.qAcMean) * (TAU * 8 / sr);
+          const pAc = (q - tc.qAcMean) / tc.sourceAdmittance;
+          const area = tc.inducerFlowUnit / P.comp.Utip;
+          const jetVelocity = q / area;
+          // Bounded broad shear from the reverse jet; compressive source
+          // pressure cannot exceed the reduced-order pressure head.
+          const shear = 0.5 * (PATM / (R * TATM)) * jetVelocity * jetVelocity * reversingAir;
+          // Limit the linear wave model to a 5% ambient perturbation, or
+          // the available positive charge head if smaller. A soft bound
+          // avoids generating clipping edges within the pipe source.
+          const head = PATM * clamp(tc.psi,0,0.05);
+          tc.pathFlow = q;
+          const wave = pAc + shear, ratio = head > 0 ? wave / head : 0;
+          tc.pathPressure = head > 0 ? wave / Math.sqrt(1 + ratio * ratio) : 0;
+          tc.surgePa = tc.pathPressure * (P.surgeSourceScale ?? 1);
+        } else tc.surgePa = (P.surgePa ?? 1800) * tc.surgeAir * reversingAir;
         const bv = tc.bovBP.run(rnd() * 2 - 1) * tc.reliefAir;
-        dry += bv * (P.ov && P.ov.bov === 'recirc' ? 0.25 : 1.6);
+        if (P.comp?.inletBuild !== 'factory-recirculating') dry += bv * (P.ov && P.ov.bov === 'recirc' ? 0.25 : 1.6);
       }
       // ---- 6. microphone (behind the car), leveler
       const g0 = (P.norm || 1) * 1.2e-3;
@@ -493,6 +595,47 @@ export function mechWorkletMain() {
       const gT = clamp(Math.sqrt(0.1 / Math.sqrt(Math.max(1e-10, this.ms))), 0.3, P.levelMax || 8);
       this.lg += (gT - this.lg) * 0.0008;
       yl = this.outLP[0].run(yl * this.lg * this.ldG); yr = this.outLP[1].run(yr * this.lg * this.ldG);
+      const probe = this.inletProbe;
+      let inletOnly = 0;
+      // Below 0.01 Pa the source is negligible compared with the wave
+      // budget. Keep reflections alive for several round trips, then stop
+      // paying for a silent observer during sustained throttle or idle.
+      let source = probe ? tc.surgePa : 0;
+      if (probe?.divided) {
+        probe.phase ^= 1;
+        if (probe.phase) probe.pending = source;
+        else source = 0.5 * (source + probe.pending);
+      }
+      if (probe && (!probe.divided || !probe.phase)) {
+        probe.previous = probe.rendered;
+        probe.rendered = 0;
+        if (Math.abs(source) > 0.01) probe.tail = probe.tailSamples;
+      }
+      if (probe?.tail > 0 && (!probe.divided || !probe.phase)) {
+        --probe.tail;
+        const [tb,ab,sn] = probe.pipes;
+        tb.arrive(); ab.arrive(); sn.arrive();
+        // Matched source-side boundary, compact two-port area scattering.
+        tb.f.write(source);
+        const p1 = (tb.A * tb.inB + ab.A * ab.inA) * probe.area1;
+        tb.b.write(p1 - tb.inB); ab.f.write(p1 - ab.inA);
+        const p2 = (ab.A * ab.inB + sn.A * sn.inA) * probe.area2;
+        ab.b.write(p2 - ab.inB); sn.f.write(p2 - sn.inA);
+        probe.lr += (sn.inB - probe.lr) * probe.endK;
+        const reflected = -0.97 * probe.lr;
+        sn.b.write(reflected);
+        probe.u = (sn.inB - reflected) / probe.z;
+        probe.dc += (probe.u - probe.dc) * (TAU * 25 / probe.rate);
+        const radiation = (probe.u - probe.prevU) * probe.rate + TAU * 120 * (probe.u - probe.dc);
+        probe.prevU = probe.u;
+        probe.body += (radiation - probe.body) * probe.bodyK;
+        probe.rendered = probe.body;
+      }
+      if (probe) {
+        const radiation = probe.divided && probe.phase ? 0.5 * (probe.previous + probe.rendered) : probe.rendered;
+        inletOnly = radiation * (P.intakeRad ?? 1) * g0 * this.lg * 0.5;
+      }
+      this.inletOut = Math.abs(inletOnly) < 4 ? inletOnly : 0;
       this.dryOut = intake * g0 * this.lg * 0.5 + dry * 0.2;
       if (!(Math.abs(this.dryOut) < 4)) this.dryOut = 0;
       if (!(Math.abs(yl) < 4 && Math.abs(yr) < 4)) { yl = yr = 0; if (++this.bad > 256) { this.setPreset(this.p); this.bad = 0; } } else if (this.bad > 0) this.bad--;
@@ -522,7 +665,7 @@ export function mechWorkletMain() {
           const c = new Float32Array(8); let sum = 0;
           for (let j = 0; j < 8; j++) { const t = j - 3.5, u = t / 4.5, w = 0.42 + 0.5 * Math.cos(Math.PI * u) + 0.08 * Math.cos(2 * Math.PI * u); c[j] = Math.sin(Math.PI * t) / (Math.PI * t) * w; sum += c[j]; }
           for (let j = 0; j < 8; j++) c[j] /= sum;
-          this.hc = c; this.hx = [new Float32Array(8), new Float32Array(8), new Float32Array(8)]; this.ph = 0; this.y = [[0, 0], [0, 0], [0, 0]];
+          this.hc = c; this.hx = [new Float32Array(8), new Float32Array(8), new Float32Array(8), new Float32Array(8)]; this.ph = 0; this.y = [[0, 0], [0, 0], [0, 0], [0, 0]];
         }
         this.dsp.onPop = (st) => this.port.postMessage({ type: 'popped', s: st });
         this.port.onmessage = (e) => {
@@ -532,19 +675,18 @@ export function mechWorkletMain() {
         };
       }
       process(inputs, outputs, params) {
-        const out = outputs[0], o0 = out[0], o1 = out[1], o2 = out[2];
+        const out = outputs[0], o0 = out[0], o1 = out[1], o2 = out[2], o3 = out[3];
         if (!this.dsp.p) { for (const c of out) c.fill(0); return true; }
         const tg = { rpm: params.rpm[0], load: params.load[0], thr: params.throttle[0], cut: params.cut[0], boost: params.boost[0] };
         const d = this.dsp;
-        if (this.div === 1) { for (let i = 0; i < o0.length; i++) { d.tick(tg); o0[i] = d.out[0]; if (o1) o1[i] = d.out[1]; if (o2) o2[i] = d.dryOut; } return true; }
-        const c = this.hc, H = this.hx, Y = this.y;
+        if (this.div === 1) { for (let i = 0; i < o0.length; i++) { d.tick(tg); o0[i] = d.out[0]; if (o1) o1[i] = d.out[1]; if (o2) o2[i] = d.dryOut + (o3 ? 0 : d.inletOut); if (o3) o3[i] = d.inletOut; } return true; }
+        const c = this.hc, H = this.hx, Y = this.y, hasInlet = !!(o3 && d.inletProbe);
         for (let i = 0; i < o0.length; i++) {
           if (this.ph === 0) {   // one model step gives two output samples
-            const tg2 = { rpm: tg.rpm, load: tg.load, thr: tg.thr, cut: tg.cut, boost: tg.boost }; d.tick(tg2);
-            const v = [d.out[0], d.out[1], d.dryOut];
-            for (let ch = 0; ch < 3; ch++) { const h = H[ch]; h.copyWithin(1, 0, 7); h[0] = v[ch]; let acc = 0; for (let j = 0; j < 8; j++) acc += c[j] * h[j]; Y[ch][0] = h[4]; Y[ch][1] = acc; }
+            d.tick(tg);
+            for (let ch = 0; ch < (hasInlet ? 4 : 3); ch++) { const h = H[ch]; h.copyWithin(1, 0, 7); h[0] = ch < 2 ? d.out[ch] : ch === 2 ? d.dryOut + (o3 ? 0 : d.inletOut) : d.inletOut; let acc = 0; for (let j = 0; j < 8; j++) acc += c[j] * h[j]; Y[ch][0] = h[4]; Y[ch][1] = acc; }
           }
-          const k = this.ph; o0[i] = Y[0][k]; if (o1) o1[i] = Y[1][k]; if (o2) o2[i] = Y[2][k]; this.ph ^= 1;
+          const k = this.ph; o0[i] = Y[0][k]; if (o1) o1[i] = Y[1][k]; if (o2) o2[i] = Y[2][k]; if (o3) o3[i] = hasInlet ? Y[3][k] : 0; this.ph ^= 1;
         }
         return true;
       }

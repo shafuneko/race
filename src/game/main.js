@@ -30,6 +30,7 @@ import { updateDrivingCamera } from './camera/driving.js';
 import { positionSun } from './camera/sun.js';
 import { updateAttractCamera } from './camera/attract.js';
 
+const inletRxP = new THREE.Vector3(), tailRxP = new THREE.Vector3();
 const COURSE_INFO = {
   kirishima: { desc: '標高差25mの山岳コース。下りで飛び込むT1、ブラインドの登りエス、560mのストレートが2本。', tag: '標高差25mの山岳サーキット。自分のゴーストと0.001秒を削るタイムアタックか、CPUとの周回レースか。' },
   wangan: { desc: '3車線の首都高速風ループ。壁は路肩のすぐ横、ランオフなし。1kmの直線2本とジャンクションのS字。', tag: '壁が迫る3車線の高速道路ループ。スリップストリームで並び、ジャンクションで仕掛ける。' },
@@ -766,6 +767,15 @@ function frame(now) {
     else if (!started) attractCam(dt);
     else updateCamera(dt);
     audio.ext = onboardCam() ? 0.25 : 1; audio.listen = null;
+    if (car.spec.sound === 'I4_TURBO') {
+      // Nominal front snorkel and rear tail outlet points, not measured
+      // chassis mounts. Compute source distances at the current camera.
+      const len = car.spec.dims?.[0] ?? 4.44, h = car.spec.cgHeight;
+      const pose = carView.root;
+      inletRxP.set(0.22, 0.15 - h, 0.43 * len).applyQuaternion(pose.quaternion).add(pose.position);
+      tailRxP.set(0, 0.21 - h, -0.49 * len).applyQuaternion(pose.quaternion).add(pose.position);
+      audio.listen = { inletM: camera.position.distanceTo(inletRxP), tailM: camera.position.distanceTo(tailRxP) };
+    }
     audio.update(car, paused);
   }
   updateProbe(false);

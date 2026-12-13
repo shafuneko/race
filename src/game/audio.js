@@ -23,7 +23,7 @@ export class CarAudio {
     {
       if (this.sim) { try { this.sim.disconnect(); this.simGain.disconnect(); } catch (e) { /* already gone */ } }
       const mech = this.mech = this.synth !== 'classic' && !!this._mechOK;
-      const node = mech ? new AudioWorkletNode(ctx, 'engine-mech', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [3], processorOptions: { div: this.synth === 'lite' ? 2 : 1 } })
+      const node = mech ? new AudioWorkletNode(ctx, 'engine-mech', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [4], processorOptions: { div: this.synth === 'lite' ? 2 : 1 } })
         : new AudioWorkletNode(ctx, 'engine-sim', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
       node.onprocessorerror = () => { this._wd.err = true; };
       node.port.onmessage = (e) => { if (e.data && e.data.type === 'popped' && this.onPop) this.onPop(e.data.s); };
@@ -31,8 +31,8 @@ export class CarAudio {
       // exhaust / muffler / surroundings colour: convolution with an impulse response (engine-sim style)
       this.conv = ctx.createConvolver(); this.conv.normalize = false;
       // classic: ch0 = exhaust (through the exhaust IR), ch1 = intake / turbo / valvetrain (dry)
-      // mech:    ch0/ch1 = exhaust left/right (both through the exhaust IR), ch2 = intake / turbo (dry)
-      const split = ctx.createChannelSplitter(mech ? 3 : 2);
+      // mech:    ch0/ch1 exhaust, ch2 dry sources, ch3 separate snorkel radiation for I4 turbo
+      const split = ctx.createChannelSplitter(mech ? 4 : 2);
       node.connect(split);
       this.camLP = ctx.createBiquadFilter(); this.camLP.type = 'lowpass'; this.camLP.frequency.value = 18000; this.camLP.Q.value = 0.5;
       this.receiverSpec = null;
@@ -40,7 +40,8 @@ export class CarAudio {
         const stereo = ctx.createChannelMerger(2);
         split.connect(stereo, 0, 0); split.connect(stereo, 1, 1); stereo.connect(this.conv);
         const dry = ctx.createGain(); split.connect(dry, 2);
-        const r = this.receiver = connectCabinTransfer(ctx, this.conv, dry, this.camLP);
+        const inlet = ctx.createGain(); split.connect(inlet, 3);
+        const r = this.receiver = connectCabinTransfer(ctx, this.conv, dry, this.camLP, inlet);
         this.exLP = r.exLP; this.exG = r.exG; this.dryG = r.dryG; this.cabin = r.mode;
       } else {
         // Keep the classic synth's receiver path as an unchanged reference.
@@ -106,7 +107,9 @@ export class CarAudio {
     this.peakT = spec.torqueCurve ? Math.max(...spec.torqueCurve.map((q) => q[1])) : 400;
     if (this.mech) {   // the engine as built: gas cycle + real exhaust/intake layout (mechpresets.js)
       const mk = MECH[spec.sound] || MECH[DEFAULT_ENGINE_SOUND];
-      this.sim.port.postMessage({ type: 'preset', p: { ...mk(), redline: spec.redline, idle: spec.idle || 900, levelMax: 24 } });
+      const p = { ...mk(), redline: spec.redline, idle: spec.idle || 900, levelMax: 24 };
+      this.inletBuild = p.comp?.inletBuild;
+      this.sim.port.postMessage({ type: 'preset', p });
       return;
     }
     const p = ENGINE_SOUNDS[spec.sound] || ENGINE_SOUNDS[DEFAULT_ENGINE_SOUND];
@@ -339,6 +342,7 @@ export class CarAudio {
       const dop = fin(L.doppler, 0.5, 2, 1), dist = fin(L.dist, 0, 5000, 0);
       P('rpm').setTargetAtTime(rpm * dop, t, 0.012);
       if (this.receiver) {
+        this.receiver.applyInletPosition(L.inletM, L.tailM, t, onb && this.inletBuild === 'tuned-blocked-return');
         if (this.receiverSpec !== car.spec || this.receiverOnboard !== onb) {
           this.receiver.apply(cabinTransfer(car.spec, onb), t);
           this.receiverSpec = car.spec; this.receiverOnboard = onb;

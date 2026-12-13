@@ -25,9 +25,18 @@ export function cabinTransfer(spec, onboard) {
   };
 }
 
+// Relative free-field distance transfer vs the tail outlet at the same
+// listener position. The enclosure still uses the separate cabin filter.
+// The floor excludes near-field point-source singularities.
+export function inletDistanceGain(inletM, tailM, tunedCockpit = false) {
+  const geometric = Number.isFinite(inletM) && Number.isFinite(tailM) ? Math.max(0.5, tailM) / Math.max(0.5, inletM) : 1;
+  // Artist-calibrated leakage for the game’s tuned S15, not a measured
+  // factory cabin transfer. Only the radiated inlet stem is raised.
+  return geometric * (tunedCockpit ? 6.0 : 1);
+}
 // Both circuits are browser-native nodes. The cabin dry branch is silent in exterior
 // views; its separate low-pass must not darken the engine layer in chase/replay TV.
-export function connectCabinTransfer(ctx, tail, dry, out) {
+export function connectCabinTransfer(ctx, tail, dry, out, inlet = null) {
   const exLP = ctx.createBiquadFilter(); exLP.type = 'lowpass'; exLP.Q.value = 0.5;
   const exG = ctx.createGain();
   const dryG = ctx.createGain();
@@ -37,7 +46,12 @@ export function connectCabinTransfer(ctx, tail, dry, out) {
   tail.connect(exLP).connect(exG).connect(mode);
   dry.connect(dryG).connect(mode);
   dry.connect(dryLP).connect(dryCabG).connect(mode);
+  const inletDistance = ctx.createGain();
+  if (inlet) { inlet.connect(inletDistance); inletDistance.connect(dryG); inletDistance.connect(dryLP); }
   mode.connect(out);
+  function applyInletPosition(inletM, tailM, t = ctx.currentTime, tunedCockpit = false) {
+    inletDistance.gain.setTargetAtTime(inletDistanceGain(inletM, tailM, tunedCockpit), t, 0.08);
+  }
   function apply(v, t = ctx.currentTime, tau = 0.15) {
     const set = (p, val) => tau ? p.setTargetAtTime(val, t, tau) : p.setValueAtTime(val, t);
     set(exLP.frequency, v.exCut); set(exG.gain, v.exLevel);
@@ -45,5 +59,5 @@ export function connectCabinTransfer(ctx, tail, dry, out) {
     set(dryLP.frequency, v.dryCut); set(mode.frequency, v.mode); set(mode.gain, v.modeGain);
   }
   apply(cabinTransfer(null, false), ctx.currentTime, 0);
-  return { exLP, exG, dryG, dryLP, dryCabG, mode, apply };
+  return { exLP, exG, dryG, dryLP, dryCabG, mode, apply, applyInletPosition };
 }

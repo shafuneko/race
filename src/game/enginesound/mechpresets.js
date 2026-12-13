@@ -103,12 +103,15 @@ B.I4_NA = () => { const b = net(); b.headers([0.72, 0.74, 0.74, 0.72], 0.042);
   b.pipe('c', 1.6, 0.057, 's'); b.join(['s14', 's23'], 'c'); b.muffler('M', 'c', 0, { ...R4, first: true, rzHz: drone(4) });
   return { ...P4('I4_NA'), topo: b.topo([[1], [2], [3], [4]]), itopo: intake(4, { rl: 0.3, rd: 0.042 }), intakeRad: IR_F, intakeLP: LP_F }; };
 // 直4ターボ (SR20DET): short cast 4-1 manifold -> turbine (volute + nozzle, internal wastegate) -> downpipe
-B.I4_TURBO = () => { const b = net(); b.headers([0.26, 0.24, 0.24, 0.26], 0.038);
+B.I4_TURBO = (inletBuild = 'tuned-blocked-return') => { const b = net(); b.headers([0.26, 0.24, 0.24, 0.26], 0.038);
   b.pipe('cm', 0.12, 0.05, 'p'); b.join(['h0', 'h1', 'h2', 'h3'], 'cm');
   b.pipe('dp', 0.7, 0.07, 's'); b.turbine(['cm'], 'dp', { At: 8e-4, Awg: 4.5e-4, Vv: 4e-4 }); b.pipe('c', 1.8, 0.07, 's'); b.join(['dp'], 'c');
   b.muffler('M', 'c', 0.2, { ...R4, first: true, td: 0.075, rzHz: drone(4) });
-  return { ...P4('I4_TURBO'), topo: b.topo([[1], [2], [3], [4]]), itopo: intake(4, { rl: 0.28, rd: 0.04, turbo: true }), intakeRad: IR_F, intakeLP: LP_F,
-    wgOpen: 0.5, turbPhys: true, comp: { d: 0.046, L: 0.5, V: 0.006, Utip: 420 } }; };
+  const base = P4('I4_TURBO');
+  const stock = inletBuild === 'factory-recirculating';
+  return { ...base, ov: { ...base.ov, bov: stock ? 'recirc' : 'flutter' },
+    topo: b.topo([[1], [2], [3], [4]]), itopo: intake(4, { rl: 0.28, rd: 0.04, turbo: true }), intakeRad: IR_F, intakeLP: LP_F,
+    wgOpen: 0.5, turbPhys: true, comp: { d: 0.046, L: 0.5, V: 0.006, Utip: 420, useChargeGeometry: true, plateTau: 0.025, returnD: stock ? 0.028 : 0, inletBuild: stock ? 'factory-recirculating' : 'tuned-blocked-return' } }; };
 // 直6 NA: two 3-into-1 collectors (1-2-3 / 4-5-6), each fires every 240°, then one pipe
 B.I6_NA = () => { const b = net(); b.headers([0.82, 0.8, 0.84, 0.81, 0.83, 0.8], 0.044);
   b.pipe('cA', 0.35, 0.058, 's'); b.pipe('cB', 0.35, 0.058, 's'); b.join(['h0', 'h1', 'h2'], 'cA'); b.join(['h3', 'h4', 'h5'], 'cB');
