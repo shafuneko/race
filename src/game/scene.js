@@ -1175,26 +1175,31 @@ export function buildSkyAndLights(scene, renderer, quality, night = false) {
     scene.fog = new THREE.FogExp2(0x101626, 0.0011);
     return { sun, sunDir };
   }
-  // late-afternoon sun: lower, warmer light, long shadows, sun kept off the main straight's view axis
-  const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(60), THREE.MathUtils.degToRad(300));
-  const mkSky = (scale) => {
+  // Clear afternoon with a softer sky/sun balance and light haze at the horizon.
+  const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(49), THREE.MathUtils.degToRad(300));
+  const mkSky = (scale, cloudOctaves) => {
     const sky = new Sky(); sky.scale.setScalar(scale);
     const u = sky.material.uniforms;
-    u.turbidity.value = 2.4; u.rayleigh.value = 1.2; u.mieCoefficient.value = 0.002; u.mieDirectionalG.value = 0.72;
+    u.turbidity.value = 2.8; u.rayleigh.value = 1.32; u.mieCoefficient.value = 0.003; u.mieDirectionalG.value = 0.76;
+    // The broad cloud shapes come from the first octaves. Skip the faintest detail
+    // on mobile and in the blurred light probe. Retain an extra octave on desktop.
+    const fbm = /(float fbm\s*\([^]*?i < )4(;)/;
+    sky.material.fragmentShader = sky.material.fragmentShader.replace(fbm, (_, prefix, suffix) => prefix + cloudOctaves + suffix);
     // tame the physically-based sky radiance (it is far brighter than the lit scene -> glare)
     sky.material.fragmentShader = sky.material.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( texColor * 0.5, 1.0 );');
     u.sunPosition.value.copy(sunDir);
     if (u.cloudCoverage) { u.cloudCoverage.value = 0.42; u.cloudDensity.value = 0.5; u.cloudScale.value = 0.00025; }
     return sky;
   };
-  const sky = mkSky(20000); scene.add(sky); scene.userData.sky = sky;
+  const sky = mkSky(20000, quality.level === 'low' ? 2 : 3); scene.add(sky); scene.userData.sky = sky;
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene(); envScene.add(mkSky(1000));
+  const envScene = new THREE.Scene(); const probeSky = mkSky(1000, 2); envScene.add(probeSky);
   scene.environment = pmrem.fromScene(envScene, 0.02).texture;
-  scene.environmentIntensity = 0.16;    // sky fill: shade stays shade (was washing every shadow out)
-  const hemi = new THREE.HemisphereLight(0xbfd6ff, 0x3a3626, 0.09);
+  probeSky.geometry.dispose(); probeSky.material.dispose(); pmrem.dispose();
+  scene.environmentIntensity = 0.23;
+  const hemi = new THREE.HemisphereLight(0xd8e6ff, 0x807661, 0.16);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffe2c0, 3.1);
+  const sun = new THREE.DirectionalLight(0xffecd6, 2.65);
   sun.position.copy(sunDir).multiplyScalar(200);
   sun.castShadow = true;
   // one wide shadow map over the scenery in front of the camera (trees, stands, hills), snapped to texels each frame
@@ -1205,6 +1210,6 @@ export function buildSkyAndLights(scene, renderer, quality, night = false) {
   sun.shadow.bias = -0.0003; sun.shadow.normalBias = quality.level === 'low' ? 0.05 : 0.08;
   sun.userData.ext = ext;
   scene.add(sun); scene.add(sun.target);
-  scene.fog = new THREE.FogExp2(0x93a6ba, 0.00048);
+  scene.fog = new THREE.FogExp2(0xa7b8c9, 0.00051);
   return { sun, sunDir };
 }
