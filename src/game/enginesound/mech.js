@@ -154,7 +154,10 @@ export function mechWorkletMain() {
       const allNodes = [...P.topo.nodes, ...(it ? it.nodes.map((n) => ({ ...n, intake: true, t: n.t === 'valve' ? 'ivalve' : n.t,
         at: n.at && ipre(n.at), ports: n.ports && n.ports.map(ipre) })) : [])];
       this.plist = Object.values(this.pipes);
-      const pe = ([id, end]) => ({ p: this.pipes[id], end, A: this.pipes[id].A });
+      const pe = ([id, end]) => {
+        const p = this.pipes[id];
+        return { p, end, A: p.A, out: end === 'a' ? p.f : p.b };
+      };
       this.compressorInlet = null;
       this.isgPlenum = null;
       this.nodes = allNodes.map((n) => {
@@ -172,6 +175,13 @@ export function mechWorkletMain() {
       this.iopens = this.nodes.filter((n) => n.t === 'open' && n.intake);
       this.ivalves = this.nodes.filter((n) => n.t === 'ivalve');
       this.turbines = this.nodes.filter((n) => n.t === 'turbine');
+      // Freeze routing, not gas state. Each pipe end has exactly one writer.
+      // All incoming waves are latched before scatter, so node types can be
+      // dispatched in groups without changing the sample or feedback order.
+      this.scatterValves = [...this.valves, ...this.ivalves];
+      this.junctions = this.nodes.filter((n) => n.t === 'junc');
+      this.closedEnds = this.nodes.filter((n) => n.t === 'closed');
+      this.openEnds = [...this.opens, ...this.iopens];
       this.dynPipes = this.plist.filter((pp) => pp.dyn); this.thrPipes = this.dynPipes.filter((pp) => pp.dyn === 'thr'); for (const pp of this.thrPipes) pp.tz = { i1: 0, i2: 0 };
       this.J = P.J ?? (0.05 + 0.06 * (this.Vd * N / (P.rotary ? 2 : 1)) * 1e3);   // crank + flywheel + clutch inertia [kg m^2] (estimate from displacement)
       this.dw = 0; this.Tld = 0; this.Wt = 0; this.inFlowLast = 0;
@@ -518,7 +528,6 @@ export function mechWorkletMain() {
         g.m -= dm; floorGas(g);
       }
       // ---- 3. scatter at every node, write the outgoing waves
-      const send = (pe, x) => { if (pe.end === 'a') pe.p.f.write(x); else pe.p.b.write(x); };
       const pin = (pe) => pe.end === 'a' ? pe.p.inA : pe.p.inB;
       let activeVoices = 0;
       for (const v of this.voices) {                                     // afterfire: pressure N-wave where the mixture lights
@@ -531,40 +540,46 @@ export function mechWorkletMain() {
       // wheel. Scatter through the existing inlet duct, airbox and snorkel;
       // the charge-side wheel duct provides a separate, lossy return path.
       if (tc && this.compressorInlet && !this.inletProbe) this.compressorInlet.inj += tc.surgePa || 0;
-      for (const n of this.nodes) {
-        if (n.t === 'valve' || n.t === 'ivalve') {
-          send(n.port, n.p - n.pin + n.inj);
-        } else if (n.t === 'junc') {
-          let sA = 0, sP = 0; for (const pe of n.ports) { const A = pe.p.A; sA += A; sP += A * pin(pe); }
-          const pJ = 2 * sP / sA + n.inj * 2 / n.ports.length;
-          if (n === this.isgPlenum) this.isgPressure = pJ;
-          for (const pe of n.ports) send(pe, pJ - pin(pe));
-        } else if (n.t === 'turbine') {
-          // radial turbine = volute volume + nozzle orifice (wastegate in parallel), solved implicitly with the pipes:
-          //   dpv/dt = (gamma p / Vv) (sum q_in - q_out),  q_in = sum (2 p_in - pv)/Z_up,  orifice  pv - p_down = rho q|q| / (2 Aeff^2)
-          const Tu = this.T.p, rU = pBack / (R * Tu), cU = Math.sqrt(1.4 * R * Tu), Td = this.T[n.down.p.zone], rD = pBack / (R * Td), cD = Math.sqrt(1.4 * R * Td);
-          const gt = n.gate === 'egcv' ? 0.08 + 0.92 * this.egcv : 1;
-          const Aeff = 0.7 * (n.At * gt + n.Awg * (tc ? tc.wg : 0)), a = 0.5 * rU / (Aeff * Aeff), Zd = rD * cD / n.down.p.A, pd2 = 2 * pin(n.down);
-          let Y = 0, S = 0; for (const pe of n.ups) { const y = pe.p.A / (rU * cU); Y += y; S += 2 * pin(pe) * y; }
-          const K = 1.4 * pBack / n.Vv * dt;
-          // Eliminate the volute pressure: pv = (pv_old + K*S - K*q) / (1 + K*Y).
-          // Inserting it in pv - 2*p_in = Zd*q + a*q*abs(q) gives a signed
-          // quadratic for q. Its rationalized root avoids cancellation near zero
-          // and replaces an iterative solve at every audio sample and every scroll.
-          const D = 1 + K * Y, drive = (n.pv + K * S) / D;
-          const B = Zd + K / D, C = drive - pd2;
-          n.q = 2 * C / (B + Math.sqrt(B * B + 4 * a * Math.abs(C)));
-          n.pv = drive - K * n.q / D;
-          for (const pe of n.ups) send(pe, n.pv - pin(pe));
-          send(n.down, pd2 + Zd * n.q - pin(n.down) + n.inj);
-        } else if (n.t === 'closed') {
-          send(n.port, pin(n.port) + n.inj);   // rigid end (side-branch resonator)
-        } else if (n.t === 'open') {
-          const pe = n.port, x = pin(pe);
-          n.lr += (x - n.lr) * n.openK;
-          const out = -0.97 * n.lr + n.inj; send(pe, out);
-          n.u = (x - out) / n.openZ;                                          // volume velocity leaving the tailpipe
-        }
+      for (const n of this.scatterValves) {
+        n.port.out.write(n.p - n.pin + n.inj);
+        n.inj = 0;
+      }
+      for (const n of this.junctions) {
+        let sA = 0, sP = 0; for (const pe of n.ports) { const A = pe.p.A; sA += A; sP += A * pin(pe); }
+        const pJ = 2 * sP / sA + n.inj * 2 / n.ports.length;
+        if (n === this.isgPlenum) this.isgPressure = pJ;
+        for (const pe of n.ports) pe.out.write(pJ - pin(pe));
+        n.inj = 0;
+      }
+      for (const n of this.turbines) {
+        // radial turbine = volute volume + nozzle orifice (wastegate in parallel), solved implicitly with the pipes:
+        //   dpv/dt = (gamma p / Vv) (sum q_in - q_out),  q_in = sum (2 p_in - pv)/Z_up,  orifice  pv - p_down = rho q|q| / (2 Aeff^2)
+        const Tu = this.T.p, rU = pBack / (R * Tu), cU = Math.sqrt(1.4 * R * Tu), Td = this.T[n.down.p.zone], rD = pBack / (R * Td), cD = Math.sqrt(1.4 * R * Td);
+        const gt = n.gate === 'egcv' ? 0.08 + 0.92 * this.egcv : 1;
+        const Aeff = 0.7 * (n.At * gt + n.Awg * (tc ? tc.wg : 0)), a = 0.5 * rU / (Aeff * Aeff), Zd = rD * cD / n.down.p.A, pd2 = 2 * pin(n.down);
+        let Y = 0, S = 0; for (const pe of n.ups) { const y = pe.p.A / (rU * cU); Y += y; S += 2 * pin(pe) * y; }
+        const K = 1.4 * pBack / n.Vv * dt;
+        // Eliminate the volute pressure: pv = (pv_old + K*S - K*q) / (1 + K*Y).
+        // Inserting it in pv - 2*p_in = Zd*q + a*q*abs(q) gives a signed
+        // quadratic for q. Its rationalized root avoids cancellation near zero
+        // and replaces an iterative solve at every audio sample and every scroll.
+        const D = 1 + K * Y, drive = (n.pv + K * S) / D;
+        const B = Zd + K / D, C = drive - pd2;
+        n.q = 2 * C / (B + Math.sqrt(B * B + 4 * a * Math.abs(C)));
+        n.pv = drive - K * n.q / D;
+        for (const pe of n.ups) pe.out.write(n.pv - pin(pe));
+        n.down.out.write(pd2 + Zd * n.q - pin(n.down) + n.inj);
+        n.inj = 0;
+      }
+      for (const n of this.closedEnds) {
+        n.port.out.write(pin(n.port) + n.inj);   // rigid end (side-branch resonator)
+        n.inj = 0;
+      }
+      for (const n of this.openEnds) {
+        const pe = n.port, x = pin(pe);
+        n.lr += (x - n.lr) * n.openK;
+        const out = -0.97 * n.lr + n.inj; pe.out.write(out);
+        n.u = (x - out) / n.openZ;                                          // volume velocity leaving the tailpipe
         n.inj = 0;
       }
       // ---- 4. radiation: each tailpipe is a monopole p ~ dU/dt, plus jet turbulence ~ U^2
