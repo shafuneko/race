@@ -3,7 +3,7 @@ import { ENGINE_SOUNDS, DEFAULT_ENGINE_SOUND } from './enginesound/presets.js';
 import { EXHAUST_IRS } from './enginesound/irs.js';
 import { mechWorkletMain } from './enginesound/mech.js';
 import { MECH } from './enginesound/mechpresets.js';
-import { connectTvPropagation, makeTvReplayClockGuard } from './enginesound/tv-propagation.js';
+import { connectTvPropagation, makeTvReplayClockGuard, tvPathCapGain } from './enginesound/tv-propagation.js';
 import { cabinTransfer, connectCabinTransfer, mechanismCabinListener } from './enginesound/cabin.js';
 // Procedural car audio (WebAudio): engine (firing-order harmonics + load-dependent distortion),
 // intake, tire squeal, road/curb rumble, surface crunch, wind, impacts, gear shifts.
@@ -82,7 +82,7 @@ export class CarAudio {
     const W = this._wd; if (!W || t < W.next) return; W.next = t + 0.5;
     const raw = this._level(W.raw), post = this._level(W.post);
     const bad = W.err || raw < 0 || post < 0;
-    const expectedPropagationSilence = this.tvPath?.isPriming() === true;
+    const expectedPropagationSilence = this.tvPath?.isExpectedQuiet() === true;
     W.quiet = raw < 1e-5 || (!expectedPropagationSilence && post < 1e-6) ? W.quiet + 1 : 0;
     if (bad || W.quiet >= 3) {
       W.rebuilds++; console.warn('engine audio watchdog: rebuilding', { raw, post, err: W.err, n: W.rebuilds });
@@ -337,7 +337,8 @@ export class CarAudio {
   _tvMode(observation, t) {
     if (observation && !this.tvPath) {
       this.engineRadiation.disconnect(this.camLP);
-      this.tvPath = connectTvPropagation(this.ctx,this.engineRadiation,this.camLP);
+      this.tvPath = connectTvPropagation(this.ctx,this.engineRadiation,this.camLP,
+        {output:this.master,watch:this._wd.post});
     }
     if (!this.tvPath) return;
     if (observation) {
@@ -395,7 +396,7 @@ export class CarAudio {
         this.cabin.gain.setTargetAtTime(onb ? 5 : 0, t, 0.15);
       }
       this.camLP.frequency.setTargetAtTime(Math.max(1800, 18000 / (1 + dist / 45)), t, 0.1);
-      this.simGain.gain.setTargetAtTime((tv ? L.tvGain ?? 1 : 1) / (1 + dist / 14), t, 0.08);
+      this.simGain.gain.setTargetAtTime((tv ? tvPathCapGain(tv.delay) : 1) / (1 + dist / 14), t, 0.08);
     }
     const f = rpm / 120; // half-order Hz
     const load = fin(car.engineT / 200, 0, 1, 0);

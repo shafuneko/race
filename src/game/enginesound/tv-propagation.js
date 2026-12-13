@@ -2,6 +2,14 @@
 // the recorded centre path. No body directivity or moving-mic effects.
 const C = 343;
 export const TV_DELAY_LIMIT = 1.0;
+export const tvPathCapGain = d => Math.max(0, Math.min(1, (TV_DELAY_LIMIT - d) / .1));
+
+export function tvRetardedTransfer(delay) {
+  const metres = C * delay;
+  // Keep the game's existing receiver law; just use the length of this
+  // arriving ray instead of the source's simultaneous visual position.
+  return {gain: tvPathCapGain(delay) / (1 + metres/14), cut: Math.max(1800, 18000 / (1 + metres/45))};
+}
 
 export function recordedSourceDelay(frames, hz, t, listener) {
   const last = Math.floor((frames?.length || 0) / 8) - 1;
@@ -55,7 +63,7 @@ const FADE = 0.035;
 // Start in the direct mode. On a new timeline mute the previous scene,
 // then play only once the new timeline's sound can arrive. On camera cuts
 // reposition the silent tap: never pitch-sweep across unlike fixed points.
-export function connectTvPropagation(ctx, input, output) {
+export function connectTvPropagation(ctx, input, output, receiver = null) {
   const gainControl = (p, v) => ({p, from:v, to:v, start:0, end:0});
   const direct = ctx.createGain();
   const directControl = gainControl(direct.gain,1);
@@ -64,8 +72,19 @@ export function connectTvPropagation(ctx, input, output) {
     const delay = ctx.createDelay(TV_DELAY_LIMIT);
     const gain = ctx.createGain();
     gain.gain.value = 0;
-    input.connect(delay).connect(gain).connect(output);
-    return {node: delay, out: gain, delay: delay.delayTime, control:gainControl(gain.gain,0)};
+    const tap = {node: delay, out: gain, delay: delay.delayTime, control:gainControl(gain.gain,0), levelTarget:1};
+    input.connect(delay);
+    if (receiver) {
+      // Each delayed signal reaches its own camera. Do not apply the
+      // incoming camera's filter/distance to the outgoing crossfade lane.
+      const lp = ctx.createBiquadFilter(), level = ctx.createGain();
+      lp.type='lowpass'; lp.frequency.value=18000; lp.Q.value=.5;
+      delay.connect(lp).connect(level).connect(gain);
+      gain.connect(receiver.output);
+      if (receiver.watch) gain.connect(receiver.watch);
+      tap.lp=lp.frequency;tap.level=level.gain;
+    } else delay.connect(gain).connect(output);
+    return tap;
   });
   let active = -1, selectedAt = ctx.currentTime, last = 0, detachedAfter = Infinity;
   let priming = null, queuedCut = false;
@@ -84,6 +103,22 @@ export function connectTvPropagation(ctx, input, output) {
     fade(directControl, next === -1 ? 1 : 0, t);
     for (let j=0;j<2;j++) fade(taps[j].control, j === next ? 1 : 0, t);
     active = next; selectedAt = t;
+  };
+  const moveTap = (tap,d,t,snap) => {
+    const set = (p,value) => {
+      if (snap) {
+        p.cancelScheduledValues(t);p.setValueAtTime(value,t);
+      } else p.setTargetAtTime(value,t,.025);
+    };
+    set(tap.delay,d);
+    if (tap.level) {
+      const transfer = tvRetardedTransfer(d);
+      // All three controls follow the same geometry and slew. For a cut,
+      // they are initialized together only while this lane is silent.
+      set(tap.lp,transfer.cut);
+      set(tap.level,transfer.gain);
+      tap.levelTarget=transfer.gain;
+    }
   };
   function apply(observation, t = ctx.currentTime) {
     if (!observation || !Number.isFinite(observation.delay)) {
@@ -107,8 +142,7 @@ export function connectTvPropagation(ctx, input, output) {
       // taps audible. On re-prime retire both gains before moving either
       // read head, otherwise a legal camera change jumps the waveform.
       if (age < FADE) return;
-      const p=taps[priming.next].delay;
-      p.cancelScheduledValues(t); p.setValueAtTime(d,t);
+      moveTap(taps[priming.next],d,t,true);
       if (age >= Math.max(FADE,d)+.012) {
         select(priming.next,t); priming=null;
       }
@@ -116,12 +150,12 @@ export function connectTvPropagation(ctx, input, output) {
       // A second editor cut during a fade waits for the silent tap; the
       // previously selected camera remains audible for those few ms.
       if (t >= selectedAt+FADE) {
-        const next=1-active, p=taps[next].delay;
-        p.cancelScheduledValues(t); p.setValueAtTime(d,t);
+        const next=1-active;
+        moveTap(taps[next],d,t,true);
         select(next,t); queuedCut=false;
       } else queuedCut=true;
     } else {
-      taps[active].delay.setTargetAtTime(d,t,.025);
+      moveTap(taps[active],d,t,false);
     }
     last=d;
   }
@@ -129,5 +163,6 @@ export function connectTvPropagation(ctx, input, output) {
     input.disconnect(direct); direct.disconnect();
     for (const {node,out} of taps) { input.disconnect(node); node.disconnect(); out.disconnect(); }
   }
-  return {apply, disconnect, isPriming: () => !!priming, canDisconnect: (t) => t >= detachedAfter};
+  return {apply, disconnect, isPriming: () => !!priming, canDisconnect: (t) => t >= detachedAfter,
+    isExpectedQuiet: () => !!priming || (active >= 0 && taps[active].levelTarget < .001)};
 }

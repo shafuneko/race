@@ -29,9 +29,16 @@ delay graph. The modeled path fades beyond roughly 309 m and is silent
 at 343 m travel distance rather than truncating audible Doppler at an
 arbitrary maximum delay. For scale, the existing distance gain at a
 current camera distance of 309 m is already about −27 dB, before the
-extra fade and original absorption filter. The inherited gain and
-low-pass still use the current vehicle-center distance, not the retarded
-distance; this patch corrects travel timing only. The existing ambience/reverb
+extra fade and original absorption filter. Each delayed tap now uses
+the same ray's distance, `d × 343`, for the existing receiver gain
+`1/(1 + metres/14)` and low-pass cutoff `max(1800,18000/(1 + metres/45))`.
+A stationary source keeps the same transfer; during a camera cut, the
+outgoing tap keeps its own distance and filter until silent. The new tap
+initializes its delay and transfer together while muted. During continuous
+motion they follow the same 25 ms target time constant, not the former
+separate 80/100 ms smoothing of the current center distance. The direct
+bridge still has its previous receiver so entering/leaving TV does not
+replace the other camera modes' sound. The existing ambience/reverb
 tails are not a part of this new direct delay. The browser audio-context
 suspension freezes the audio clock in the same scene; Escape in-game
 instead stops replay, detaches the TV graph and goes to the pause menu.
@@ -81,3 +88,25 @@ read head. Native tests at both rates reproduced the earlier discontinuity
 (peak one-sample step 0.154 with a ±0.2 test tone); the guarded schedule
 reduced the worst step to 0.024 with new history still playing at the same
 level after refill.
+
+The retarded ray is still a single stereo source anchored to the vehicle
+center. Distance-loss and cutoff numbers are the game's existing estimates,
+not measured atmospheric absorption, vehicle directivity, or a moving
+monopole amplitude/Jacobian correction. This patch reuses the delay solver's
+result and does not rerun the trajectory search, change engine RPM,
+pan/orient the source, or alter replay time, Classic, or other cars' voices.
+Example: at 65 m simultaneous range and ±80 m/s radial speed, the arriving
+ray is about 84.8 m on approach or 52.7 m on recession, before smoothing.
+These ranges shift the existing gain by −1.94/+1.47 dB and the existing
+cutoff by −1,122/+926 Hz, respectively.
+
+Controlled Chromium stereo renders (44.1 and 48 kHz) matched the previous
+stationary receiver exactly in the settled PCM window. On ±80 m/s radial
+motion, the 500 Hz carrier retained its 652/405.4 Hz Doppler peaks. At the
+fixture's sampled approach the two tones dropped 1.76/4.82–4.87 dB vs the
+old receiver; on recession they rose 1.20/1.87–1.88 dB. A cut between the
+0.125 s and 0.60 s paths preserved both outgoing and incoming levels in
+the stereo crossfade. Re-prime and capped path tests measured exact silence
+in their expected intervals. A bundled game replay continued to send the
+recorded 3,200 RPM and released the optional path in Chase, Onboard, and
+ordinary Bumper driving.

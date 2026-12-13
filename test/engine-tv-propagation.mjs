@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {connectTvPropagation,makeTvReplayClockGuard,recordedSourceDelay} from '../src/game/enginesound/tv-propagation.js';
+import {connectTvPropagation,makeTvReplayClockGuard,recordedSourceDelay,tvRetardedTransfer} from '../src/game/enginesound/tv-propagation.js';
 function makePath(fn, hz=30) {
   const g=new Float32Array(8*hz*7);
   for(let i=0;i<g.length/8;i++)g.set(fn(i/hz),i*8);
@@ -81,3 +81,34 @@ route.apply({delay:.28},1.35);
 assert.deepEqual(delays[0].writes.at(-1),{value:.28,t:1.35},'refill uses current camera');
 assert.equal(route.isPriming(),false);
 console.log('PASS reset pauses camera retarget until both gains are silent');
+
+for(const r of [0,5,20,65,120,270,300]){
+  const transfer=tvRetardedTransfer(r/343);
+  assert.ok(Math.abs(transfer.gain - 1/(1+r/14)) < 1e-12);
+  assert.ok(Math.abs(transfer.cut - Math.max(1800,18000/(1+r/45))) < 1e-8);
+}
+assert.equal(tvRetardedTransfer(1).gain,0);
+assert.ok(tvRetardedTransfer(.95).gain < tvRetardedTransfer(.9).gain);
+assert.ok(tvRetardedTransfer(65/263).gain < tvRetardedTransfer(65/343).gain);
+assert.ok(tvRetardedTransfer(65/423).gain > tvRetardedTransfer(65/343).gain);
+
+const frequencies=[];
+const optionalGains=[];
+const isolatedCtx={...ctx,
+  createBiquadFilter(){const frequency=new Param();frequencies.push(frequency);return {...node(),frequency,Q:{}};},
+  createGain(){const gain=new Param();optionalGains.push(gain);return {...node(),gain};},
+};
+const cutRoute=connectTvPropagation(isolatedCtx,node(),node(),{output:node(),watch:node()});
+for(let j=0;j<60;j++)cutRoute.apply({delay:.125},j/60);
+const near=tvRetardedTransfer(.125),far=tvRetardedTransfer(.60);
+assert.equal(frequencies[0].writes.at(-1).value,near.cut);
+assert.equal(optionalGains[2].writes.at(-1).value,near.gain);
+const n=freq=>freq.writes.length;
+const oldCounts=[n(frequencies[0]),n(optionalGains[2])];
+cutRoute.apply({delay:.6,cut:true},1);
+assert.deepEqual([n(frequencies[0]),n(optionalGains[2])],oldCounts,'outgoing camera keeps its own distance');
+assert.equal(frequencies[1].writes.at(-1).value,far.cut);
+assert.equal(optionalGains[4].writes.at(-1).value,far.gain);
+cutRoute.apply({delay:1},1.1);
+assert.equal(cutRoute.isExpectedQuiet(),true,'cap may intentionally mute the engine');
+console.log('PASS retarded range stationary identity, bounded cap and independent camera gains/LP');
