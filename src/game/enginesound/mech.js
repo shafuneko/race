@@ -155,7 +155,7 @@ export function mechWorkletMain() {
         const C = P.comp, cA = Math.sqrt(1.4 * R * 330), Ac = Math.PI * C.d * C.d / 4;
         this.wH = cA * Math.sqrt(Ac / (C.V * C.L)); this.B0 = C.Utip / (2 * this.wH * C.L);
       } else { this.wH = TAU * (P.helmholtz ?? 11); this.B0 = P.greitzerB ?? 1.5; }
-      this.tc = P.turbo ? { phi: 0.3, psi: 0.3, U: 0.3, bov: 0, wg: 0, wh: 0, charge: 0, surgeAir: 0, reliefAir: 0, nzBP: new Biquad('bp', 3200, 0.6, sr), bovBP: new Biquad('bp', 2600, 0.5, sr), revLP: 0, rev: 0 } : null;
+      this.tc = P.turbo ? { phi: 0.3, psi: 0.3, U: 0.3, bov: 0, wg: 0, wh: 0, charge: 0, surgeAir: 0, reliefAir: 0, nzBP: new Biquad('bp', 3200, 0.6, sr), bovBP: new Biquad('bp', 2600, 0.5, sr), surgeBP: new Biquad('bp', 1250, 0.54, sr), revLP: 0, revAir: 0, revAtk: 1 - Math.exp(-1 / (0.0035 * sr)), revRel: 1 - Math.exp(-1 / (0.011 * sr)) } : null;
       this.cTick = 0; this.lg = 1; this.ms = 0.01; this.bad = 0;
       this.out = [0, 0]; this.dryOut = 0;
       this.updC(1);
@@ -464,12 +464,17 @@ export function mechWorkletMain() {
         const U = tc.U;
         // compressor: whine at wheel speed, flow rush ~ |flow|*U; surge = flow reversal through the wheel
         tc.wh += (2400 + 7200 * U) * (1 + 0.04 * tc.phi) / sr; tc.wh -= Math.floor(tc.wh);
-        const nz = tc.nzBP.run(rnd() * 2 - 1);
-        const rev = Math.max(0, -tc.phi); tc.revLP += (rev - tc.revLP) * 0.02;
+        const air = rnd() * 2 - 1;
+        const nz = tc.nzBP.run(air), reversingAir = tc.surgeBP.run(air);
+        const rev = Math.max(0, -tc.phi);
+        // The reverse-flow envelope follows compressor pressure cycles,
+        // but the escaping air does not start and stop at each zero crossing.
+        tc.revLP += (rev - tc.revLP) * tc.revAtk;
+        tc.revAir += (tc.revLP - tc.revAir) * (tc.revLP > tc.revAir ? tc.revAtk : tc.revRel);
         const t = clamp((tc.charge - 0.08) / 0.72, 0, 1), excited = t * t * (3 - 2 * t);
-        tc.surgeAir = tc.revLP * U * excited; // reversing flow at the compressor
+        tc.surgeAir = tc.revAir * U * excited; // reversing flow at the compressor
         tc.reliefAir = tc.bovFlow * excited;  // distinct pressure-relief outlet
-        dry += Math.sin(TAU * tc.wh) * 0.02 * U * U * Math.min(1, Math.abs(tc.phi) * 2) + nz * (0.25 * Math.abs(tc.phi) * U * U + 3.5 * tc.surgeAir);
+        dry += Math.sin(TAU * tc.wh) * 0.02 * U * U * Math.min(1, Math.abs(tc.phi) * 2) + nz * (0.25 * Math.max(0, tc.phi) * U * U) + reversingAir * (4.4 * tc.surgeAir);
         const bv = tc.bovBP.run(rnd() * 2 - 1) * tc.reliefAir;
         dry += bv * (P.ov && P.ov.bov === 'recirc' ? 0.25 : 1.6);
       }
