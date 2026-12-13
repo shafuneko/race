@@ -27,6 +27,29 @@ function constrained(kx,ky,rx,ry,b,cap){
   throw Error('material multiplier did not converge');
 }
 
+// Bound the whole free midpoint arc, not just its endpoints. With
+// w=1+b²t², the force is f0+t(A+tC)/w. Its deviation from the chord
+// is t(1-t)[b²(1+t)A-(1-b²t)C]/(w(1+b²)). If endpoint slack does
+// not cover that bound, test w²(|f|²-D(t)²) in the Bernstein basis.
+// The scalar test also handles an isotropic circular arc on the cap.
+function possibleExcursion(x,y,ax,ay,cx,cy,b2,D,end,slack){
+  const bound=2*b2*(Math.abs(ax)+Math.abs(ay))+Math.abs(cx)+Math.abs(cy);
+  if(slack>=bound)return false;
+  const dx=cx+b2*x,dy=cy+b2*y,d=end-D;
+  const c0=x*x+y*y-D*D;
+  const c1=2*(x*ax+y*ay-D*d);
+  const c2=ax*ax+ay*ay+2*(x*dx+y*dy)-d*d-2*b2*D*D;
+  const c3=2*(ax*dx+ay*dy)-4*b2*D*d;
+  const c4=dx*dx+dy*dy-2*b2*d*d-b2*b2*D*D;
+  const c5=-2*b2*b2*D*d;
+  // B_i=sum_{j<=i} c_j binom(i,j)/binom(6,j). The two endpoints
+  // have already been checked, so c6 is never needed here.
+  const peak=Math.max(c1/6,c1/3+c2/15,c1/2+c2/5+c3/20,
+    2*c1/3+2*c2/5+c3/5+c4/15,5*c1/6+2*c2/3+c3/2+c4/3+c5/6);
+  const scale=(D*D+end*end)*(1+b2)**2+ax*ax+ay*ay+dx*dx+dy*dy;
+  return c0+peak>64*Number.EPSILON*scale;
+}
+
 // Integrate an affine-strength visit. The ramp is continuous within
 // this visit. A prior instantaneous drop has already been resolved.
 function visit(p,x0,y0,sx,sy,D,T,cap,omega,depth){
@@ -52,7 +75,8 @@ function visit(p,x0,y0,sx,sy,D,T,cap,omega,depth){
   const r=Math.hypot(x0,y0);
   const normal=x0*kx*(sx+omega*v)+y0*ky*(sy-omega*u);
   const outward=T*normal-r*(cap-D);
-  if(Math.hypot(ex,ey)>cap){
+  const finalRadius=Math.hypot(ex,ey);
+  if(finalRadius>cap){
     // End of the elastic part, including unloading through a reversal.
     // At a yield point coming from a previous return, ignore only
     // relative roundoff in deciding on which side the arc starts.
@@ -79,6 +103,10 @@ function visit(p,x0,y0,sx,sy,D,T,cap,omega,depth){
     px=u+rx-x/kx+b*y/ky;
     py=v+ry-y/ky-b*x/kx;
     if((x0+x)*px+(y0+y)*py<0)return split();
+  }else if(b!==0){
+    const du=rx+b*v,dv=ry-b*u;
+    if(possibleExcursion(x0,y0,kx*du,ky*dv,b*kx*dv,-b*ky*du,b*b,D,cap,
+      (D-r)+(cap-finalRadius)))return split();
   }
   const fx=(x0+x)/2,fy=(y0+y)/2;
   return {x,y,ix:T*fx,iy:T*fy,couple:T*fx*fy*(1/kx-1/ky),plastic:fx*px+fy*py};

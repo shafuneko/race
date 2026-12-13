@@ -20,6 +20,7 @@ jobs:
       - name: Material spin, continuous unloading and actuator boundaries
         run: |
           node test/r6-material-objectivity.mjs
+          node test/r6-hidden-yield.mjs
           node test/r6-material-solution.mjs
           node test/r6-actuator-timeline.mjs
           node test/r6-resolution-drive.mjs '{"speed":25,"fixed":true,"alignExits":true,"T":0.032,"sw":0.01548}'
