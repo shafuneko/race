@@ -24,8 +24,13 @@ live browser bus. Diagnostics include gated BS.1770 integrated LUFS, true peak,
 frequency peaks and relative strength around the expected firing order in the
 3,600 rpm hold. For the comparison, use one fixed gain per segment to achieve
 a common target with at least 2 dB pre-encode peak margin; no compression or
-limiting changes the transient envelope. Every pair is Classic first, candidate
-Mechanism second, separated by 0.4 s; gaps between cars are 0.8 s.
+limiting changes the transient envelope. For a comparison against the original mechanical implementation, check out
+the baseline separately and run the same renderer script there (copy it under
+`tools/engine-audio-qa/` before use; its imports resolve against that checkout).
+Set `BASELINE_OUTPUT=/tmp/rr-audio-original` while mixing. Segment order then is
+Classic, original Mechanism, revised Mechanism for each car. Without
+`BASELINE_OUTPUT`, the order is Classic, revised Mechanism. Gaps within each car
+are 0.4 s; gaps between cars are 0.8 s.
 
 - 01: S15, 86, 720S, exterior.
 - 02: S15, cockpit.

@@ -26,8 +26,16 @@ def measure(x):
  cp=subprocess.run(['ffmpeg','-hide_banner','-f','f32le','-ar',str(sr),'-ac','2','-i','pipe:0','-af','loudnorm=print_format=json','-f','null','-'],input=x.astype('<f4').tobytes(),stderr=subprocess.PIPE,check=True)
  l=json.loads(re.search(r'\{[^{}]*\}',cp.stderr.decode(),re.S)[0]);return float(l['input_i']),float(l['input_tp'])
 mixes={}
-for v in meta['variants']:
- sig=np.fromfile(raw/(v['file']+'.f32'),'<f4').reshape((-1,v['nc'])); outside=v['view']=='outside'
+rows=[(raw,v) for v in meta['variants']]
+for folder in (Path(d) for d in os.getenv('BASELINE_OUTPUT','').split(os.pathsep) if d):
+ baseline=json.loads((folder/'metrics.json').read_text())
+ if baseline['sr']!=sr or baseline['duration']!=meta['duration'] or baseline['steady']!=meta['steady']:
+  raise ValueError('Original and revised render metadata differ')
+ for v in baseline['variants']:
+  if v['model']=='mech':
+   rows.append((folder,dict(v,model='base-mech')))
+for folder,v in rows:
+ sig=np.fromfile(folder/(v['file']+'.f32'),'<f4').reshape((-1,v['nc'])); outside=v['view']=='outside'
  mech=v['nc']==3; ex=sig[:,:2] if mech else np.repeat(sig[:,:1],2,axis=1)
  ex=signal.fftconvolve(ex,kernel[:,None],mode='full',axes=0)[:len(ex)]
  if 'transfer' in v:
@@ -47,22 +55,26 @@ for v in meta['variants']:
  peaks,_=signal.find_peaks(Y);v['strongestHz']=[round(float(f[j]),1) for j in sorted(peaks,key=lambda j:Y[j],reverse=True)[:5]]
  total=Y.sum();v['bassSharePct']=round(float(100*Y[f<180].sum()/total),1);v['highSharePct']=round(float(100*Y[f>3500].sum()/total),2)
  v['mixStereoDiffDb']=db(np.sqrt(np.mean((x[:,0]-x[:,1])**2))/max(eps,np.sqrt(np.mean(x*x))))
- mixes[v['file']]=(x,v)
+ k=f"{v['label']}-{v['model']}-{v['view']}"
+ if k in mixes:raise ValueError(f"Duplicate comparison render: {k}")
+ mixes[k]=(x,v)
 groups={
  '01-S15-86-720S-outside': [('S15','outside'),('GT86','outside'),('720S','outside')],
  '02-S15-cockpit': [('S15','cockpit')],
  '03-fictional-KAZE-V8-and-rotary': [('V8','outside'),('ROTARY','outside')],
 }
+models=['classic','base-mech','mech'] if os.getenv('BASELINE_OUTPUT') else ['classic','mech']
 for label,sets in groups.items():
- keys=[f'{car}-{m}-{view}' for car,view in sets for m in ['classic','mech']]
+ keys=[f'{car}-{m}-{view}' for car,view in sets for m in models]
  if any(k not in mixes for k in keys):continue
  lv=min([-20]+[v['lufs']-v['truePeakDbtp']-2 for _,v in [mixes[k] for k in keys]])
  arr=[]
  for i,k in enumerate(keys):
-  if i: arr.append(np.zeros((int((.4 if i%2 else .8)*sr),2)))
+  if i: arr.append(np.zeros((int((.4 if i%len(models) else .8)*sr),2)))
   x,v=mixes[k];gain=lv-v['lufs'];arr.append(x*10**(gain/20));v['listeningGainDb']=gain;v['listeningTargetLUFS']=lv
  x=np.vstack(arr)
  fn=out/(label+'.mp3')
- subprocess.run(['ffmpeg','-v','error','-y','-f','f32le','-ar',str(sr),'-ac','2','-i','pipe:0','-c:a','libmp3lame','-b:a','128k','-metadata','title='+label+' - each car classic then mechanism (game synthesis)',str(fn)],input=x.astype('<f4').tobytes(),check=True)
+ subprocess.run(['ffmpeg','-v','error','-y','-f','f32le','-ar',str(sr),'-ac','2','-i','pipe:0','-c:a','libmp3lame','-b:a','128k','-metadata','title='+label+' - each car '+ ' / '.join(models) + ' (game synthesis)',str(fn)],input=x.astype('<f4').tobytes(),check=True)
  print(fn,'target',round(lv,1),'LUFS')
+meta['variants']=[v for _,v in rows]
 (out/'engine-diagnostics.json').write_text(json.dumps(meta,indent=2))
