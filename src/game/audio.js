@@ -5,6 +5,7 @@ import { mechWorkletMain } from './enginesound/mech.js';
 import { MECH } from './enginesound/mechpresets.js';
 import { connectTvPropagation, makeTvReplayClockGuard, tvPathCapGain } from './enginesound/tv-propagation.js';
 import { makeRivalObservations } from './enginesound/rivals.js';
+import { engineAudioCut, makeReplayCutOutput } from './enginesound/replay-cut.js';
 import { cabinTransfer, connectCabinTransfer, mechanismCabinListener } from './enginesound/cabin.js';
 // Procedural car audio (WebAudio): engine (firing-order harmonics + load-dependent distortion),
 // intake, tire squeal, road/curb rumble, surface crunch, wind, impacts, gear shifts.
@@ -24,6 +25,7 @@ export class CarAudio {
   _buildSim(ctx) {
     {
       if (this.sim) {
+        this.replayCutOutput?.stop(ctx.currentTime);
         if (this.tvPath) { this.tvPath.disconnect(); this.tvPath = null; this.tvClock = null; }
         // Disconnection alone doesn't retire an active zero-input worklet.
         this.sim.port.postMessage({ type: 'stop' });
@@ -359,11 +361,15 @@ export class CarAudio {
     }
   }
 
+  stopReplayCut() {
+    if (this.ctx) this.replayCutOutput?.stop(this.ctx.currentTime);
+  }
+
   update(car, paused) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime, tc = 0.03;
     if (this.ctx.state !== 'running' && this.ctx.state !== 'closed' && !this._resuming) { this._resuming = true; this.ctx.resume().finally(() => { this._resuming = false; }); }
-    if (paused) { this._tvMode(null,t); if (this.simGain) this.simGain.gain.setTargetAtTime(0, t, 0.05); if (this.whGain) this.whGain.gain.setTargetAtTime(0, t, 0.05); this.eGain.gain.setTargetAtTime(0, t, 0.05); this.iGain.gain.setTargetAtTime(0, t, 0.05); this.sqGain.gain.setTargetAtTime(0, t, 0.05); this.rdGain.gain.setTargetAtTime(0, t, 0.05); this.wGain.gain.setTargetAtTime(0, t, 0.05); this.cbGain.gain.setTargetAtTime(0, t, 0.05); this.grGain.gain.setTargetAtTime(0, t, 0.05); for (const n of [this.whoGain, this.scGain, this.scrGain, this.refGain, this.tunGain]) if (n) n.gain.setTargetAtTime(0, t, 0.05); return; }
+    if (paused) { this.replayCutOutput?.stop(t); this._tvMode(null,t); if (this.simGain) this.simGain.gain.setTargetAtTime(0, t, 0.05); if (this.whGain) this.whGain.gain.setTargetAtTime(0, t, 0.05); this.eGain.gain.setTargetAtTime(0, t, 0.05); this.iGain.gain.setTargetAtTime(0, t, 0.05); this.sqGain.gain.setTargetAtTime(0, t, 0.05); this.rdGain.gain.setTargetAtTime(0, t, 0.05); this.wGain.gain.setTargetAtTime(0, t, 0.05); this.cbGain.gain.setTargetAtTime(0, t, 0.05); this.grGain.gain.setTargetAtTime(0, t, 0.05); for (const n of [this.whoGain, this.scGain, this.scrGain, this.refGain, this.tunGain]) if (n) n.gain.setTargetAtTime(0, t, 0.05); return; }
     const fin = (x, lo, hi, d = lo) => (x === x && isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d);
     const rpm = fin(car.rpm, 0, 19000, 900);
     if (this.sim) {
@@ -371,9 +377,11 @@ export class CarAudio {
       this._watchdog(t);
       const P = this.P;
       const load = fin((car.engineT || 0) / (this.peakT || 400), 0, 1, 0);
-      const cut = car.limiterCut || (car.shiftTimer > 0 && car.shiftTarget > car.gear) ? 1 : 0;
       P('load').setTargetAtTime(load, t, 0.012);
-      P('throttle').setTargetAtTime(fin(car.throttleEff, 0, 1, 0), t, 0.02); P('cut').setValueAtTime(cut, t);
+      P('throttle').setTargetAtTime(fin(car.throttleEff, 0, 1, 0), t, 0.02);
+      const cutParam=P('cut');
+      if (car.cutPlayback) this.replayCutOutput ||= makeReplayCutOutput();
+      if (!this.replayCutOutput?.apply(cutParam,car.cutPlayback,t)) cutParam.setValueAtTime(engineAudioCut(car),t);
       P('ext').setTargetAtTime(this.ext, t, 0.2);
       P('boost').setTargetAtTime(fin(car.boost, 0, 2, 0), t, 0.02);
       // listening position: chase (exterior), onboard (muffled exhaust, cabin boom, intake/turbo up),

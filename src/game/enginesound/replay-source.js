@@ -1,3 +1,5 @@
+import { captureCutTransition } from './replay-cut.js';
+
 // Optional v1 turbo source-control sidecar. The pose and four-column
 // legacy telemetry arrays keep their byte layouts, including on downgrade.
 const MAX_BOOST = 1.5; // gameplay proxy's own limit, not pressure in bar
@@ -34,6 +36,41 @@ export function replayBoostAt(history, i, mix, turbo, throttle) {
     ? a+(b-a)*mix : throttle; // explicitly retain the legacy replay proxy
 }
 
+// v1 cut lists alternate on/off, from an initial clear cut flag. They
+// use seconds on the existing lap/pose clock, not audio samples or gear IDs.
+export function checkReplayCuts(history, key, pose, x, hz) {
+  const n=frameCount(pose,x), events=history?.events;
+  if (!n || !(hz>0) || !key || history?.key!==key || !(events instanceof Float32Array) || !events.length) return null;
+  const end=(n-1)/hz;
+  if(events.length>Math.ceil(end*1000)+1) return null;
+  let prev=-1;
+  for (const t of events) {
+    if(!Number.isFinite(t) || t<0 || t<=prev || t>end) return null;
+    prev=t;
+  }
+  return history;
+}
+
+export function recordedReplayCuts(times, key, pose, x, hz) {
+  const n=frameCount(pose,x);
+  if (!n || !(hz>0) || !times?.length) return null;
+  const packed=[],end=(n-1)/hz;
+  for(let i=0;i<times.length;i++) {
+    const t=Math.fround(times[i]);
+    if(t>end) break; // existing replay loops at its final pose sample
+    captureCutTransition(packed,t,(i+1)&1);
+  }
+  return checkReplayCuts({key,events:new Float32Array(packed)},key,pose,x,hz);
+}
+
+export function readReplayCuts(sidecar, key, pose, x, hz, decode) {
+  const n=frameCount(pose,x), encoded=sidecar?.data;
+  if(!n || !(hz>0) || sidecar?.key!==key || typeof encoded!=='string' ||
+     encoded.length<8 || encoded.length>4*Math.ceil(4*(Math.ceil((n-1)*1000/hz)+1)/3)) return null;
+  try {return checkReplayCuts({key,events:decode(encoded)},key,pose,x,hz);}
+  catch {return null;}
+}
+
 function storeQuota(e) {
   return e?.name === 'QuotaExceededError' || e?.name === 'NS_ERROR_DOM_QUOTA_REACHED';
 }
@@ -47,11 +84,13 @@ export function writeReplayStore(storage, key, store, optionalBoostRecord) {
   // Camera/source personalization and the original lap bytes aren't
   // involved. On quota only, try the just-added optional audio sidecar
   // before older optional history, even on a later ordinary settings save.
+  const optionalFields=['xb1','xc1'];
+  const stamp=r=>Math.min(...optionalFields.map(k=>r[k] ? r[k].savedAt || 0 : Infinity));
   const optional=Object.entries(store.bests || {})
-    .filter(([,r])=>r && Object.prototype.hasOwnProperty.call(r,'xb1'));
+    .filter(([,r])=>r && optionalFields.some(k=>Object.prototype.hasOwnProperty.call(r,k)));
   optional.sort(([,a],[,b])=>{
     const incoming=Number(b===optionalBoostRecord)-Number(a===optionalBoostRecord);
-    return incoming || ((a.xb1?.savedAt || 0) - (b.xb1?.savedAt || 0));
+    return incoming || (stamp(a)-stamp(b));
   });
   if (!optional.length) throw error;
 
@@ -64,11 +103,12 @@ export function writeReplayStore(storage, key, store, optionalBoostRecord) {
     if (cap<=used) continue;
     for (;used<cap;used++) {
       const [id,r]=optional[used], copy={...r};
-      delete copy.xb1; staged[id]=copy;
+      for(const k of optionalFields) delete copy[k];
+      staged[id]=copy;
     }
     try {
       write(value);
-      for (let j=0;j<used;j++) delete optional[j][1].xb1;
+      for (let j=0;j<used;j++) for(const k of optionalFields) delete optional[j][1][k];
       return;
     } catch (e) {
       if (!storeQuota(e)) throw e;
