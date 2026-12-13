@@ -16,7 +16,7 @@ function canvasTex(w, h, draw, repeat = true) {
   t.anisotropy = 8;
   return t;
 }
-function rand(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function rand(seed) { let a = seed >>> 0; const next = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; next.skip = (n) => { a = (a + Math.imul(0x6d2b79f5, n)) >>> 0; }; return next; }
 
 
 // ---------- shared shader pieces: world-space value-noise fbm (breaks tiling, adds natural variation) ----------
@@ -80,12 +80,9 @@ function makeTextures(venue = 'KIRISHIMA RING') {
     for (let k = 0; k < 3; k++) { g.beginPath(); let x = R() * w; g.moveTo(x, 0); for (let y = 0; y <= h; y += 16) { x += (R() - 0.5) * 3; g.lineTo(x, y); } g.stroke(); }
   });
   asphalt.repeat.set(1, 1);
-  const noiseGray = canvasTex(256, 256, (g, w, h) => {
-    const id = g.createImageData(w, h); const d = id.data;
-    for (let i = 0; i < d.length; i += 4) { const n = 200 + (R() - 0.5) * 90; d[i] = d[i + 1] = d[i + 2] = n; d[i + 3] = 255; }
-    g.putImageData(id, 0, 0);
-    for (let k = 0; k < 400; k++) { g.fillStyle = `rgba(255,255,255,${R() * 0.15})`; g.fillRect(R() * w, R() * h, 2 + R() * 6, 1 + R() * 3); }
-  });
+  // Keep the exact seeded sequence after removing the unused noiseGray texture:
+  // one draw per pixel and five per printed speckle.
+  R.skip(256 * 256 + 400 * 5);
   const curb = canvasTex(64, 256, (g, w, h) => {
     g.fillStyle = '#d42020'; g.fillRect(0, 0, w, h / 2);
     g.fillStyle = '#f2f2f2'; g.fillRect(0, h / 2, w, h / 2);
@@ -178,7 +175,7 @@ function makeTextures(venue = 'KIRISHIMA RING') {
   const meanOf = (t) => { const c = t.image, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let a = 0; for (let i = 0; i < d.length; i += 4) a += d[i]; return a / (d.length / 4) / 255; };
   grassDet.userData.mean = meanOf(grassDet);
   asphalt.userData.meanLin = Math.pow(meanOf(asphalt), 2.2);
-  return { asphalt, noiseGray, curb, barrier, checker, asphaltN, asphaltR, blades, grassDet };
+  return { asphalt, curb, barrier, checker, asphaltN, asphaltR, blades, grassDet };
 }
 
 export const grassTime = { value: 0 };
