@@ -283,9 +283,12 @@ B.F6_NA = () => { const b = net(); b.headers([0.7, 0.74, 0.78, 0.7, 0.74, 0.78],
     mvalve: { rpm: 3500, thr: 0.7, minRpm: 2500 } }; };
 // 水平対向4 (FA20): OEM 4-2-1; equal lengths and cross-bank 360° pairs are model estimates
 B.F4_NA = () => { const b = net(); b.headers([0.62, 0.62, 0.62, 0.62], 0.04);
-  b.pipe('sA', 0.4, 0.05, 's'); b.pipe('sB', 0.4, 0.05, 's'); b.join(['h0', 'h1'], 'sA'); b.join(['h2', 'h3'], 'sB');
+  // Nominal gas bore from the stock comparator: 45 mm tube minus two
+  // 1.5 mm walls. This is not a measured local bend/collector section.
+  const secondaryBore = 0.042;
+  b.pipe('sA', 0.4, secondaryBore, 's'); b.pipe('sB', 0.4, secondaryBore, 's'); b.join(['h0', 'h1'], 'sA'); b.join(['h2', 'h3'], 'sB');
   b.pipe('c', 2.2, 0.057, 's'); b.join(['sA', 'sB'], 'c'); // The stock car has a single rear muffler and two lateral exits.
-  // Preserve the existing total outlet area and all upstream dimensions.
+  // Preserve the existing total rear outlet area and layout.
   b.muffler('M', 'c', 0, { ...R4, first: true, rzHz: drone(4), pans: [-0.6, 0.6], outletTd: (R4.td ?? 0.06) / Math.SQRT2 });
   return { ...P4('F4_NA'), topo: b.topo([[1], [2], [3], [4]]), itopo: intake(4, { rl: 0.32, rd: 0.04 }), intakeRad: IR_F, intakeLP: LP_F }; };
 // 水平対向4 (EJ20型): bank pairs (1&3 / 2&4, 180° apart) and banks of unequal length -> pulses reach the collector unevenly
