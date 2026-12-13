@@ -48,7 +48,7 @@ function hiDPI(can, w, h) {
 }
 
 export class HUD {
-  constructor(track) {
+  constructor(track, signal) {
     this.track = track;
     this.lapEl = $('lapTime'); this.bestEl = $('bestTime'); this.lastEl = $('lastTime');
     this.deltaEl = $('delta'); this.dBar = $('dBar');
@@ -65,7 +65,7 @@ export class HUD {
     this._sw = [0, 0]; this._gs = [0, 0]; this._rpmS = 0;
     this._dashKey = '';
     this._setupCanvases();
-    addEventListener('resize', () => this._setupCanvases());
+    addEventListener('resize', () => this._setupCanvases(), { signal });
     if (document.fonts) document.fonts.ready.then(() => { this._dashKey = ''; });
   }
 

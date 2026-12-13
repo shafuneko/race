@@ -1,23 +1,34 @@
 // Placeholder car visual (procedural coupe) + optional GLB body (e.g. Tripo export) via ?car=URL.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { fitCarGlass } from './car-glass.js';
 
 const LEN = 4.24, WID = 1.775;
 
 const gltfCache = new Map();
 function markShared(gltf) { gltf.scene.traverse((o) => { if (o.geometry) o.geometry.userData.shared = true; }); return gltf; }
-function loadGLTF(url) {
+function loadGLTF(url, signal) {
   if (!gltfCache.has(url)) {
     gltfCache.set(url, url.endsWith('.json')
       // GLB packed as base64 inside JSON (hosts that only serve web file types)
-      ? fetch(url).then((r) => r.json()).then((j) => {
+      ? fetch(url, { signal }).then((r) => { if (!r.ok) throw new Error('Asset HTTP ' + r.status); return r.json(); }).then((j) => {
         const bin = atob(j.glb); const u = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
         return new Promise((res, rej) => new GLTFLoader().parse(u.buffer, '', res, rej));
       }).then(markShared)
       : new Promise((res, rej) => new GLTFLoader().load(url, res, undefined, rej)).then(markShared));
+    // A cancelled or failed launch can be retried.
+    const request = gltfCache.get(url);
+    request.catch(() => { if (gltfCache.get(url) === request) gltfCache.delete(url); });
   }
   return gltfCache.get(url);
+}
+export function prepareCarModel(url, signal) {
+  return url ? loadGLTF(url, signal) : Promise.resolve();
+}
+export function resetCarViews() {
+  gltfCache.clear();
+  upgraded.clear();
 }
 // Tripo exports one baseColor texture with a flat matte PBR. We classify every texel by colour into
 // paint / glass / lamp / bright metal / dark trim / rubber and give each a physical response:
@@ -107,9 +118,29 @@ function carShader(mat, paintL) {
     sh.fragmentShader = 'uniform vec3 uTint; uniform float uTintOn; uniform float uPaintL;\n' + sh.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
         #ifdef USE_EMISSIVEMAP
-        { float pm = texture2D(emissiveMap, vEmissiveMapUv).b * uTintOn;
+        // The stock S15 atlas misclassifies a baked wing silhouette as trim.
+        // Shade this part of the deck as adjacent white paint before applying
+        // opponent tint. Bounds use the original 4096 px atlas at every LOD.
+        #ifdef S15_DECK
+          vec2 deckUV = vMapUv * 4096.0;
+          float deck = smoothstep(1885., 1897., deckUV.x) * (1. - smoothstep(2237., 2248., deckUV.x))
+                     * smoothstep(2100., 2139., deckUV.y) * (1. - smoothstep(2222., 2246., deckUV.y));
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.663, 0.673, 0.663), deck);
+        #else
+          const float deck = 0.;
+        #endif
+        { float pm = mix(texture2D(emissiveMap, vEmissiveMapUv).b, 1., deck) * uTintOn;
           float l = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
           diffuseColor.rgb = mix(diffuseColor.rgb, uTint * clamp(l / uPaintL, 0.22, 1.5), pm); }
+        #endif`)
+      .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        #ifdef S15_DECK
+          roughnessFactor = mix(roughnessFactor, 0.36, deck);
+          metalnessFactor = mix(metalnessFactor, 0.5, deck);
+        #endif`)
+      .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        #ifdef S15_DECK
+          material.clearcoat = mix(material.clearcoat, 1., deck);
         #endif`)
       .replace('#include <emissivemap_fragment>', `#ifdef USE_EMISSIVEMAP
         { float lm = texture2D(emissiveMap, vEmissiveMapUv).r; lm *= lm; totalEmissiveRadiance *= vec3(lm, lm * 0.021, lm * 0.021); }
@@ -120,6 +151,9 @@ function carShader(mat, paintL) {
         float coatM = texture2D(clearcoatMap, vClearcoatMapUv).r;
         float metM = texture2D(metalnessMap, vMetalnessMapUv).b;
         float pm = coatM * smoothstep(0.2, 0.45, metM);
+        #ifdef S15_DECK
+          pm = mix(pm, 1., deck);
+        #endif
         vec2 fu = vClearcoatMapUv * 9000.0; vec2 fc = floor(fu);
         float px = length(fwidth(fu));
         vec3 fl = vec3(fract(sin(dot(fc, vec2(12.9898, 78.233))) * 43758.5453), fract(sin(dot(fc, vec2(39.3468, 11.135))) * 24634.6345), fract(sin(dot(fc, vec2(73.156, 52.235))) * 14375.7151)) - 0.5;
@@ -289,11 +323,11 @@ export class CarView {
       this.setExhaust([new THREE.Vector3(0.45, -0.28, -2.18), new THREE.Vector3(-0.45, -0.28, -2.18)]);
     }
     this.flameT = 0;
-    if (opts.glb) { this.placeholder.visible = false; for (const v of this.wheels) v.steer.visible = false; if (this.blobRoot) this.blobRoot.visible = false; this.loadGLB(opts.glb); }
+    if (opts.glb) { this.placeholder.visible = false; for (const v of this.wheels) v.steer.visible = false; if (this.blobRoot) this.blobRoot.visible = false; this.ready = this.loadGLB(opts.glb); }
   }
 
   loadGLB(url) {
-    loadGLTF(url).then((gltf) => {
+    return loadGLTF(url).then((gltf) => {
       if (this.disposed) return;
       const sp = this.car.spec;
       const scene = gltf.scene.clone(true);
@@ -320,11 +354,15 @@ export class CarView {
       const a = sp.wheelbase * (1 - sp.frontWeight);
       const ride = sp.rideOffset ? sp.rideOffset[0] : 0;
       const yWheel = sp.hardpointY - this.car.sStatic - ride;
+      if (!this.ghost) fitCarGlass(byName.body, url);
       const holder = new THREE.Group();
       holder.scale.setScalar(s);
       holder.position.set(0, yWheel - s * yc, a - s * zF);
       prep(byName.body, true); holder.add(byName.body);
-      if (!this.ghost) this.tailMat = byName.body.material;
+      if (!this.ghost) {
+        this.tailMat = byName.body.material;
+        if (url === './s15.json' && this.tailMat.userData.carShader) this.tailMat.defines.S15_DECK = 1;
+      }
       this.body.add(holder);
       this.placeholder.visible = false;
       const names = ['FL', 'FR', 'RL', 'RR'];
@@ -345,7 +383,7 @@ export class CarView {
       const tips = (gltf.asset.extras && gltf.asset.extras.exhaust) || [[0.134, 0.0625, -0.49], [0.113, 0.0625, -0.49], [-0.113, 0.0625, -0.49], [-0.134, 0.0625, -0.49]];
       const toBody = (t) => new THREE.Vector3(t[0] * s, holder.position.y + t[1] * s, holder.position.z + t[2] * s - 0.04);
       this.setExhaust(tips.map(toBody));
-    }).then(() => { for (const v of this.wheels) v.steer.visible = true; if (this.blobRoot) this.blobRoot.visible = true; this.onReady && this.onReady(); }).catch((e) => { console.warn('GLB load failed', e); this.placeholder.visible = true; if (this.blobRoot) this.blobRoot.visible = true; for (const v of this.wheels) v.steer.visible = true; this.onReady && this.onReady(); });
+    }).then(() => { if (this.disposed) return; for (const v of this.wheels) v.steer.visible = true; if (this.blobRoot) this.blobRoot.visible = true; this.onReady && this.onReady(); }).catch((e) => { if (this.disposed) return; console.warn('GLB load failed', e); this.placeholder.visible = true; if (this.blobRoot) this.blobRoot.visible = true; for (const v of this.wheels) v.steer.visible = true; this.onReady && this.onReady(); });
   }
 
   // free this car's own GPU objects (model geometry and the shared textures stay cached)

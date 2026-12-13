@@ -1,7 +1,8 @@
 // Course ground check (no three.js): a bumpy ground grid laid over each circuit must end up under the
 // road / curb / runoff ribbons after sinkUnderBand, and a flattened prop footprint must sit on it.
+import assert from 'node:assert/strict';
 import { LAYOUTS, Track } from '../src/sim/track.js';
-import { gridOf, sinkUnderBand, footprint, flatten } from '../src/game/ground.js';
+import { gridOf, sinkUnderBand, footprint, flatten, fitPaddock } from '../src/game/ground.js';
 
 let fail = 0;
 const ids = Object.keys(LAYOUTS).filter((id) => !['highway', 'touge'].includes(LAYOUTS[id].theme));
@@ -41,3 +42,31 @@ for (const id of ids) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${id.padEnd(10)} ground vs ribbon max ${worst.toFixed(2)} m, prop footprint ${(g.hi - f.lo).toFixed(2)} m`);
 }
 if (fail) { console.error(`${fail} course(s) failed`); process.exit(1); }
+
+// A rotated grandstand and neighbouring pit start on a hillside, with a narrow hollow
+// beneath the seats. All grading must finish before footings are measured.
+for (const cell of [12, 18]) {
+  const n = 16, arr = new Float32Array((n + 1) ** 2 * 3);
+  for (let j = 0, k = 0; j <= n; j++) for (let i = 0; i <= n; i++, k += 3) {
+    arr[k] = (i - 8) * cell;
+    arr[k + 1] = i === 7 && j === 9 ? -8 : 0.075 * arr[k] + 3;
+    arr[k + 2] = (j - 8) * cell;
+  }
+  const grid = gridOf(arr, n, n), before = arr.slice();
+  const pads = [
+    { x: 0, z: 0, yaw: Math.PI / 4, width: 56.2, depth: 15, y: 1 },
+    { x: 33, z: -33, yaw: Math.PI / 4, width: 34.2, depth: 16.2, y: -1 },
+  ];
+  const bottom = fitPaddock(grid, pads);
+  assert.ok(bottom[0] < -8, 'footing must reach below the hollow');
+  for (let k = 1; k < arr.length; k += 3) assert.ok(arr[k] <= before[k], 'never raise terrain into a road');
+  pads.forEach((p, i) => {
+    const c = Math.cos(p.yaw), s = Math.sin(p.yaw);
+    for (let u = -50; u <= 50; u++) for (let v = -16; v <= 16; v++) {
+      const a = p.width * u / 100, b = p.depth * v / 32;
+      const y = grid.at(p.x + a * c + b * s, p.z - a * s + b * c);
+      assert.ok(bottom[i] < y && y < p.y, 'the foundation must span the rendered terrain');
+    }
+  });
+  console.log('ok   paddock on ' + cell + ' m grid');
+}

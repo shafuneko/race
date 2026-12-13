@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';
+import { Sky } from 'three/addons/objects/Sky.js';
+import { naturalDaySky } from '../src/game/day-sky.js';
+const stock = new Sky().material.fragmentShader;
+const adapted = naturalDaySky(stock);
+assert.match(adapted, /texColor \+= .*lowSky/);
+assert.match(adapted, /horizonFade \*= smoothstep/);
+assert.match(adapted, /sunColor \* 1\.33, cumulusBase/);
+assert.match(adapted, /vSunDirection\.xz \* 0\.12/);
+assert.equal(adapted.match(/\bnoise\s*\(/g).length, stock.match(/\bnoise\s*\(/g).length);
+assert.equal(adapted.match(/\bfbm\s*\(/g).length, stock.match(/\bfbm\s*\(/g).length);
+assert.equal(adapted.match(/uniform [^;]+;/g).length, stock.match(/uniform [^;]+;/g).length);
+assert.ok(!/texture2D\s*\(/.test(adapted), 'no sky texture lookup');
+console.log('OK: daylight cloud and haze hooks, no extra noise taps, cloud octaves or textures');

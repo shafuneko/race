@@ -35,8 +35,8 @@ jobs:
       - name: Validate build outputs
         run: |
           test -s dist/index.html
-          test -s dist/game.js
-          test -d dist/city
+          test -s dist/launch.js
+          test -s dist/layouts/kirishima.json
           touch dist/.nojekyll
       - name: Checkout isolated R5 preview
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
