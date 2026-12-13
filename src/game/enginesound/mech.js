@@ -464,6 +464,7 @@ export function mechWorkletMain() {
       }
       // exhaust port <-> pipe, solved together: the port pressure p (acoustic, gauge over pBack) must satisfy
       //   p = 2*p_in + Zc*U(p)      (rigid end with a volume-velocity source)  and  U(p) = orifice flow out of the chambers
+      // Choke on squared velocities before taking the root: sqrt is monotone.
       const Tport = this.T.p, rhoB = pBack / (R * Tport), cP = this.cP;
       for (const nd of this.valves) {
         const ch = nd.ch || (nd.ch = this.cyl.filter((c) => c.port === nd));
@@ -477,8 +478,8 @@ export function mechWorkletMain() {
             if (!(c.Aex > 0)) { if (store) c.dm = 0; continue; }
             const g = c.g, pc = pres(g), dp = pc - pp;
             let m;
-            if (dp >= 0) { const Tc = temp(g), rho = pc / (R * Tc); m = 0.62 * c.Aex * rho * Math.min(Math.sqrt(2 * dp / rho), Math.sqrt(1.4 * R * Tc)); }
-            else { m = -0.62 * c.Aex * rhoP * Math.min(Math.sqrt(-2 * dp / rhoP), Math.sqrt(1.4 * R * Tport)); }
+            if (dp >= 0) { const Tc = temp(g), rho = pc / (R * Tc); m = 0.62 * c.Aex * rho * Math.sqrt(Math.min(2 * dp / rho, 1.4 * R * Tc)); }
+            else { m = -0.62 * c.Aex * rhoP * Math.sqrt(Math.min(-2 * dp / rhoP, 1.4 * R * Tport)); }
             const lim = 0.45 * Math.abs(dp) / (pc / g.m) * sr; if (Math.abs(m) > lim) m = Math.sign(m) * lim;
             if (store) c.dm = m * dt;
             u += m / rhoP;
@@ -508,8 +509,8 @@ export function mechWorkletMain() {
             const pr = Math.max(0.05 * PATM, pM + p), rr = pr / (R * TI); let m = 0;
             for (const c of ch) { if (!(c.aIn > 0)) { if (store) c.dmi = 0; continue; }
               const g = c.g, pc = pres(g), dp = pr - pc; let mm;
-              if (dp >= 0) mm = 0.62 * c.aIn * rr * Math.min(Math.sqrt(2 * dp / rr), Math.sqrt(1.4 * R * TI));
-              else { const Tc = temp(g), rc = pc / (R * Tc); mm = -0.62 * c.aIn * rc * Math.min(Math.sqrt(-2 * dp / rc), Math.sqrt(1.4 * R * Tc)); }
+              if (dp >= 0) mm = 0.62 * c.aIn * rr * Math.sqrt(Math.min(2 * dp / rr, 1.4 * R * TI));
+              else { const Tc = temp(g), rc = pc / (R * Tc); mm = -0.62 * c.aIn * rc * Math.sqrt(Math.min(-2 * dp / rc, 1.4 * R * Tc)); }
               const lim = 0.45 * Math.abs(dp) / (pc / g.m) * sr; if (Math.abs(mm) > lim) mm = Math.sign(mm) * lim;
               if (store) c.dmi = mm * dt; m += mm; }
             return m; };
