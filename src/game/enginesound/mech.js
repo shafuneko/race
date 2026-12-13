@@ -151,6 +151,7 @@ export function mechWorkletMain() {
       this.plist = Object.values(this.pipes);
       const pe = ([id, end]) => ({ p: this.pipes[id], end, A: this.pipes[id].A });
       this.compressorInlet = null;
+      this.isgPlenum = null;
       this.nodes = allNodes.map((n) => {
         const o = { t: n.t, inj: 0 };
         if (n.t === 'valve' || n.t === 'ivalve') { o.port = pe(n.at); o.last = 0; o.pac = 0; o.rho = 0.4; o.c = 600; o.u = 0; o.tz = { i1: 0, i2: 0 }; }
@@ -232,7 +233,7 @@ export function mechWorkletMain() {
       this.kThrottleFlow = 1 - Math.exp(-TAU * 50 / sr);
       this.kIntakeBody = P.intakeLP ? 1 - Math.exp(-TAU * P.intakeLP / sr) : 0;
       this.cTick = 0; this.lg = 1; this.ms = 0.01; this.bad = 0;
-      this.out = [0, 0]; this.dryOut = this.inletOut = 0;
+      this.out = [0, 0]; this.dryOut = this.inletOut = this.isgOut = this.isgPressure = 0;
       this.updC(1);
     }
     updC(heat) {
@@ -305,9 +306,17 @@ export function mechWorkletMain() {
         tc.plate += (s.thr - tc.plate) * tc.plateIir;
         const plate = tc.plateIir ? tc.plate : s.thr;
         const gThr = 0.04 + Math.pow(plate, 1.2) * (0.3 + 0.7 * rpmN);
-        // blow-off valve: diaphragm sees boost on one side, manifold vacuum on the other (vacuum appears when the plate shuts)
-        const vac = 1 - plate; const dpB = tc.psi / (U * U * 0.9 + 1e-3) * 0.6 + vac * 0.8;
-        const bovT = P.ov && P.ov.bov !== 'flutter' && dpB > 0.75 && tc.psi > 0.12 ? 1 : 0;
+        // The electric stock valve responds to a modeled lift/charge command,
+        // not a manifold-vacuum diaphragm. Thresholds are not an OEM ECU map.
+        let bovT = 0;
+        if (P.ov && P.ov.bov !== 'flutter' && tc.psi > 0.12) {
+          if (P.comp?.reliefControl === 'electric') {
+            bovT = s.thr < 0.30 && tc.charge > 0.08 ? 1 : 0;
+          } else {
+            const dpB = tc.psi / (U * U * 0.9 + 1e-3) * 0.6 + (1 - plate) * 0.8;
+            bovT = dpB > 0.75 ? 1 : 0;
+          }
+        }
         tc.bov += (bovT - tc.bov) * dt / (bovT ? 0.012 : 0.05);
         const gBov = 0.9 * tc.bov;
         const psiP = Math.max(0, tc.psi), phiT = (gThr + gBov) * Math.sqrt(psiP);
@@ -503,6 +512,7 @@ export function mechWorkletMain() {
         } else if (n.t === 'junc') {
           let sA = 0, sP = 0; for (const pe of n.ports) { const A = pe.p.A; sA += A; sP += A * pin(pe); }
           const pJ = 2 * sP / sA + n.inj * 2 / n.ports.length;
+          if (n === this.isgPlenum) this.isgPressure = pJ;
           for (const pe of n.ports) send(pe, pJ - pin(pe));
         } else if (n.t === 'turbine') {
           // radial turbine = volute volume + nozzle orifice (wastegate in parallel), solved implicitly with the pipes:
@@ -644,6 +654,10 @@ export function mechWorkletMain() {
       }
       this.inletOut = Math.abs(inletOnly) < 4 ? inletOnly : 0;
       this.dryOut = intake * g0 * this.lg * 0.5 + dry * 0.2;
+      // Separate manifold-side pressure stem, before free-air duct/boost noise.
+      // The browser receiver models the cabin-only membrane and its hose.
+      const rel = this.isgPressure / PATM;
+      this.isgOut = this.isgPlenum && Math.abs(rel) < 4 ? rel : 0;
       if (!(Math.abs(this.dryOut) < 4)) this.dryOut = 0;
       if (!(Math.abs(yl) < 4 && Math.abs(yr) < 4)) { yl = yr = 0; if (++this.bad > 256) { this.setPreset(this.p); this.bad = 0; } } else if (this.bad > 0) this.bad--;
       this.out[0] = yl; this.out[1] = yr;
@@ -672,7 +686,7 @@ export function mechWorkletMain() {
           const c = new Float32Array(8); let sum = 0;
           for (let j = 0; j < 8; j++) { const t = j - 3.5, u = t / 4.5, w = 0.42 + 0.5 * Math.cos(Math.PI * u) + 0.08 * Math.cos(2 * Math.PI * u); c[j] = Math.sin(Math.PI * t) / (Math.PI * t) * w; sum += c[j]; }
           for (let j = 0; j < 8; j++) c[j] /= sum;
-          this.hc = c; this.hx = [new Float32Array(8), new Float32Array(8), new Float32Array(8), new Float32Array(8)]; this.ph = 0; this.y = [[0, 0], [0, 0], [0, 0], [0, 0]];
+          this.hc = c; this.hx = [new Float32Array(8), new Float32Array(8), new Float32Array(8), new Float32Array(8), new Float32Array(8)]; this.ph = 0; this.y = [[0, 0], [0, 0], [0, 0], [0, 0], [0, 0]];
         }
         this.dsp.onPop = (st) => this.port.postMessage({ type: 'popped', s: st });
         this.port.onmessage = (e) => {
@@ -682,18 +696,18 @@ export function mechWorkletMain() {
         };
       }
       process(inputs, outputs, params) {
-        const out = outputs[0], o0 = out[0], o1 = out[1], o2 = out[2], o3 = out[3];
+        const out = outputs[0], o0 = out[0], o1 = out[1], o2 = out[2], o3 = out[3], o4 = out[4];
         if (!this.dsp.p) { for (const c of out) c.fill(0); return true; }
         const tg = { rpm: params.rpm[0], load: params.load[0], thr: params.throttle[0], cut: params.cut[0], boost: params.boost[0] };
         const d = this.dsp;
-        if (this.div === 1) { for (let i = 0; i < o0.length; i++) { d.tick(tg); o0[i] = d.out[0]; if (o1) o1[i] = d.out[1]; if (o2) o2[i] = d.dryOut + (o3 ? 0 : d.inletOut); if (o3) o3[i] = d.inletOut; } return true; }
-        const c = this.hc, H = this.hx, Y = this.y, hasInlet = !!(o3 && d.inletProbe);
+        if (this.div === 1) { for (let i = 0; i < o0.length; i++) { d.tick(tg); o0[i] = d.out[0]; if (o1) o1[i] = d.out[1]; if (o2) o2[i] = d.dryOut + (o3 ? 0 : d.inletOut); if (o3) o3[i] = d.inletOut; if (o4) o4[i] = d.isgOut; } return true; }
+        const c = this.hc, H = this.hx, Y = this.y, hasInlet = !!(o3 && d.inletProbe), hasISG = !!(o4 && d.isgPlenum);
         for (let i = 0; i < o0.length; i++) {
           if (this.ph === 0) {   // one model step gives two output samples
             d.tick(tg);
-            for (let ch = 0; ch < (hasInlet ? 4 : 3); ch++) { const h = H[ch]; h.copyWithin(1, 0, 7); h[0] = ch < 2 ? d.out[ch] : ch === 2 ? d.dryOut + (o3 ? 0 : d.inletOut) : d.inletOut; let acc = 0; for (let j = 0; j < 8; j++) acc += c[j] * h[j]; Y[ch][0] = h[4]; Y[ch][1] = acc; }
+            for (let ch = 0; ch < (hasISG ? 5 : hasInlet ? 4 : 3); ch++) { const h = H[ch]; h.copyWithin(1, 0, 7); h[0] = ch < 2 ? d.out[ch] : ch === 2 ? d.dryOut + (o3 ? 0 : d.inletOut) : ch === 3 ? d.inletOut : d.isgOut; let acc = 0; for (let j = 0; j < 8; j++) acc += c[j] * h[j]; Y[ch][0] = h[4]; Y[ch][1] = acc; }
           }
-          const k = this.ph; o0[i] = Y[0][k]; if (o1) o1[i] = Y[1][k]; if (o2) o2[i] = Y[2][k]; if (o3) o3[i] = hasInlet ? Y[3][k] : 0; this.ph ^= 1;
+          const k = this.ph; o0[i] = Y[0][k]; if (o1) o1[i] = Y[1][k]; if (o2) o2[i] = Y[2][k]; if (o3) o3[i] = hasInlet ? Y[3][k] : 0; if (o4) o4[i] = hasISG ? Y[4][k] : 0; this.ph ^= 1;
         }
         return true;
       }

@@ -25,6 +25,7 @@ export function cabinTransfer(spec, onboard) {
     // FA20's intake membrane has a separate cabin hose. Its strength is
     // relative to the estimated generic bay leakage, not a measured SPL.
     fa20Creator: onboard && (spec?.sound ? spec.sound === 'F4_NA' : spec?.motor === 'FA20') ? 1.6 : 0,
+    m840ISG: onboard && (spec?.sound ? spec.sound === 'V8_FLAT_TT' : spec?.motor === 'V8_TT_720') ? 0.65 : 0,
   };
 }
 
@@ -48,7 +49,7 @@ export function inletDistanceGain(inletM, tailM, tunedCockpit = false, nearBumpe
 }
 // Both circuits are browser-native nodes. The cabin dry branch is silent in exterior
 // views; its separate low-pass must not darken the engine layer in chase/replay TV.
-export function connectCabinTransfer(ctx, tail, dry, out, inlet = null) {
+export function connectCabinTransfer(ctx, tail, dry, out, inlet = null, isg = null) {
   const exLP = ctx.createBiquadFilter(); exLP.type = 'lowpass'; exLP.Q.value = 0.5;
   const exG = ctx.createGain();
   const dryG = ctx.createGain();
@@ -65,6 +66,17 @@ export function connectCabinTransfer(ctx, tail, dry, out, inlet = null) {
   const creatorDelay = ctx.createDelay(0.01); creatorDelay.delayTime.value = 0.42 / AIR;
   const creatorGain = ctx.createGain(); creatorGain.gain.value = 0;
   dry.connect(creatorGain).connect(creator).connect(creatorDelay).connect(mode);
+  // M840T's separate intake-to-symposer hose terminates behind the cabin.
+  // Effective hose length/coupling are estimates; this is not the FA20 path.
+  const isgGain = isg ? ctx.createGain() : null;
+  if (isgGain) {
+    const length = 0.54;
+    const isgMode = ctx.createBiquadFilter(); isgMode.type = 'bandpass';
+    isgMode.frequency.value = AIR / (4 * length); isgMode.Q.value = 0.65;
+    const isgDelay = ctx.createDelay(0.01); isgDelay.delayTime.value = length / AIR;
+    isgGain.gain.value = 0;
+    isg.connect(isgGain).connect(isgMode).connect(isgDelay).connect(mode);
+  }
   const inletDistance = ctx.createGain();
   if (inlet) { inlet.connect(inletDistance); inletDistance.connect(dryG); inletDistance.connect(dryLP); }
   mode.connect(out);
@@ -76,6 +88,7 @@ export function connectCabinTransfer(ctx, tail, dry, out, inlet = null) {
     set(exLP.frequency, v.exCut); set(exG.gain, v.exLevel);
     set(dryG.gain, v.outsideDry); set(dryCabG.gain, v.insideDry);
     set(dryLP.frequency, v.dryCut); set(mode.frequency, v.mode); set(mode.gain, v.modeGain); set(creatorGain.gain, v.fa20Creator ?? 0);
+    if (isgGain) set(isgGain.gain, v.m840ISG ?? 0);
   }
   apply(cabinTransfer(null, false), ctx.currentTime, 0);
   return { exLP, exG, dryG, dryLP, dryCabG, mode, apply, applyInletPosition };

@@ -61,7 +61,7 @@ function intake(nPorts, o) {
     const ts = rs.map((r, k) => { const t = ib.pipe('t' + k, 0.05, o.rd, 'i', { throttle: true }); ib.join([r], t); const bm = ib.pipe('bm' + k, 0.08, o.rd * 1.3, 'i'); ib.join([t], bm); return bm; });
     ib.pipe('ab', o.abL ?? 0.35, o.abd ?? 0.3, 'i', { loss: 0.4, fc: 2500 }); ib.join(ts, 'ab'); up = 'ab';
   } else {
-    ib.pipe('pl', o.plL ?? 0.3, o.pld ?? 0.12, 'i', { loss: 0.2 }); ib.join(rs, 'pl');
+    ib.pipe('pl', o.plL ?? 0.3, o.pld ?? 0.12, 'i', { loss: 0.2 }); ib.join(rs, 'pl', o.isg ? 'isgPlenum' : undefined);
     ib.pipe('th', 0.03, o.thd ?? 0.065, 'i', { throttle: true }); ib.join(['pl'], 'th');
     if (o.turbo) {   // charge pipe -> intercooler -> compressor wheel (passes the mean flow, blocks most pulses) -> inlet
       ib.pipe('cp', 1.2, 0.055, 'i'); ib.join(['th'], 'cp'); ib.pipe('ic', 0.6, 0.13, 'i', { loss: 0.5, fc: 1200 }); ib.join(['cp'], 'ic');
@@ -216,12 +216,12 @@ B.V8_FLAT_TT = () => { const b = net(); b.headers(Array(8).fill(0.3), 0.04);
     b.join(outlets, down);
   }
   b.muffler('L', 'dL', -0.5, { type: 'valved', first: true, td: 0.065, rzHz: drone(8) }); b.muffler('R', 'dR', 0.5, { type: 'valved', td: 0.065, rzHz: drone(8) });
-  return { ...P4('V8_FLAT_TT'), name: 'V8 ツインスクロール 4.0L（M840T型）', topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8]]), itopo: intake(8, { rl: 0.24, rd: 0.042, turbo: true, pld: 0.15, plL: 0.5 }), intakeRad: IR_M, intakeLP: LP_M,
+  return { ...P4('V8_FLAT_TT'), name: 'V8 ツインスクロール 4.0L（M840T型）', topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8]]), itopo: intake(8, { rl: 0.24, rd: 0.042, turbo: true, pld: 0.15, plL: 0.5, isg: true }), intakeRad: IR_M, intakeLP: LP_M,
     // Stock diverter routes released charge back to the compressor inlet,
     // not a free-air valve. d/L/V, return area, and valve control remain
     // equivalent-model estimates for the paired hardware, not OEM data.
     wgOpen: 0.52, turbPhys: true,
-    comp: { d: 0.046, L: 0.6, V: 0.010, Utip: 430, returnD: 0.020, inletBuild: 'factory-recirculating' },
+    comp: { d: 0.046, L: 0.6, V: 0.010, Utip: 430, returnD: 0.020, reliefControl: 'electric', inletBuild: 'factory-recirculating' },
     mvalve: { rpm: 3500, thr: 0.7, minRpm: 2500 } }; };
 // 72° V10, LFA-inspired routing. Equal 5-into-1 banks stay separate until
 // the central can; above 3000 rpm the short valved path leads to one common
