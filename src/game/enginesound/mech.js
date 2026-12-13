@@ -14,12 +14,12 @@ export function mechWorkletMain() {
   const gauss = () => (rnd() + rnd() + rnd() - 1.5) * 1.15;
   const clamp = (x, a, b) => x < a ? a : x > b ? b : x;
   // root of an increasing g on [lo, hi] with g(lo) <= 0 <= g(hi): Illinois (regula falsi) — same answer as bisection in ~1/4 of the evaluations
-  const root = (g, lo, hi, glo, ghi, tol) => {
+  const root = (g, lo, hi, glo, ghi, tol, work) => {
     let side = 0, m = hi;
     for (let it = 0; it < 40; it++) {
       m = ghi - glo > 0 ? (lo * ghi - hi * glo) / (ghi - glo) : 0.5 * (lo + hi);
       if (!(m > lo && m < hi)) m = 0.5 * (lo + hi);
-      const gm = g(m);
+      const gm = g(m, work);
       if (Math.abs(gm) < tol || hi - lo < tol) break;
       if (gm > 0) { hi = m; ghi = gm; if (side === 1) glo *= 0.5; side = 1; } else { lo = m; glo = gm; if (side === -1) ghi *= 0.5; side = -1; }
     }
@@ -72,6 +72,61 @@ export function mechWorkletMain() {
     return dm;
   }
   const floorGas = (g) => { if (g.m < 1e-7) g.m = 1e-7; if (g.E < g.m * CV * 150) g.E = g.m * CV * 150; };
+
+  // A valve solve can evaluate a pressure many times, but the chamber gas
+  // and opening do not change until the final mass commits. Snapshot only
+  // open rows, in original chamber order, into preset-owned scratch.
+  const valveWork = (N) => ({
+    count: 0, area: 0, base: 0, T: 0, pin2: 0, Z: 0, sr: 0, dt: 0,
+    rows: Array.from({ length: N }, () => ({ cy: null, pc: 0, r: 0, choke: 0, cap: 0, area: 0 })),
+  });
+  const stageValves = (w, chambers, intake) => {
+    let n = 0, A = 0;
+    for (const cy of chambers) {
+      const a = intake ? cy.aIn : cy.Aex;
+      if (!(a > 0)) {
+        if (intake) cy.dmi = 0; else cy.dm = 0;
+        continue;
+      }
+      const x = w.rows[n++], g = cy.g;
+      const pc = pres(g), T = temp(g);
+      x.cy = cy; x.pc = pc; x.r = pc / (R * T); x.choke = 1.4 * R * T;
+      x.cap = pc / g.m; x.area = 0.62 * a; A += a;
+    }
+    w.count = n; w.area = A;
+  };
+  const exhaustValveU = (p, w, store) => {
+    const pp = w.base + p, r = pp / (R * w.T);
+    let u = 0;
+    for (let k = 0; k < w.count; k++) {
+      const x = w.rows[k], dp = x.pc - pp;
+      let m = dp >= 0
+        ? x.area * x.r * Math.sqrt(Math.min(2 * dp / x.r, x.choke))
+        : -x.area * r * Math.sqrt(Math.min(-2 * dp / r, 1.4 * R * w.T));
+      const lim = 0.45 * Math.abs(dp) / x.cap * w.sr;
+      if (Math.abs(m) > lim) m = Math.sign(m) * lim;
+      if (store) x.cy.dm = m * w.dt;
+      u += m / r;
+    }
+    return u;
+  };
+  const intakeValveM = (p, w, store) => {
+    const pr = Math.max(0.05 * PATM, w.base + p), rr = pr / (R * w.T);
+    let m = 0;
+    for (let k = 0; k < w.count; k++) {
+      const x = w.rows[k], dp = pr - x.pc;
+      let mm = dp >= 0
+        ? x.area * rr * Math.sqrt(Math.min(2 * dp / rr, 1.4 * R * w.T))
+        : -x.area * x.r * Math.sqrt(Math.min(-2 * dp / x.r, x.choke));
+      const lim = 0.45 * Math.abs(dp) / x.cap * w.sr;
+      if (Math.abs(mm) > lim) mm = Math.sign(mm) * lim;
+      if (store) x.cy.dmi = mm * w.dt;
+      m += mm;
+    }
+    return m;
+  };
+  const exhaustValveResidual = (p, w) => p - w.pin2 - w.Z * exhaustValveU(p, w, false);
+  const intakeValveResidual = (p, w) => p - w.pin2 + w.Z * intakeValveM(p, w, false) / (Math.max(0.05 * PATM, w.base + p) / (R * w.T));
 
   // ---- pipe: forward (a->b) and backward (b->a) travelling pressure waves
   class Pipe {
@@ -197,6 +252,7 @@ export function mechWorkletMain() {
       this.vt = { cmd: 0, oil: 0, nSw: 0 }; this.ssvO = 0;
       if (it) { const iport = new Int32Array(N); it.ports.forEach((l, j) => l.forEach((c) => { iport[c - 1] = j; })); this.cyl.forEach((cy, k) => { cy.iv = this.ivalves[iport[k]]; }); }
       for (const cy of this.cyl) { cy.ci = this.camLo; cy.ce = this.camLo; cy.dmi = 0; }
+      this.valveWork = valveWork(N);
       this.man = { p: PATM * 0.35, T: 310 };
       this.heat = 0.3; this.ovT = 0; this.voices = [];
       this.ov = Object.assign({ mode: 'crackle', time: 0.8, rate: 0.6, cool: 1.0, crack: 0.6, bang: 0.4, soft: 0.4, retard: 50, bov: 'atm' }, P.ov || {});
@@ -490,61 +546,44 @@ export function mechWorkletMain() {
       //   p = 2*p_in + Zc*U(p)      (rigid end with a volume-velocity source)  and  U(p) = orifice flow out of the chambers
       // Choke on squared velocities before taking the root: sqrt is monotone.
       const Tport = this.T.p, rhoB = pBack / (R * Tport), cP = this.cP;
+      const vw = this.valveWork;
+      vw.base = pBack; vw.T = Tport; vw.sr = sr; vw.dt = dt;
       for (const nd of this.valves) {
         const ch = nd.ch || (nd.ch = this.cyl.filter((c) => c.port === nd));
-        let anyOpen = false; for (const c of ch) if (c.Aex > 0) { anyOpen = true; break; }
+        stageValves(vw, ch, false);
         const Zc = rhoB * cP / nd.port.A;
         nd.Zc = Zc;
-        if (!anyOpen) { nd.p = 2 * nd.pin; nd.u = 0; for (const c of ch) c.dm = 0; continue; }
-        const U = (p, store) => {           // volume velocity into the pipe at port gauge pressure p
-          const pp = pBack + p, rhoP = pp / (R * Tport); let u = 0;
-          for (const c of ch) {
-            if (!(c.Aex > 0)) { if (store) c.dm = 0; continue; }
-            const g = c.g, pc = pres(g), dp = pc - pp;
-            let m;
-            if (dp >= 0) { const Tc = temp(g), rho = pc / (R * Tc); m = 0.62 * c.Aex * rho * Math.sqrt(Math.min(2 * dp / rho, 1.4 * R * Tc)); }
-            else { m = -0.62 * c.Aex * rhoP * Math.sqrt(Math.min(-2 * dp / rhoP, 1.4 * R * Tport)); }
-            const lim = 0.45 * Math.abs(dp) / (pc / g.m) * sr; if (Math.abs(m) > lim) m = Math.sign(m) * lim;
-            if (store) c.dm = m * dt;
-            u += m / rhoP;
-          }
-          return u;
-        };
-        let lo = -0.7 * pBack, hi;
-        const glo = lo - 2 * nd.pin - Zc * U(lo, false);
-        if (glo >= 0) hi = lo;
-        else {
-          hi = 2 * nd.pin + Zc * U(lo, false);
-          const gx = (p) => p - 2 * nd.pin - Zc * U(p, false);
-          hi = root(gx, lo, hi, glo, gx(hi), 0.02);
+        vw.pin2 = 2 * nd.pin; vw.Z = Zc;
+        if (!vw.count) { nd.p = vw.pin2; nd.u = 0; continue; }
+        const lo = -0.7 * pBack, uLo = exhaustValveU(lo, vw, false);
+        const glo = lo - vw.pin2 - Zc * uLo;
+        let hi = lo;
+        if (!(glo >= 0)) {
+          hi = vw.pin2 + Zc * uLo;
+          hi = root(exhaustValveResidual, lo, hi, glo, exhaustValveResidual(hi, vw), 0.02, vw);
         }
-        nd.p = hi; nd.u = U(hi, true);
-        { let A = 0; for (const c of ch) if (c.Aex > 0) A += c.Aex;
-          const v = Math.min(1.1 * cP, Math.abs(nd.u) / (0.62 * A)); nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoB, cP, sr, P.flowNz ?? 0.02); }
+        nd.p = hi; nd.u = exhaustValveU(hi, vw, true);
+        const A = vw.area, v = Math.min(1.1 * cP, Math.abs(nd.u) / (0.62 * A));
+        nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoB, cP, sr, P.flowNz ?? 0.02);
       }
       { let q = 0; for (const nd of this.valves) q += nd.u; this.Qex += (q - this.Qex) * this.kGas; }
-      if (this.ivalves.length) {   // intake valve <-> runner, solved together like the exhaust: the runner wave sets the pressure at the valve
+      if (this.ivalves.length) {   // intake valve <-> runner, solved together like the exhaust
         const TI = 320, pM = this.man.p, cI = Math.sqrt(1.4 * R * TI);
+        const rhoI = pM / (R * TI);
+        vw.base = pM; vw.T = TI;
         for (const nd of this.ivalves) {
           nd.pin = nd.port.end === 'a' ? nd.port.p.inA : nd.port.p.inB;
-          const ch = nd.ich || (nd.ich = this.cyl.filter((c) => c.iv === nd)), rhoI = pM / (R * TI), Zc = rhoI * cI / nd.port.A;
-          if (!ch.some((c) => c.aIn > 0)) { nd.p = 2 * nd.pin; nd.u = 0; continue; }
-          const M = (p, store) => {   // mass flow into the chambers [kg/s] at runner gauge pressure p
-            const pr = Math.max(0.05 * PATM, pM + p), rr = pr / (R * TI); let m = 0;
-            for (const c of ch) { if (!(c.aIn > 0)) { if (store) c.dmi = 0; continue; }
-              const g = c.g, pc = pres(g), dp = pr - pc; let mm;
-              if (dp >= 0) mm = 0.62 * c.aIn * rr * Math.sqrt(Math.min(2 * dp / rr, 1.4 * R * TI));
-              else { const Tc = temp(g), rc = pc / (R * Tc); mm = -0.62 * c.aIn * rc * Math.sqrt(Math.min(-2 * dp / rc, 1.4 * R * Tc)); }
-              const lim = 0.45 * Math.abs(dp) / (pc / g.m) * sr; if (Math.abs(mm) > lim) mm = Math.sign(mm) * lim;
-              if (store) c.dmi = mm * dt; m += mm; }
-            return m; };
-          const f = (p) => p - 2 * nd.pin + Zc * M(p, false) / (Math.max(0.05 * PATM, pM + p) / (R * TI));
-          let lo = -0.9 * pM, hi = 1.5 * pM;
-          const flo = f(lo), fhi = f(hi);
-          if (flo >= 0) hi = lo; else if (fhi <= 0) lo = hi; else hi = root(f, lo, hi, flo, fhi, 0.02);
-          nd.p = hi; const mT = M(hi, true); nd.u = -mT / (Math.max(0.05 * PATM, pM + hi) / (R * TI));
-          { let A = 0; for (const c of ch) if (c.aIn > 0) A += c.aIn;
-            const v = Math.min(1.1 * cI, Math.abs(nd.u) / (0.62 * A)); nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoI, cI, sr, P.flowNz ?? 0.02); }
+          const ch = nd.ich || (nd.ich = this.cyl.filter((c) => c.iv === nd)), Zc = rhoI * cI / nd.port.A;
+          stageValves(vw, ch, true);
+          vw.pin2 = 2 * nd.pin; vw.Z = Zc;
+          if (!vw.count) { nd.p = vw.pin2; nd.u = 0; continue; }
+          const lo = -0.9 * pM;
+          let hi = 1.5 * pM;
+          const flo = intakeValveResidual(lo, vw), fhi = intakeValveResidual(hi, vw);
+          if (flo >= 0) hi = lo; else if (!(fhi <= 0)) hi = root(intakeValveResidual, lo, hi, flo, fhi, 0.02, vw);
+          nd.p = hi; const mT = intakeValveM(hi, vw, true); nd.u = -mT / (Math.max(0.05 * PATM, pM + hi) / (R * TI));
+          const A = vw.area, v = Math.min(1.1 * cI, Math.abs(nd.u) / (0.62 * A));
+          nd.inj += turb(nd.tz, v, Math.sqrt(4 * A / Math.PI), rhoI, cI, sr, P.flowNz ?? 0.02);
         }
         for (const cy of this.cyl) { const dmi = cy.dmi; if (!dmi) continue; const g = cy.g, m0 = g.m; inFlow += dmi;
           if (dmi > 0) { g.m += dmi; g.E += dmi * CP * 320; } else { g.E += dmi * CP * temp(g); g.m += dmi; floorGas(g); }
