@@ -504,6 +504,7 @@ export class CarAudio {
   }
 
   _muteDrive(t) {
+    this._replayWhineDirect = false;
     this._setCoastRelease(this._driveAudio ? -1 : 0, t);
     this.liveCutOutput?.stop(t);
     this.replayCutOutput?.stop(t);
@@ -605,9 +606,23 @@ export class CarAudio {
     const wheelRate = Number.isFinite(wheelOmega) && car.gearRatio ? Math.abs(wheelOmega)
       : fin(car.speed, 0, 150, 0) / ((car.spec && car.spec.wheelRadius) || 0.34);
     const shaft = (replayShaft ? replayShaft.shaft : wheelRate * ratio) / Math.PI / 2;
-    this.whOsc.frequency.setTargetAtTime(fin(shaft * 19, 30, 20000, 30), t, 0.03);
-    this.whBP.frequency.setTargetAtTime(fin(shaft * 19, 200, 20000, 200), t, 0.03);
-    this.whGain.gain.setTargetAtTime((replayShaft?.gear ?? car.gear) > 0 && car.speed > 3 ? (0.006 + 0.014 * Math.min(1, car.speed / 60) * (0.5 + 0.5 * Math.abs(thr - 0.3))) * (this.ext < 0.5 ? 1.6 : 1) : 0, t, 0.08);
+    const forwardWhine = (replayShaft?.gear ?? car.gear) > 0 && car.speed > 3;
+    const oscHz = fin(shaft * 19, 30, 20000, 30), bandHz = fin(shaft * 19, 200, 20000, 200);
+    const firstDirect = replayShaft && !this._replayWhineDirect;
+    this._replayWhineDirect = !!replayShaft;
+    if (firstDirect && forwardWhine && this.whGain.gain.value === 0) {
+      // A muted TV receiver used the legacy pitch proxy. Prime the
+      // measured carrier only at a genuinely silent direct entry; do
+      // not change the TV tail or snap a fast camera flip while audible.
+      this.whOsc.frequency.cancelScheduledValues(t);
+      this.whBP.frequency.cancelScheduledValues(t);
+      this.whOsc.frequency.setValueAtTime(oscHz, t);
+      this.whBP.frequency.setValueAtTime(bandHz, t);
+    } else {
+      this.whOsc.frequency.setTargetAtTime(oscHz, t, 0.03);
+      this.whBP.frequency.setTargetAtTime(bandHz, t, 0.03);
+    }
+    this.whGain.gain.setTargetAtTime(forwardWhine ? (0.006 + 0.014 * Math.min(1, car.speed / 60) * (0.5 + 0.5 * Math.abs(thr - 0.3))) * (this.ext < 0.5 ? 1.6 : 1) : 0, t, 0.08);
     this.iBP.frequency.setTargetAtTime(f * 12 + 300, t, tc);
     this.iGain.gain.setTargetAtTime(this.sim ? 0 : 0.05 + thr * 0.28 * (rpm / red), t, tc);
 
