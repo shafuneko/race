@@ -54,13 +54,14 @@ function audit(p,patches,y,prev,o,torque){
   test('ledger',now.E-prev.E+(now.loss-prev.loss)-(now.work-prev.work),1e-7);
   test('actuator',dot(torque,sub(state.slice(11,18),y.slice(11,18)))-o.work,1e-8);
   test('norm',mag(state.slice(3,7))-1,1e-12);
-  test('residual',o.residual,2e-11);
+  test('relativeToBound',o.scaled,1);
+  test('residual',o.residual,1e-9);
   test('complementarity',o.frictionResidual,1e-11);
   stats.iterations=Math.max(stats.iterations,o.iterations);
   stats.steps++;
   return now;
 }
-function trajectory(f,dt,T,control,observe=()=>{}){
+function trajectory(f,dt,T,control,observe=()=>{},options={}){
   const {p,patches}=f;
   let {y,h}=f;
   const start=measure(p,y,patches,h),N=Math.round(T/dt),terms={};
@@ -72,7 +73,7 @@ function trajectory(f,dt,T,control,observe=()=>{}){
   assert.ok(Math.abs(N*dt-T)<1e-14);
   for(let j=0;j<N;j++){
     const {links,torque}=control(j*dt);
-    const a=gradientInterval17(p,y,patches,h,links,dt,torque);
+    const a=gradientInterval17(p,y,patches,h,links,dt,torque,options);
     assert.equal(a.steps.length,a.rejected+1);
     stats.requested++;stats.rejected+=a.rejected;
     stats.worstTrial=Math.min(stats.worstTrial,a.worstTrial);
@@ -238,11 +239,12 @@ if(mode==='landing'){
   assert.deepEqual([q,links,T],before);
   patches[0].right[0]*=.9;
   assert.throws(()=>step({}),/face pressure/);
-}else if(mode==='material'||mode==='constant'||mode==='material-space'){
+}else if(['material','constant','material-space','material-events'].includes(mode)){
   const law=mode==='constant'?'none':'cascade';
+  const probing=mode==='material-events';
   const run=(speed,nx,ny,dt,substeps,T)=>{
     const f=fixture(speed,nx,ny,law,'parabolic',{transport:'material',ratio:law==='none'?1:.75,substeps});
-    const a=trajectory(f,dt,T,t=>inputs(speed,.4,t>=T/2));
+    const a=trajectory(f,dt,T,t=>inputs(speed,.4,t>=T/2),undefined,probing?{shaftProbes:4}:{});
     const {N,steps,visits,pressureReturn,terms,energy,meanWork}=a;
     assert.ok(terms.upwind===0&&terms.outflow===0&&terms.temporal===0&&terms.release===0);
     assert.ok(terms.plastic>0&&pressureReturn>=0&&pressureReturn<=terms.plastic);
@@ -258,7 +260,7 @@ if(mode==='landing'){
   }else{
     const m=Number(process.argv[3]??2);
     assert.ok(Number.isSafeInteger(m)&&m>0);
-    const runs=[8,4,2,1].map(k=>run(8,8,3,.0005*k,k*m,.8));
+    const runs=(probing?[8,1]:[8,4,2,1]).map(k=>run(8,8,3,.0005*k,k*m,.8));
     for(const key of ['plastic','meanWork']){
       const values=runs.map(a=>key==='plastic'?a.terms.plastic:a.meanWork);
       const change=Math.abs(values[0]/values.at(-1)-1);

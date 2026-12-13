@@ -4,6 +4,8 @@ import {dot,mul} from './suspension-jacobian.mjs';
 import {sub,scale} from './suspension-dynamics-3d.mjs';
 import {solveDense} from './solve-dense.mjs';
 
+export class ImplicitConvergenceError extends Error {}
+
 export function implicitRoot(evaluate,start,weights,{method='broyden',maxIterations=50}={}){
   if(!['broyden','newton'].includes(method)||!Number.isInteger(maxIterations)||maxIterations<1)
     throw Error('invalid root options');
@@ -48,7 +50,7 @@ export function implicitRoot(evaluate,start,weights,{method='broyden',maxIterati
     }
     a=b;
   }
-  throw Error('implicit step did not converge: '+JSON.stringify({
+  throw new ImplicitConvergenceError('implicit step did not converge: '+JSON.stringify({
     evaluations,rebuilds,residual:a.residual,frictionResidual:a.frictionResidual,norm:a.norm
   }));
 }

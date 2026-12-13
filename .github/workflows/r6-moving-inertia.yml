@@ -49,6 +49,8 @@ jobs:
           node-version: '22'
       - name: Impacts, equilibrium, free flight and root comparison
         run: node test/r6-moving-17-implicit.mjs
+      - name: Interior events, shaft re-integration and high momentum
+        run: node test/r6-gradient-events.mjs
       - name: Coupled time refinement and banked stress
         run: |
           node test/r6-moving-17-refinement.mjs time
@@ -82,7 +84,9 @@ jobs:
       - name: Two-stage memory, pulse sensitivity and linear stability
         run: node test/r6-brush-memory.mjs
       - name: Detect false stability of the two-stage sliding map
-        run: node test/r6-sliding-stability.mjs
+        run: |
+          node test/r6-sliding-stability.mjs
+          node test/r6-material-spectrum.mjs
       - name: Continuous pressure, passive reconstruction and parabolic reference
         run: node test/r6-brush-faces.mjs
       - name: Persistent quadrature and independent weakening trajectories

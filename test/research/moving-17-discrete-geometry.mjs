@@ -40,7 +40,7 @@ export function endpoint(p,a,start,v,dt){
   const A=x=>mean(rotate(start.q,x),rotate(q,x));
   const B=x=>rotate(start.q,add(x,cross(h,x)));
   const C=x=>scale(B(x),1/(1+dot(h,h)));
-  return {b,q,pos,v,u,state,A,B,C,mom:mul(b.M,v)};
+  return {b,q,pos,v,u,state,A,B,C,angle:2*Math.hypot(...h),mom:mul(b.M,v)};
 }
 
 // Exact discrete derivative of v1' M(s) v0. Apply the symmetric product
@@ -75,13 +75,30 @@ export function massGradient(a,b,v0,v1){
   return gradient;
 }
 
+export class JointChartError extends Error {}
+
+// Along endpoint(..., theta*dt), 0 <= theta <= 1, the COM moves
+// affinely. For a Cayley angle 2 atan(theta |h|), ||R'|| <= alpha
+// and ||R''|| <= 2 alpha², alpha=2|h|. The wheel offset relative
+// to the COM is affine in body coordinates. Bound the axle curvature
+// BEFORE taking the projected norm (convex) to avoid a 1/beta pole.
+function interiorRisk(d0,d1,angle,joint,r0,r1,radius,scale){
+  if(d0>0||d1>0)return false;
+  const M=2*angle*angle*Math.max(Math.hypot(...r0),Math.hypot(...r1))+
+    2*angle*Math.hypot(...sub(r1,r0))+
+    radius*(2*angle*angle+2*angle*joint+joint*joint);
+  if(M===0)return false;
+  const t=.5+(d1-d0)/M;
+  return t>0&&t<1&&(1-t)*d0+t*d1+.5*M*t*(1-t)>64*Number.EPSILON*scale;
+}
+
 export function contacts(p,a,start,end){
   const {b,q,A,B,C,u}=end,n=p.road.n;
   const bodyMid=mean(a.c,b.c),origin=mean(start.pos,end.pos);
   return a.wheels.map((w,i)=>{
     const z=b.wheels[i],r=sub(mean(w.center,z.center),bodyMid);
     const hd=i<2?(b.s[9+i]-a.s[9+i])/2:0,hc=w.gain*(b.s[i]-a.s[i])/2;
-    if(Math.abs(hd)>=Math.PI/2||Math.abs(hc)>=Math.PI/2)throw Error('joint increment outside Cayley chart');
+    if(Math.abs(hd)>=Math.PI/2||Math.abs(hc)>=Math.PI/2)throw new JointChartError('joint increment outside Cayley chart');
     const d=i<2?(a.s[9+i]+b.s[9+i])/2:0;
     const Zaxis=[Math.sin(d),0,Math.cos(d)],axis=mean(w.axle,z.axle);
     const axle=unit(C(axis)),radius=w.radius;
@@ -117,7 +134,9 @@ export function contacts(p,a,start,end){
     const meanCompression=d0>=0&&d1>=0?(d0+d1)/2:d0<=0&&d1<=0?0:
       .5*Math.max(d0,d1)**2/Math.abs(d1-d0);
     const elastic=w.tireK*meanCompression,N=elastic*Math.max(0,1-w.hcAlpha*vn);
-    const contact={J,point,N,vn,elastic,d0,d1,loss:(elastic-N)*vn,F:scale(n,N)};
+    const possibleContact=d0<=0&&d1<=0&&interiorRisk(d0,d1,end.angle,2*(Math.abs(hd)+Math.abs(hc)),
+      sub(w.center,a.c),sub(z.center,b.c),radius,1+radius+Math.hypot(...start.pos)+Math.hypot(...end.pos));
+    const contact={J,point,N,vn,elastic,d0,d1,possibleContact,loss:(elastic-N)*vn,F:scale(n,N)};
     return {axle,radius,rotor:{J:transpose(spin)},contact};
   });
 }
