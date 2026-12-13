@@ -5,6 +5,7 @@ import { setTractionMode } from '../sim/control/traction-mode.js';
 import { CarAudio } from './audio.js';
 import { resolveEngineAudioMode } from './enginesound/rate.js';
 import { exteriorSourceGains, hasExteriorSources } from './enginesound/exterior.js';
+import { recordedSourceDelay, TV_DELAY_LIMIT } from './enginesound/tv-propagation.js';
 import { buildWorld, buildSkyAndLights, grassTime } from './scene.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -532,7 +533,7 @@ const RCAM_JP = ['TVカメラ', '追従', '車載'];
 function startReplay(kind) {
   const src = kind === 'best' ? (bestGhost ? { g: bestGhost, x: bestReplayX, time: world.timing.best.time } : null) : lastReplay;
   if (!src || src.g.length < 16) { hud.message('リプレイできるラップがありません', 'bad', 1.5); return; }
-  replay = { ...src, t: 0, mode: 0, cam: -1, spin: 0, prevP: null, kind };
+  replay = { ...src, t: 0, mode: 0, cam: -1, spin: 0, prevP: null, resetAudio: true, kind };
   ui.close(); paused = false;
   document.body.classList.remove('driving'); document.body.classList.add('replay');
   ghostView.root.visible = false;
@@ -547,7 +548,9 @@ function replayFrame(dt) {
   if (camera.view && camera.view.enabled) camera.clearViewOffset();
   const r = replay; r.t += dt;
   const n = r.g.length / 8;
-  if (r.t * GHOST_HZ >= n - 1) { r.t = 0; r.cam = -1; }
+  const wrapped = r.t * GHOST_HZ >= n - 1;
+  if (wrapped) { r.t = 0; r.cam = -1; }
+  const oldCamera = r.cam;
   const f = r.t * GHOST_HZ, i = Math.floor(f), k = f - i, a = i * 8, b = (i + 1) * 8;
   const G = r.g, L = (o) => G[a + o] + (G[b + o] - G[a + o]) * k;
   const p = [L(0), L(1), L(2)];
@@ -598,9 +601,15 @@ function replayFrame(dt) {
       dop = 343 / (343 - vr);
     }
     r.dop = (r.dop || 1) + (dop - (r.dop || 1)) * Math.min(1, dt * 8);
-    audio.listen = { dist, doppler: r.dop };
+    const delay = r.mode === 0 && audio.mech
+      ? recordedSourceDelay(r.g,GHOST_HZ,r.t,camera.position) : null;
+    const tv = delay == null ? null : {delay, replayTime:r.t, cut:r.cam!==oldCamera, reset:wrapped || r.resetAudio};
+    // Outside the bounded delay's supported range the engine is unheard,
+    // rather than receiving a deceptively pitch-neutral truncated delay.
+    audio.listen = { dist, doppler: r.dop, tv, tvGain: tv ? Math.min(1, (TV_DELAY_LIMIT - delay) / .1) : 1 };
     audio.ext = r.mode === 2 ? 0.25 : 1;
     rpProxy.spec = car.spec; audio.update(rpProxy, false);
+    if (tv) r.resetAudio = false;
   }
   const rt = document.getElementById('rpTime');
   rt.textContent = `${r.kind === 'best' ? 'ベストラップ' : '直前のラップ'}  ${fmtTime(r.t)} / ${fmtTime(r.time)}  ${RCAM_JP[r.mode]}`;
