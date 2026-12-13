@@ -1,6 +1,6 @@
 // World rendering: sky, lights, terrain, track surface meshes, barriers, props, trees.
 import * as THREE from 'three';
-import { gridOf, sinkUnderBand } from './ground.js';
+import { gridOf, sinkUnderBand, fitPaddock } from './ground.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { SURF } from '../sim/track-core.js';
 import { idealLap } from '../sim/laptime.js';
@@ -821,7 +821,7 @@ export function buildWorld(scene, track, quality, terrain) {
     });
     crowd.repeat.set(6, 1);
     const crowdMat = new THREE.MeshStandardMaterial({ map: crowd, roughness: 0.9 });
-    const seatCols = [0x2255aa, 0xcc3333, 0xdddddd];
+    const pads = [];
     const real = !!track.layout.real, stSide = -paddock.pitSide;
     for (let s = real ? paddock.a + 30 : 60; s < (real ? paddock.b - 28 : 420); s += 60) {
       const i = ((Math.round(s / ds) % N) + N) % N;
@@ -838,9 +838,12 @@ export function buildWorld(scene, track, quality, terrain) {
       const back = new THREE.Mesh(new THREE.BoxGeometry(56, 10, 1), standMat); back.position.set(0, 5, -13.5); grp.add(back);
       const roof = new THREE.Mesh(new THREE.BoxGeometry(58, 0.4, 16), new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.4, metalness: 0.3 }));
       roof.position.set(0, 11, -6); roof.rotation.x = -0.08; roof.castShadow = true; grp.add(roof);
-      grp.position.set(p.x, p.y - 0.3, p.z);
+      grp.position.set(p.x, p.y, p.z);
       grp.rotation.y = p.yaw - stSide * Math.PI / 2; // local +Z faces the track
       props.add(grp);
+      // The seats and rear wall span local z = -14..0.8; centre their footing behind the front row.
+      const yaw = grp.rotation.y;
+      pads.push({ x: p.x - 6.6 * Math.sin(yaw), y: p.y, z: p.z - 6.6 * Math.cos(yaw), yaw, width: 56.2, depth: 15 });
     }
     // pit building
     const pitMat = new THREE.MeshStandardMaterial({ color: 0xdfe3e8, roughness: 0.6 });
@@ -851,14 +854,27 @@ export function buildWorld(scene, track, quality, terrain) {
       const p = poseFrame(s, d);
       if (real && !clearOfRoad(p.x, p.z, p.yaw + Math.PI / 2, 17, -8, 8)) continue;
       const b = new THREE.Mesh(new THREE.BoxGeometry(34, 7, 16), pitMat);
-      b.position.set(p.x, p.y + 3.2, p.z); b.rotation.y = p.yaw + Math.PI / 2; b.castShadow = true; b.receiveShadow = true;
+      b.position.set(p.x, p.y + 3.5, p.z); b.rotation.y = p.yaw + Math.PI / 2; b.castShadow = true; b.receiveShadow = true;
       props.add(b);
       const w2 = new THREE.Mesh(new THREE.BoxGeometry(33.5, 2.2, 16.2), glass);
-      w2.position.set(p.x, p.y + 5.2, p.z); w2.rotation.y = p.yaw + Math.PI / 2; props.add(w2);
+      w2.position.set(p.x, p.y + 5.5, p.z); w2.rotation.y = p.yaw + Math.PI / 2; props.add(w2);
+      pads.push({ x: p.x, y: p.y, z: p.z, yaw: b.rotation.y, width: 34.2, depth: 16.2 });
+    }
+    if (groundGrid && pads.length) {
+      const bottoms = fitPaddock(groundGrid, pads);
+      const bases = new THREE.InstancedMesh(new THREE.BoxGeometry(), standMat, pads.length);
+      const matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
+      pads.forEach((p, i) => {
+        matrix.makeRotationY(p.yaw).scale(scale.set(p.width, p.y - bottoms[i], p.depth));
+        matrix.setPosition(p.x, (p.y + bottoms[i]) / 2, p.z);
+        bases.setMatrixAt(i, matrix);
+      });
+      bases.receiveShadow = true;
+      props.add(bases);
+      groundGeo.getAttribute('position').needsUpdate = true;
+      groundGeo.computeVertexNormals();
     }
   }
-  // props above may level the ground under them with flatten(groundGrid, ...) (ground.js); refresh the mesh after
-  if (groundGeo) { groundGeo.getAttribute('position').needsUpdate = true; groundGeo.computeVertexNormals(); }
   // distance boards before heavy braking zones
   if (!hwy && !touge) {
     let acc = 0;
