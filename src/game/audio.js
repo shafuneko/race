@@ -7,6 +7,7 @@ import { connectTvPropagation, makeTvReplayClockGuard, tvPathCapGain } from './e
 import { makeRivalObservations } from './enginesound/rivals.js';
 import { assignRivalVoices, rivalVoiceControl } from './enginesound/rival-voice.js';
 import { engineAudioCut, makeReplayCutOutput } from './enginesound/replay-cut.js';
+import { makeLiveCutOutput } from './enginesound/live-cut.js';
 import { audioPeakTorque, engineAudioLoad } from './enginesound/replay-source.js';
 import { cabinTransfer, connectCabinTransfer, mechanismCabinListener } from './enginesound/cabin.js';
 const PAUSE_FADE = 0.05, TITLE_ENGINE_TAIL = 10 * PAUSE_FADE;
@@ -37,6 +38,7 @@ export class CarAudio {
     const node = this.sim;
     if (!node) return;
     this.replayCutOutput?.stop(ctx.currentTime);
+    this.liveCutOutput?.stop(ctx.currentTime);
     if (this.tvPath) { this.tvPath.disconnect(); this.tvPath = null; this.tvClock = null; }
     // Disconnecting alone does not retire a zero-input Worklet.
     node.port.postMessage({ type: 'stop' });
@@ -444,6 +446,7 @@ export class CarAudio {
 
   _muteDrive(t) {
     this._setCoastRelease(this._driveAudio ? -1 : 0, t);
+    this.liveCutOutput?.stop(t);
     this.replayCutOutput?.stop(t);
     this._tvMode(null, t);
     for (const n of [this.simGain, this.whGain, this.eGain, this.iGain, this.sqGain, this.rdGain,
@@ -452,7 +455,7 @@ export class CarAudio {
     }
   }
 
-  update(car, paused, coastRunning = true) {
+  update(car, paused, coastRunning = true, livePhysicsStep = 0) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime, tc = 0.03;
     if (!this._driveAudio) { this._muteDrive(t); return; }
@@ -471,8 +474,15 @@ export class CarAudio {
       // exponential AudioParam's backend-dependent approach to zero.
       this._setCoastRelease(coastRunning ? +(car.throttleEff === 0) : -1, t);
       const cutParam=P('cut');
-      if (car.cutPlayback) this.replayCutOutput ||= makeReplayCutOutput();
-      if (!this.replayCutOutput?.apply(cutParam,car.cutPlayback,t)) cutParam.setValueAtTime(engineAudioCut(car),t);
+      if (livePhysicsStep > 0) {
+        this.replayCutOutput?.stop(t);
+        this.liveCutOutput ||= makeLiveCutOutput();
+        this.liveCutOutput.apply(cutParam,car,t,coastRunning && this.ctx.state === 'running',livePhysicsStep);
+      } else {
+        this.liveCutOutput?.stop(t);
+        if (car.cutPlayback) this.replayCutOutput ||= makeReplayCutOutput();
+        if (!this.replayCutOutput?.apply(cutParam,car.cutPlayback,t)) cutParam.setValueAtTime(engineAudioCut(car),t);
+      }
       P('ext').setTargetAtTime(this.ext, t, 0.2);
       P('boost').setTargetAtTime(fin(car.boost, 0, 2, 0), t, 0.02);
       // listening position: chase (exterior), onboard (muffled exhaust, cabin boom, intake/turbo up),

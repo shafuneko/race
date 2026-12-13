@@ -873,7 +873,7 @@ function frame(now) {
       (audio.listen ||= {}).barrierPan = barrierCameraPan(wallListener.side, track.lx[i], track.lz[i], f.x, f.z);
     }
     if (!paused && !raceMode && !cityPending && world.timing.lapActive) captureCutTransition(recCut, world.timing.lapTime, engineAudioCut(car));
-    audio.update(car, paused, !cityPending);
+    audio.update(car, paused, !cityPending, DT);
   }
   updateProbe(false);
   hud.update(dt, world, gp, settings, controls);
