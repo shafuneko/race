@@ -91,8 +91,7 @@ for(const [nx,ny] of [[8,3],[16,3],[16,8],[32,16]]){
       const err=Math.hypot(a.x-D*ux,a.y-D*uy);
       maxSteady=Math.max(maxSteady,err);
       assert.ok(err<1e-7&&a.plastic>=-1e-10);
-      if(B>0)assert.ok(Math.abs(a.w-w)<1e-9&&Math.abs(a.z-w)<1e-12);
-      else assert.equal(a.z,1);
+      assert.ok(Math.abs(a.w-w)<1e-9&&Math.abs(a.z-w)<1e-12);
       points++;
     }
   }

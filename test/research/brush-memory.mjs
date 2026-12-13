@@ -31,7 +31,9 @@ function crossing(x,y,dx,dy,D,dD){
 }
 
 export function memorySegment(p,ox,oy,z,w,sx,sy,base,T,endBase=base,depth=0){
-  if(base===0&&endBase===0)return {x:0,y:0,z:1,w:1,cap:0,ix:0,iy:0,plastic:0,temporal:0,release:U(p,ox,oy)};
+  // Same label at vanishing pressure: D=cap=0 returns zero traction
+  // and vp=|s|, the continuous limit of the loaded update. Only an
+  // incoming, fresh material point starts with w=z=1.
   const {kx,ky,ratio,tau,v0}=p,blend=-Math.expm1(-2*T/tau);
   // Lie update of the triangular state law. The endpoint capacity and
   // the stored z use the SAME value. w affects the next derivative.
