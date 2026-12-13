@@ -1,5 +1,6 @@
 // World rendering: sky, lights, terrain, track surface meshes, barriers, props, trees.
 import * as THREE from 'three';
+import { asphaltMaps, ASPHALT_SIZE } from './asphalt.js';
 import { gridOf, sinkUnderBand, fitPaddock } from './ground.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { SURF } from '../sim/track-core.js';
@@ -65,19 +66,13 @@ function groundMaterial(detail, stripes) {
 
 function makeTextures(venue = 'KIRISHIMA RING') {
   const R = rand(7);
-  // asphalt: fine, even aggregate (it should read as one dark grey at distance, like a real track),
-  // only a few long sealing seams for scale; large-scale variation comes from vertex colours (rubber, dust)
-  const asphalt = canvasTex(512, 512, (g, w, h) => {
-    g.fillStyle = '#35363a'; g.fillRect(0, 0, w, h);
-    const id = g.getImageData(0, 0, w, h); const d = id.data;
-    for (let i = 0; i < d.length; i += 4) {
-      const r = R(); const n = (r - 0.5) * 16 + (r > 0.985 ? 26 : 0) - (r < 0.02 ? 14 : 0);
-      d[i] += n; d[i + 1] += n; d[i + 2] += n + 1;
-    }
-    g.putImageData(id, 0, 0);
-    g.strokeStyle = 'rgba(14,14,16,.35)'; g.lineWidth = 1.2;
-    for (let k = 0; k < 3; k++) { g.beginPath(); let x = R() * w; g.moveTo(x, 0); for (let y = 0; y <= h; y += 16) { x += (R() - 0.5) * 3; g.lineTo(x, y); } g.stroke(); }
-  });
+  const maps = asphaltMaps();
+  const toTexture = (data) => canvasTex(ASPHALT_SIZE, ASPHALT_SIZE, (g) =>
+    g.putImageData(new ImageData(data, ASPHALT_SIZE, ASPHALT_SIZE), 0, 0));
+  const asphalt = toTexture(maps.albedo);
+  // Leave the legacy shared PRNG position unchanged for non-asphalt textures.
+  const advance = (n) => { if (R.skip) R.skip(n); else for (let i = 0; i < n; i++) R(); };
+  advance(512 * 512 + 3 * (1 + 33));
   asphalt.repeat.set(1, 1);
   const noiseGray = canvasTex(256, 256, (g, w, h) => {
     const id = g.createImageData(w, h); const d = id.data;
@@ -122,34 +117,9 @@ function makeTextures(venue = 'KIRISHIMA RING') {
     const n = 16;
     for (let x = 0; x < n; x++) for (let y = 0; y < 4; y++) { g.fillStyle = (x + y) % 2 ? '#111' : '#f4f4f4'; g.fillRect(x * w / n, y * h / 4, w / n, h / 4); }
   }, false);
-  // asphalt micro-relief: aggregate height field -> tangent-space normal map + roughness map
-  const NS = 512;
-  const hgt = new Float32Array(NS * NS);
-  for (let i = 0; i < hgt.length; i++) hgt[i] = R();
-  for (let k = 0; k < 2; k++) { // small blur -> stone-like bumps
-    const c = Float32Array.from(hgt);
-    for (let y = 0; y < NS; y++) for (let x = 0; x < NS; x++) {
-      let a = 0; for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) a += c[((y + dy + NS) % NS) * NS + ((x + dx + NS) % NS)];
-      hgt[y * NS + x] = a / 9;
-    }
-  }
-  const mkNormal = (h, n, strength) => canvasTex(n, n, (g) => {
-    const id = g.createImageData(n, n); const d = id.data;
-    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
-      const hx = h[y * n + (x + 1) % n] - h[y * n + (x - 1 + n) % n];
-      const hy = h[((y + 1) % n) * n + x] - h[((y - 1 + n) % n) * n + x];
-      let nx = -hx * strength, ny = -hy * strength, nz = 1; const l = Math.hypot(nx, ny, nz);
-      const o = (y * n + x) * 4; d[o] = (nx / l * 0.5 + 0.5) * 255; d[o + 1] = (ny / l * 0.5 + 0.5) * 255; d[o + 2] = (nz / l * 0.5 + 0.5) * 255; d[o + 3] = 255;
-    }
-    g.putImageData(id, 0, 0);
-  });
-  const asphaltN = mkNormal(hgt, NS, 9); asphaltN.colorSpace = THREE.NoColorSpace;
-  const asphaltR = canvasTex(NS, NS, (g) => {
-    const id = g.createImageData(NS, NS); const d = id.data;
-    for (let i = 0; i < NS * NS; i++) { const v = 218 + (hgt[i] - 0.5) * 70; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = v; d[i * 4 + 3] = 255; }
-    g.putImageData(id, 0, 0);
-  });
-  asphaltR.colorSpace = THREE.NoColorSpace;
+  advance(512 * 512); // the former independent asphalt normal noise
+  const asphaltN = toTexture(maps.normal); asphaltN.colorSpace = THREE.NoColorSpace;
+  const asphaltR = toTexture(maps.roughness); asphaltR.colorSpace = THREE.NoColorSpace;
   // grass blades atlas (alpha)
   const blades = canvasTex(256, 256, (g, w, h) => {
     g.clearRect(0, 0, w, h);
@@ -251,33 +221,39 @@ export function buildWorld(scene, track, quality, terrain) {
   // ---------- road ----------
   const rl = track.racingLine();
   const roadMat = new THREE.MeshStandardMaterial({
-    map: tex.asphalt, roughness: 1, roughnessMap: tex.asphaltR, normalMap: tex.asphaltN, normalScale: new THREE.Vector2(0.12, 0.12),
+    map: tex.asphalt, roughness: 1, roughnessMap: tex.asphaltR, normalMap: tex.asphaltN, normalScale: new THREE.Vector2(0.66, 0.66),
     metalness: 0, color: 0xffffff, vertexColors: true,
   });
-  tex.asphaltN.repeat.set(1, 1);
   roadMat.onBeforeCompile = (sh) => {
     withWorldPos(sh);
     sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-      {
-        vec2 wp = vWPos.xz;
-        float m1 = rrFbm(wp / 26.0), m2 = rrFbm(wp / 5.5 + 3.0);
-        float d2 = texture2D(map, wp / 17.0 + 0.5).r / ${tex.asphalt.userData.meanLin.toFixed(4)};
-        diffuseColor.rgb *= (0.86 + 0.26 * m1) * (0.94 + 0.12 * m2) * mix(1.0, d2, 0.35);
-        diffuseColor.rgb *= mix(vec3(1.0), vec3(1.03, 1.0, 0.95), smoothstep(0.55, 0.8, m1)); // sun-bleached patches
-      }`).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      roughnessFactor *= 0.82 + 0.22 * rrFbm(vWPos.xz / 9.0);`);
+      // Road vertex channels store separate race-line rubber and shoulder-dust
+      // masks. Apply them to reflectance, relief and roughness, not just color.
+      vec2 wp = vWPos.xz;
+      float roadPatch = rrFbm(wp / 22.0), grainBed = rrFbm(wp / 2.5 + 3.0);
+      float roadRubber = vColor.r * (0.82 + 0.30 * grainBed);
+      float roadDust = vColor.g * (0.75 + 0.45 * roadPatch);
+      float roadFade = (0.84 + 0.30 * roadPatch) * (0.90 + 0.19 * grainBed);
+      diffuseColor.rgb *= roadFade * mix(vec3(1.0), vec3(0.65, 0.65, 0.66), roadRubber);
+      diffuseColor.rgb *= mix(vec3(1.0), vec3(1.28, 1.19, 1.08), roadDust);
+      `).replace('#include <color_fragment>', '')
+        .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+          roughnessFactor *= mix(mix(0.97, 0.76, roadRubber), 1.07, roadDust);`)
+        .replace('#include <normal_fragment_maps>', `vec3 roadBaseNormal = normal;
+          #include <normal_fragment_maps>
+          normal = normalize(mix(normal, roadBaseNormal, 0.32 * roadRubber));`);
   };
-  roadMat.customProgramCacheKey = () => 'asphalt2';
+  roadMat.customProgramCacheKey = () => 'asphalt-aggregate';
   const road = new THREE.Mesh(ribbon(full, 26, (i, f) => -track.hw[i] + 2 * track.hw[i] * f, {
-    u: (i, d) => d / 4, v: (i, v) => v / 4,
+    // A 2.6 m tile gives the 1–3.5 px stone radius a plausible physical scale.
+    u: (i, d) => d / 2.6, v: (i, v) => v / 2.6,
     color: (i, d) => {
-      // rubbered racing line: darker & smoother where cars run; extra deposit in braking zones
       const off = d - rl[i];
+      const falloff = Math.exp(-off * off / 2.0);
       const k = Math.abs(track.k[i]);
-      const r = Math.exp(-off * off / 1.6) * (0.32 + Math.min(0.18, k * 8));
-      const edge = Math.max(0, Math.abs(d) - track.hw[i] + 1.2) * 0.08; // dusty edges
-      const c = 1 - r * 0.55 + edge;
-      return [c, c, c * 1.01];
+      const deposit = falloff * (0.56 + Math.min(0.26, k * 11));
+      const shoulder = Math.max(0, 1 - (track.hw[i] - Math.abs(d)) / 1.15);
+      return [deposit * (1 - shoulder * 0.65), shoulder * shoulder, 0];
     },
   }), roadMat);
   road.receiveShadow = true;
