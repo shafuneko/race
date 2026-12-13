@@ -241,6 +241,15 @@ export function mechWorkletMain() {
       this.T = { p: Tp, s: Ts, t: Tt, i: 320 };
       for (const pp of this.plist) { const Tz = this.T[pp.zone]; pp.setC(Math.sqrt(1.4 * R * Tz), sr, PATM / (R * Tz) * (pp.zone === 's' || pp.zone === 't' ? Tp / Tz : 1), P.convect !== false); }   // waves carry volume velocity; the cooled gas downstream moves slower (mass is conserved)
       this.cP = Math.sqrt(1.4 * R * Tp);
+      // Terminal impedance uses the port's preset area (not the moving
+      // pipe area). Only the thermal update changes its coefficients.
+      for (const n of this.opens) this.updateOutlet(n);
+      for (const n of this.iopens) this.updateOutlet(n);
+    }
+    updateOutlet(n) {
+      const Tn = n.intake ? this.T.i : this.T.t, A = n.port.A, sr = this.sr;
+      n.openK = 1 - Math.exp(-TAU * (0.35 * Tn / 300 * 343 / (TAU * Math.sqrt(A / Math.PI))) / sr);
+      n.openZ = (PATM / (R * Tn)) * Math.sqrt(1.4 * R * Tn) / A;
     }
     volumeAt(th) {
       if (this.p.rotary) return this.Vc + this.Vd * 0.5 * (1 - Math.cos(TAU * th / 540));   // Wankel face: smooth, no con-rod
@@ -517,11 +526,9 @@ export function mechWorkletMain() {
           send(n.port, pin(n.port) + n.inj);   // rigid end (side-branch resonator)
         } else if (n.t === 'open') {
           const pe = n.port, x = pin(pe);
-          const Tn = n.intake ? this.T.i : this.T.t;
-          n.lr += (x - n.lr) * (1 - Math.exp(-TAU * (0.35 * Tn / 300 * 343 / (TAU * Math.sqrt(pe.A / Math.PI))) / sr));
+          n.lr += (x - n.lr) * n.openK;
           const out = -0.97 * n.lr + n.inj; send(pe, out);
-          const Zc = (PATM / (R * Tn)) * Math.sqrt(1.4 * R * Tn) / pe.A;
-          n.u = (x - out) / Zc;                                          // volume velocity leaving the tailpipe
+          n.u = (x - out) / n.openZ;                                          // volume velocity leaving the tailpipe
         }
         n.inj = 0;
       }
