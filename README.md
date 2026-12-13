@@ -48,6 +48,8 @@ node test/sprint.mjs           # 峠（片道）の AI 走行
 ```
 
 ## コース生成（Python 3、numpy / scipy）
+- [筑波コース1000のデータ出典と再生成手順](docs/TSUKUBA_1000.md)
+
 `pipeline/courses/touge.py` が峠、`build.py` がサーキット・C1 を生成。OSM と国土地理院タイルのキャッシュ（数百MB）は同梱していないので、初回実行時にダウンロードされます。
 
 ## R4.2
