@@ -118,6 +118,8 @@ export function audit(directory,target,baselineFile,speed,jobs){
     pair('length',rule+'-12x8',rule+'-24x8');
     pair('length',rule+'-16x12',rule+'-32x12');
   }
+  pair('length','grid-16x6','grid-32x6');
+  pair('width','grid-12x8','grid-12x16');
   source.check();
   return {status:'provisional differences only; no independent reference',meta:source.meta,original,runs,differences};
 }

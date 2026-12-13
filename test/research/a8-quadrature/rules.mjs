@@ -51,6 +51,10 @@ export function jobs(){
   add('stretch',16,6,'phase');
   add('grid',16,6,'union');
   add('grid',16,12,'union');
+  // Supplementary: give each original 96-point grid both single-axis
+  // doublings at the same final budget.
+  add('grid',32,6);
+  add('grid',12,16);
   return jobs;
 }
 
