@@ -217,7 +217,12 @@ B.V8_FLAT_TT = () => { const b = net(); b.headers(Array(8).fill(0.3), 0.04);
   }
   b.muffler('L', 'dL', -0.5, { type: 'valved', first: true, td: 0.065, rzHz: drone(8) }); b.muffler('R', 'dR', 0.5, { type: 'valved', td: 0.065, rzHz: drone(8) });
   return { ...P4('V8_FLAT_TT'), name: 'V8 ツインスクロール 4.0L（M840T型）', topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8]]), itopo: intake(8, { rl: 0.24, rd: 0.042, turbo: true, pld: 0.15, plL: 0.5 }), intakeRad: IR_M, intakeLP: LP_M,
-    wgOpen: 0.52, turbPhys: true, comp: { d: 0.046, L: 0.6, V: 0.010, Utip: 430 }, mvalve: { rpm: 3500, thr: 0.7, minRpm: 2500 } }; };
+    // Stock diverter routes released charge back to the compressor inlet,
+    // not a free-air valve. d/L/V, return area, and valve control remain
+    // equivalent-model estimates for the paired hardware, not OEM data.
+    wgOpen: 0.52, turbPhys: true,
+    comp: { d: 0.046, L: 0.6, V: 0.010, Utip: 430, returnD: 0.020, inletBuild: 'factory-recirculating' },
+    mvalve: { rpm: 3500, thr: 0.7, minRpm: 2500 } }; };
 // 72° V10, LFA-inspired routing. Equal 5-into-1 banks stay separate until
 // the central can; above 3000 rpm the short valved path leads to one common
 // resonance chamber and three outlets. The split intake surge volume comes

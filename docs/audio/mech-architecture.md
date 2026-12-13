@@ -28,3 +28,9 @@ Primary references:
 - [Toyota LFA specs](https://global.toyota/en/detail/308263)
 - [Nissan S15 fact file](https://www.nissan-global.com/PDF/ff_fy01e.pdf#page=12)
 - [Mazda 13B history and specifications](https://www.mazda.com/en/experience/mspr/motorsports/lemans/r26b/) and [Mazda RENESIS port comparison](https://www.mazda.com/content/dam/mazda/corporate/mazda-com/ja/pdf/innovation/monozukuri/technology/tech-review/2003/2003_no001.pdf#page=5)
+
+### 720S stock diverter and receiver
+
+[McLaren's 720S technical overview](https://cars.mclaren.com/en/super-series/720s) specifies electrically actuated twin-scroll turbos. McLaren distinguishes rear-fender intake trim from the concealed radiator cooling paths in the doors. The [BlackBoost M840T adapter manufacturer](https://www.blackboostusa.com/products/mclaren-m838t-m840t-fta-adapter) describes its fitting as replacing the factory return-to-intake route with a vent to atmosphere. The stock preset therefore routes charge relief to the existing intake duct observer instead of also adding a direct free-air hiss. The 20 mm input is an effective acoustic branch area estimate, not a production bore or valve calibration; boost and exhaust equations are unchanged. The two turbo groups, twin-scroll exhaust and flat-plane cadence are unchanged, and a single equivalent intake source is sufficient for this receiver (not a per-bank manifold reconstruction).
+
+Camera leakage uses the equal-power distance to two nominal rear-quarter inlet points and distance to the rear exhaust outlet. The original S15 source positions and tuned calibration are unchanged. These are geometry-relative approximations, not measurements of the stock airboxes, doors or mounts. Do not transfer the 750S exhaust-valve map or outlet sound to the 720S; no OEM 720S valve map/rest-of-exhaust dimensions are asserted here.

@@ -775,6 +775,18 @@ function frame(now) {
       inletRxP.set(0.22, 0.15 - h, 0.43 * len).applyQuaternion(pose.quaternion).add(pose.position);
       tailRxP.set(0, 0.21 - h, -0.49 * len).applyQuaternion(pose.quaternion).add(pose.position);
       audio.listen = { inletM: camera.position.distanceTo(inletRxP), tailM: camera.position.distanceTo(tailRxP) };
+    } else if (car.spec.sound === 'V8_FLAT_TT') {
+      // The 720S feeds through both rear-quarter inlets. Use an equivalent
+      // equal-power distance for the shared acoustic stem, not a second DSP.
+      // The positions are dimension-relative estimates, not measured mounts.
+      const [len, width] = car.spec.dims, h = car.spec.cgHeight;
+      const pose = carView.root;
+      inletRxP.set(0.42 * width, 0.72 - h, -0.20 * len).applyQuaternion(pose.quaternion).add(pose.position);
+      const left = Math.max(0.5, camera.position.distanceTo(inletRxP));
+      inletRxP.set(-0.42 * width, 0.72 - h, -0.20 * len).applyQuaternion(pose.quaternion).add(pose.position);
+      const right = Math.max(0.5, camera.position.distanceTo(inletRxP));
+      tailRxP.set(0, 0.68 - h, -0.48 * len).applyQuaternion(pose.quaternion).add(pose.position);
+      audio.listen = { inletM: Math.SQRT2 / Math.hypot(1 / left, 1 / right), tailM: camera.position.distanceTo(tailRxP) };
     }
     audio.update(car, paused);
   }
