@@ -3,6 +3,7 @@ import { World, DT } from '../sim/world.js';
 import { Controls } from './input.js';
 import { setTractionMode } from '../sim/control/traction-mode.js';
 import { CarAudio } from './audio.js';
+import { resolveEngineAudioMode } from './enginesound/rate.js';
 import { buildWorld, buildSkyAndLights, grassTime } from './scene.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -55,7 +56,7 @@ const b64 = {
 function loadStore() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
 function saveStore(o) { try { localStorage.setItem(STORE, JSON.stringify(o)); } catch (e) { console.warn(e); } }
 const store = loadStore();
-const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, quality: qLevel, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, exhaustIR: 'D', engineSynth: isTouch ? 'lite' : 'mech', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {});
+const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, quality: qLevel, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, exhaustIR: 'D', engineSynth: 'auto', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {});
 
 // ---------- renderer ----------
 const renderer = new THREE.WebGLRenderer({ antialias: quality.level !== 'high', powerPreference: 'high-performance' });
@@ -259,6 +260,12 @@ if (!settings.style) settings.style = Object.keys(STYLES).find((k) => Object.ent
 // R2: real off-track physics on every course; timing strictness remains course-specific.
 const strictTiming = () => LAY.theme !== 'highway' && LAY.theme !== 'touge';
 const tyreStart = () => (car.spec && car.spec.slick ? 85 : 45);
+let engineAudioChoice;
+const requestedEngineAudio = () => resolveEngineAudioMode(settings.engineSynth, car.spec?.sound, isTouch, navigator.hardwareConcurrency);
+function prepareEngineAudio() {
+  engineAudioChoice = settings.engineSynth;
+  audio.setSynth(requestedEngineAudio());
+}
 function applySettings() {
   if (STYLES[settings.style]) Object.assign(settings, STYLES[settings.style]);
   settings.steerAssist = settings.assistLevel !== 'off';
@@ -266,7 +273,10 @@ function applySettings() {
   for (const id of ['tele', 'scrimBl']) { const el = document.getElementById(id); if (el) el.style.display = settings.tele === false ? 'none' : ''; }
   car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
   setOffTrack('real'); world.timing.strict = strictTiming();
-  audio.setVolume(settings.volume); audio.setIR(settings.exhaustIR || 'D'); audio.setSynth(settings.engineSynth);
+  audio.setVolume(settings.volume); audio.setIR(settings.exhaustIR || 'D');
+  // Automatic mode is latched while driving. Only an explicit menu choice
+  // can change it mid-session; graphics/camera updates cannot restart audio.
+  if (settings.engineSynth !== engineAudioChoice) prepareEngineAudio();
   store.settings = settings; saveStore(store);
 }
 applySettings();
@@ -375,7 +385,7 @@ function clearRace() {
 }
 function startRace() {
   if (CITY) return;
-  audio.start();
+  prepareEngineAudio(); audio.start();
   clearRace();
   const lvl = AI_LEVELS[settings.rLevel] || AI_LEVELS.normal;
   const n = Math.max(1, Math.min(7, settings.rOpps | 0 || 5)), laps = Math.max(1, settings.rLaps | 0 || 3);
@@ -601,7 +611,7 @@ function coursePreview(id) {
 }
 function startDriving(fromGarage) {
   if (raceMode) { clearRace(); fromGarage = true; }
-  audio.start();
+  prepareEngineAudio(); audio.start();
   if (!started || fromGarage) { started = true; restart(); }
   ui.close();
   if (isTouch && document.documentElement.requestFullscreen && !document.fullscreenElement) document.documentElement.requestFullscreen().catch(() => {});
@@ -609,6 +619,7 @@ function startDriving(fromGarage) {
 const ui = createUI({
   settings, store, fmtTime, ENGINE_POS, DRIVE, SETUP_FIELDS, engines: ENGINE_LIB, cars: { CARS, CAR_ORDER }, isTouch, controls, car, world,
   saveStore: () => saveStore(store), applySettings, applyLayout, setupPost, buildLineMesh,
+  engineAudioMode: () => audio.sim && !audio.mech ? 'classic' : audio.synth,
   curCode, codeOf: (e, d, m = settings.motor, c = settings.car) => layoutCode(e, d, m, c), medalSet: () => medalSet, history: () => history,
   isStarted: () => started, startDriving,
   quick: () => { if (CITY) return restart(); world.quickStart(); resetRun(); },
@@ -626,7 +637,7 @@ const ui = createUI({
     settings.cityPin = { x: Math.round(x), z: Math.round(z) }; store.settings = settings; saveStore(store);
     if (!CITY) { settings.course = 'city'; store.settings = settings; saveStore(store); const tl = document.getElementById('tiLoad'); if (tl) { tl.style.display = ''; tl.textContent = '街を読み込み中…'; } location.reload(); return; }
     if (raceMode) clearRace();
-    started = true; audio.start(); cityGo(settings.cityPin); resetRun(); ui.close();
+    started = true; prepareEngineAudio(); audio.start(); cityGo(settings.cityPin); resetRun(); ui.close();
   },
   coursePreview: (id) => coursePreview(id).pts,
   selectCourse: (id) => { settings.course = id; store.settings = settings; saveStore(store); const tl = document.getElementById('tiLoad'); if (tl) { tl.style.display = ''; tl.textContent = 'コースを読み込み中…'; } location.reload(); },
