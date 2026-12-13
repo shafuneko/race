@@ -6,18 +6,28 @@ const LEN = 4.24, WID = 1.775;
 
 const gltfCache = new Map();
 function markShared(gltf) { gltf.scene.traverse((o) => { if (o.geometry) o.geometry.userData.shared = true; }); return gltf; }
-function loadGLTF(url) {
+function loadGLTF(url, signal) {
   if (!gltfCache.has(url)) {
     gltfCache.set(url, url.endsWith('.json')
       // GLB packed as base64 inside JSON (hosts that only serve web file types)
-      ? fetch(url).then((r) => r.json()).then((j) => {
+      ? fetch(url, { signal }).then((r) => { if (!r.ok) throw new Error('Asset HTTP ' + r.status); return r.json(); }).then((j) => {
         const bin = atob(j.glb); const u = new Uint8Array(bin.length);
         for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
         return new Promise((res, rej) => new GLTFLoader().parse(u.buffer, '', res, rej));
       }).then(markShared)
       : new Promise((res, rej) => new GLTFLoader().load(url, res, undefined, rej)).then(markShared));
+    // A cancelled or failed launch can be retried.
+    const request = gltfCache.get(url);
+    request.catch(() => { if (gltfCache.get(url) === request) gltfCache.delete(url); });
   }
   return gltfCache.get(url);
+}
+export function prepareCarModel(url, signal) {
+  return url ? loadGLTF(url, signal) : Promise.resolve();
+}
+export function resetCarViews() {
+  gltfCache.clear();
+  upgraded.clear();
 }
 // Tripo exports one baseColor texture with a flat matte PBR. We classify every texel by colour into
 // paint / glass / lamp / bright metal / dark trim / rubber and give each a physical response:
@@ -289,11 +299,11 @@ export class CarView {
       this.setExhaust([new THREE.Vector3(0.45, -0.28, -2.18), new THREE.Vector3(-0.45, -0.28, -2.18)]);
     }
     this.flameT = 0;
-    if (opts.glb) { this.placeholder.visible = false; for (const v of this.wheels) v.steer.visible = false; if (this.blobRoot) this.blobRoot.visible = false; this.loadGLB(opts.glb); }
+    if (opts.glb) { this.placeholder.visible = false; for (const v of this.wheels) v.steer.visible = false; if (this.blobRoot) this.blobRoot.visible = false; this.ready = this.loadGLB(opts.glb); }
   }
 
   loadGLB(url) {
-    loadGLTF(url).then((gltf) => {
+    return loadGLTF(url).then((gltf) => {
       if (this.disposed) return;
       const sp = this.car.spec;
       const scene = gltf.scene.clone(true);
@@ -345,7 +355,7 @@ export class CarView {
       const tips = (gltf.asset.extras && gltf.asset.extras.exhaust) || [[0.134, 0.0625, -0.49], [0.113, 0.0625, -0.49], [-0.113, 0.0625, -0.49], [-0.134, 0.0625, -0.49]];
       const toBody = (t) => new THREE.Vector3(t[0] * s, holder.position.y + t[1] * s, holder.position.z + t[2] * s - 0.04);
       this.setExhaust(tips.map(toBody));
-    }).then(() => { for (const v of this.wheels) v.steer.visible = true; if (this.blobRoot) this.blobRoot.visible = true; this.onReady && this.onReady(); }).catch((e) => { console.warn('GLB load failed', e); this.placeholder.visible = true; if (this.blobRoot) this.blobRoot.visible = true; for (const v of this.wheels) v.steer.visible = true; this.onReady && this.onReady(); });
+    }).then(() => { if (this.disposed) return; for (const v of this.wheels) v.steer.visible = true; if (this.blobRoot) this.blobRoot.visible = true; this.onReady && this.onReady(); }).catch((e) => { if (this.disposed) return; console.warn('GLB load failed', e); this.placeholder.visible = true; if (this.blobRoot) this.blobRoot.visible = true; for (const v of this.wheels) v.steer.visible = true; this.onReady && this.onReady(); });
   }
 
   // free this car's own GPU objects (model geometry and the shared textures stay cached)

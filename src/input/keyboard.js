@@ -1,15 +1,15 @@
 export function bindKeyboard() {
     addEventListener('keydown', (e) => {
       if (this.capture) { e.preventDefault(); if (e.code !== 'Escape') this.capture.done({ kind: 'key', code: e.code }); else this.capture.done(null); return; }
-      if (e.repeat) return;
+      if (this.menuOpen || e.repeat) return;
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
       this.keys.add(e.code);
       this.device = 'keyboard';
       for (const [act, codes] of Object.entries(this.B.key)) if (codes && codes.includes(e.code) && !['steerL', 'steerR', 'throttle', 'brake', 'handbrake', 'clutch', 'look'].includes(act)) this.actions.push(act);
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Backspace', 'Enter'].includes(e.code)) e.preventDefault();
-    });
-    addEventListener('keyup', (e) => { this.keys.delete(e.code); });
-    addEventListener('blur', () => this.keys.clear());
+    }, { signal: this.signal });
+    addEventListener('keyup', (e) => { this.keys.delete(e.code); }, { signal: this.signal });
+    addEventListener('blur', () => this.keys.clear(), { signal: this.signal });
 }
 
 export function readKeyboard(k, B) {

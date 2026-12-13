@@ -7,7 +7,7 @@ export function bindTilt() {
       let tilt;
       if (ang === 90) tilt = e.beta; else if (ang === -90 || ang === 270) tilt = -e.beta; else tilt = e.gamma;
       this.tiltVal = clamp(-tilt / 28, -1, 1);
-    });
+    }, { signal: this.signal });
 }
 
 export async function requestTilt() {

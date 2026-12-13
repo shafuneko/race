@@ -2,7 +2,7 @@
 import * as THREE from 'three';
 import { gridOf, sinkUnderBand } from './ground.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
-import { SURF } from '../sim/track.js';
+import { SURF } from '../sim/track-core.js';
 import { idealLap } from '../sim/laptime.js';
 import { buildSpec } from '../sim/carspec.js';
 
@@ -181,7 +181,7 @@ function makeTextures(venue = 'KIRISHIMA RING') {
 }
 
 export const grassTime = { value: 0 };
-export function buildWorld(scene, track, quality) {
+export function buildWorld(scene, track, quality, terrain) {
   const tex = makeTextures(track.layout.name && track.layout.id !== 'kirishima' ? track.layout.name : 'KIRISHIMA RING');
   const N = track.N, ds = track.ds;
   const hwy = track.layout.theme === 'highway', touge = track.layout.theme === 'touge';
@@ -615,8 +615,7 @@ export function buildWorld(scene, track, quality) {
   // ---------- terrain ----------
   // groundAt(x, z): height of the drawn ground mesh (props and trees stand on this, not on the analytic terrainY)
   let groundAt = null, groundGrid = null, groundGeo = null;
-  if (touge && track.layout.dem) tougeTerrain();
-  else if (!cityBg) {
+  if (!(touge && track.layout.dem) && !cityBg) {
     let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
     for (let i = 0; i < N; i++) { minx = Math.min(minx, track.x[i]); maxx = Math.max(maxx, track.x[i]); minz = Math.min(minz, track.z[i]); maxz = Math.max(maxz, track.z[i]); }
     const pad = 900;
@@ -1053,7 +1052,7 @@ export function buildWorld(scene, track, quality) {
 
   // ---------- mountain pass: real terrain from the GSI DEM grid (loaded after the road), verge, forest ----------
   function tougeTerrain() {
-    fetch(track.layout.dem).then((r) => r.json()).then((D) => {
+    const draw = (D) => {
       const NX = D.nx, NZ = D.nz, bin = atob(D.h), hg = new Float32Array(NX * NZ);
       for (let k = 0; k < hg.length; k++) hg[k] = (bin.charCodeAt(k * 2) | (bin.charCodeAt(k * 2 + 1) << 8)) * D.scale + D.off;
       const dem = (x, z) => {
@@ -1151,8 +1150,12 @@ export function buildWorld(scene, track, quality) {
         }
         addTrees(items);
       }
-    }).catch((e) => console.warn('DEM load failed', e));
+    };
+    // Browser launch resolves the selected DEM beforehand; scene tools can still fetch it.
+    if (terrain) draw(terrain);
+    else fetch(track.layout.dem).then((r) => r.json()).then(draw).catch((e) => console.warn('DEM load failed', e));
   }
+  if (touge && track.layout.dem) tougeTerrain();
   return { tex };
 }
 

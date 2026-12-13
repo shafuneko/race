@@ -45,7 +45,8 @@ jobs:
       - name: Validate build outputs
         run: |
           test -s dist/index.html
-          test -s dist/game.js
+          test -s dist/launch.js
+          test -s dist/layouts/kirishima.json
           touch dist/.nojekyll
       - uses: actions/upload-pages-artifact@v3
         if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
