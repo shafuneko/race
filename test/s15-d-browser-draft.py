@@ -71,20 +71,31 @@ script = r"""async () => {
       return [out.getChannelData(0),out.getChannelData(1)];
     }
     const [b,w,c,gainOnly,delayOnly]=await Promise.all(['base','wide','chase','gain-only','delay-only'].map(m=>render(m,[impulse,impulse])));
-    const start=a=>a.findIndex(x=>Math.abs(x)>1e-5);
-    const delays=[(start(w[0])-start(b[0]))/sr,(start(c[0])-start(b[0]))/sr];
-    const gains=[20*Math.log10(rms(w[0])/rms(b[0])),20*Math.log10(rms(c[0])/rms(b[0]))];
-    near(delays[0],wide/343,1.5/sr,'WIDE delay');near(delays[1],chase/343,1.5/sr,'CHASE delay');
-    near(gains[0],0,.06,'WIDE pressure');near(gains[1],20*Math.log10(wide/chase),.06,'CHASE pressure');
-    // Independently rule out gain-only and a duplicate delay/gain combination.
+    // Absolute threshold onset is amplitude dependent. Measure normalized energy centroid
+    // as well as matching the independently wired native delay's complete waveform.
+    const onset=a=>a.findIndex(x=>Math.abs(x)>1e-5);
+    const centroid=a=>{let sum=0, moment=0;for(let i=0;i<a.length;i++){const e=a[i]*a[i];sum+=e;moment+=i*e;}return moment/sum;};
+    const measured=a=>(centroid(a)-centroid(b[0]))/sr;
+    const level=a=>20*Math.log10(rms(a)/rms(b[0]));
+    const delays=[measured(w[0]),measured(c[0])], gains=[level(w[0]),level(c[0])];
+    const pressure=wide/chase;
+    const onsetSamples=[w[0],c[0],gainOnly[0],delayOnly[0]].map(a=>onset(a)-onset(b[0]));
+    const delayRef=measured(delayOnly[0]);
+    let referenceResidual=0;
+    for(let i=0;i<n;i++)referenceResidual=Math.max(referenceResidual,Math.abs(c[0][i]-pressure*delayOnly[0][i]));
+    console.log(JSON.stringify({sr,onsetSamples,centroidDelaysSamples:delays.map(v=>v*sr),delayRefSamples:delayRef*sr,referenceResidual}));
+    near(delayRef,chase/343,1.5/sr,'independent native CHASE delay');
+    near(referenceResidual,0,2e-6,'CHASE matches independent native delay + gain');
+    near(delays[0],wide/343,1.5/sr,'WIDE delay');
+    near(delays[1],chase/343,1.5/sr,'CHASE delay');
+    near(gains[0],0,.06,'WIDE pressure');
+    near(gains[1],20*Math.log10(pressure),.06,'CHASE pressure');
     ok(Math.abs(delays[1])>100/sr && Math.abs(delays[1]-2*chase/343)>.010,'delay negative controls');
-    ok(Math.abs(gains[1])>4 && Math.abs(gains[1]-2*20*Math.log10(wide/chase))>4,'gain negative controls');
-    const negative=[[gainOnly[0],0,20*Math.log10(wide/chase)],[delayOnly[0],chase/343,0]];
-    for(const [a, delay, gain] of negative){
-      near((start(a)-start(b[0]))/sr,delay,1.5/sr,'native negative control delay');
-      near(20*Math.log10(rms(a)/rms(b[0])),gain,.06,'native negative control gain');
-    }
-    result[sr]={impulseDelaysMs:delays.map(x=>x*1000),impulseGainDB:gains};
+    ok(Math.abs(gains[1])>4 && Math.abs(gains[1]-2*20*Math.log10(pressure))>4,'gain negative controls');
+    near(measured(gainOnly[0]),0,1.5/sr,'native gain-only delay');
+    near(level(gainOnly[0]),20*Math.log10(pressure),.06,'native gain-only pressure');
+    near(level(delayOnly[0]),0,.06,'native delay-only pressure');
+    result[sr]={impulseDelaysMs:delays.map(x=>x*1000),impulseGainDB:gains,onsetSamples,delayRefSamples:delayRef*sr,referenceResidual};
     for(const div of [1,2]){
       const c=new OfflineAudioContext(5,n,sr);
       // A fast OfflineAudioContext can finish before a main-to-worklet MessagePort
@@ -140,6 +151,7 @@ try:
         context.route("**/*", lambda r: r.continue_() if r.request.url.startswith(url + "/") else r.abort())
         page = context.new_page()
         page.goto(url + "/src/game/enginesound/s15-tail-path.js", wait_until="domcontentloaded")
+        page.on('console', lambda msg: print('browser:', msg.text, flush=True))
         result = page.evaluate(script)
         print(json.dumps(dict(browser=browser.version, findings=result), indent=2))
         for sample_rate in result.values():
