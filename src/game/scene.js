@@ -1,3 +1,5 @@
+import { paintWoodlandAtlas, woodlandCover, woodlandProbability, woodlandSpecies } from './sugo-woodland.js';
+import { packSugoAggregate, sugoCoverGLSL } from './sugo-ground.js';
 // World rendering: sky, lights, terrain, track surface meshes, barriers, props, trees.
 import * as THREE from 'three';
 import { gridOf, sinkUnderBand, fitPaddock } from './ground.js';
@@ -34,7 +36,7 @@ function withWorldPos(sh) {
 }
 // natural ground: vertex colour = surface type; detail = grass-blade texture sampled at two world scales;
 // macro = dry/lush patches and brightness drift; steep slopes turn to earth. Optional mown stripes.
-function groundMaterial(detail, stripes) {
+function groundMaterial(detail, stripes, sugo = false) {
   const mat = new THREE.MeshStandardMaterial({ map: detail, vertexColors: true, roughness: 0.97 });
   mat.onBeforeCompile = (sh) => {
     withWorldPos(sh);
@@ -53,18 +55,18 @@ function groundMaterial(detail, stripes) {
         vec3 earth = vec3(0.36, 0.30, 0.22);
         float slope = smoothstep(0.86, 0.7, vWNrm.y) * grass;
         vec3 base = mix(vColor.rgb * tint * bright, earth * (0.8 + 0.4 * n2), slope * 0.8);
-        vec3 gcol = base * det * 0.56; float gl = dot(gcol, vec3(0.3, 0.59, 0.11)); diffuseColor.rgb *= mix(vec3(gl), gcol, 0.8);
-      }`).replace('#include <color_fragment>', stripes ? `
+        ${sugo ? sugoCoverGLSL(stripes) : `vec3 gcol = base * det * 0.56; float gl = dot(gcol, vec3(0.3, 0.59, 0.11)); diffuseColor.rgb *= mix(vec3(gl), gcol, 0.8);`}
+      }`).replace('#include <color_fragment>', stripes && !sugo ? `
       { float dd = abs(vStripeU) * 4.0; float w = fwidth(dd);
         float st = smoothstep(0.5 - w / 6.4, 0.5 + w / 6.4, abs(fract(dd / 6.4) - 0.5) * 2.0);
         float grassS = step(vColor.r * 1.2, vColor.g);
         diffuseColor.rgb *= mix(1.0, mix(0.9, 1.1, st), grassS); }` : '');
   };
-  mat.customProgramCacheKey = () => 'ground' + (stripes ? 's' : '');
+  mat.customProgramCacheKey = () => 'ground' + (stripes ? 's' : '') + (sugo ? ':sugo' : '');
   return mat;
 }
 
-function makeTextures(venue = 'KIRISHIMA RING') {
+function makeTextures(venue = 'KIRISHIMA RING', sugo = false) {
   const R = rand(7);
   // asphalt: fine, even aggregate (it should read as one dark grey at distance, like a real track),
   // only a few long sealing seams for scale; large-scale variation comes from vertex colours (rubber, dust)
@@ -174,6 +176,7 @@ function makeTextures(venue = 'KIRISHIMA RING') {
       }
     }
   });
+  if (sugo) packSugoAggregate(grassDet.image, rand(487));
   grassDet.anisotropy = 8; grassDet.colorSpace = THREE.NoColorSpace;
   const meanOf = (t) => { const c = t.image, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let a = 0; for (let i = 0; i < d.length; i += 4) a += d[i]; return a / (d.length / 4) / 255; };
   grassDet.userData.mean = meanOf(grassDet);
@@ -183,7 +186,8 @@ function makeTextures(venue = 'KIRISHIMA RING') {
 
 export const grassTime = { value: 0 };
 export function buildWorld(scene, track, quality, terrain) {
-  const tex = makeTextures(track.layout.name && track.layout.id !== 'kirishima' ? track.layout.name : 'KIRISHIMA RING');
+  const sugoGround = track.layout.id === 'sugo';
+  const tex = makeTextures(track.layout.name && track.layout.id !== 'kirishima' ? track.layout.name : 'KIRISHIMA RING', sugoGround);
   const N = track.N, ds = track.ds;
   const hwy = track.layout.theme === 'highway', touge = track.layout.theme === 'touge';
   const hid = track.hiddenI;   // sprint: the hidden connector (never drawn)
@@ -266,9 +270,22 @@ export function buildWorld(scene, track, quality, terrain) {
         diffuseColor.rgb *= (0.86 + 0.26 * m1) * (0.94 + 0.12 * m2) * mix(1.0, d2, 0.35);
         diffuseColor.rgb *= mix(vec3(1.0), vec3(1.03, 1.0, 0.95), smoothstep(0.55, 0.8, m1)); // sun-bleached patches
       }`).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      roughnessFactor *= 0.82 + 0.22 * rrFbm(vWPos.xz / 9.0);`);
+        // The existing asphalt vertex tint encodes rubber deposits and dusty
+        // shoulders. Keep the albedo, grain normal and shadows; polish only
+        // the tyre path so diffuse pavement still reads as dry.
+        float roadRun = 1.0 - exp(-6.0 * max(0.0, 1.0 - vColor.r));
+        roughnessFactor *= mix(0.93, 0.77, roadRun) + 0.14 * rrFbm(vWPos.xz / 9.0);
+      `).replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+        #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+          // Use only the prefiltered course sky already sampled by Three.
+          // Lift its broad grazing lobe, not diffuse fill or scene exposure.
+          float roadNoV = saturate(dot(geometryNormal, geometryViewDir));
+          float roadGrazing = 1.0 - roadNoV;
+          radiance += iblRadiance * (roadGrazing * roadGrazing * mix(0.95, 1.64, roadRun));
+        #endif
+      `);
   };
-  roadMat.customProgramCacheKey = () => 'asphalt2';
+  roadMat.customProgramCacheKey = () => 'asphalt-dry-grazing';
   const road = new THREE.Mesh(ribbon(full, 26, (i, f) => -track.hw[i] + 2 * track.hw[i] * f, {
     u: (i, d) => d / 4, v: (i, v) => v / 4,
     color: (i, d) => {
@@ -355,11 +372,11 @@ export function buildWorld(scene, track, quality, terrain) {
 
   // ---------- runoff (grass / gravel / paved) ----------
   const runColor = (t) => t === SURF.GRAVEL ? [0.74, 0.67, 0.53] : t === SURF.PAVED ? [0.33, 0.34, 0.36] : [0.29, 0.44, 0.17];
-  const runMat = groundMaterial(tex.grassDet, true);
+  const runMat = groundMaterial(tex.grassDet, true, sugoGround);
   for (const side of [1, -1]) {
     const curb = side > 0 ? track.curbL : track.curbR, wall = side > 0 ? track.wallL : track.wallR, run = side > 0 ? track.runL : track.runR;
     const g = ribbon(full, 8, (i, f) => side * (track.hw[i] + curb[i] + (wall[i] + 1.5 - track.hw[i] - curb[i]) * f), {
-      u: (i, d) => d / 4, v: (i, v) => v / 4, flip: side < 0,
+      u: (i, d) => (sugoGround ? Math.max(0, Math.abs(d) - track.hw[i] - curb[i]) : d) / 4, v: (i, v) => v / 4, flip: side < 0,
       color: (i, d, f) => {
         const c = runColor(run[i]);
         let k = 0.93 + 0.1 * Math.sin(i * 0.013 + f * 3);
@@ -651,7 +668,7 @@ export function buildWorld(scene, track, quality, terrain) {
     sinkUnderBand(grid, track, hid, (i, side) => (side > 0 ? track.wallL[i] : track.wallR[i]) + 1.5, H, 0.4);
     groundAt = grid.at; groundGrid = grid; groundGeo = g;
     g.computeVertexNormals();
-    const m = new THREE.Mesh(g, groundMaterial(tex.grassDet, false));
+    const m = new THREE.Mesh(g, groundMaterial(tex.grassDet, false, sugoGround));
     m.receiveShadow = true; m.castShadow = quality.level !== 'low';
     scene.add(m);
     if (coast) {
@@ -926,6 +943,7 @@ export function buildWorld(scene, track, quality, terrain) {
     const atlas = canvasTex(1024, 512, (g, w, h) => {
       g.clearRect(0, 0, w, h);
       const R = rand(77);
+      if (sugoGround) { paintWoodlandAtlas(g, w, h, R); return; }
       const blob = (x, y, rx, ry, col) => { g.fillStyle = col; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill(); };
       const cedar = (ox, seed) => {
         const cx = ox + 128, top = 18 + seed * 20, base = h - 70;
@@ -983,26 +1001,81 @@ export function buildWorld(scene, track, quality, terrain) {
       return geo;
     };
     const mat = new THREE.MeshStandardMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1, alphaToCoverage: quality.level === 'high' });
+    if (sugoGround) {
+      // These texture cards represent up-lit crowns even on their back faces.
+      mat.onBeforeCompile = (sh) => {
+        sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>',
+          '#include <normal_fragment_begin>\n normal *= faceDirection; nonPerturbedNormal = normal;');
+      };
+      mat.customProgramCacheKey = () => 'sugo-woodland-crown';
+    }
     const R = rand(5);
     const items = [[], [], [], []];
-    let tries = 0, n = 0;
-    while (n < count && tries < count * 30) {
-      tries++;
-      const i = Math.floor(R() * N);
-      const side = R() < 0.5 ? 1 : -1;
-      const wall = side > 0 ? track.wallL[i] : track.wallR[i];
-      const d = side * (wall + 7 + Math.pow(R(), 1.4) * 260);
-      const x = track.x[i] + track.lx[i] * d, z = track.z[i] + track.lz[i] * d;
-      const q2 = nearest(x, z);
-      const w2 = q2.d >= 0 ? track.wallL[q2.i] : track.wallR[q2.i];
-      if (Math.abs(q2.d) < w2 + 6) continue;
-      if (inPaddock(q2.s, 20) && Math.abs(q2.d) < 80) continue;   // keep the paddock clear
-      if (seaK(z) > 0.05) continue;                               // no trees on the beach
-      const y = (groundAt ? groundAt(x, z) : terrainY(x, z, q2)) - 0.2;
-      const type = R() < 0.6 ? (R() < 0.5 ? 0 : 1) : (R() < 0.5 ? 2 : 3);
-      const sc = (type < 2 ? 17 : 11) * (0.7 + R() * 0.55);
-      items[type].push([x, y, z, sc, R() * 6.28]);
-      n++;
+    if (sugoGround) {
+      // Relocate the same maximum count into seeded pockets; existing exclusions still win.
+      const stems = new Map(), spacing = 4.2;
+      const id = (a, b) => a + ',' + b;
+      let rawCount = 0;
+      for (let attempts = 0; rawCount < count && attempts < count * 34; attempts++) {
+        const i = Math.floor(R() * N), side = R() < 0.5 ? 1 : -1;
+        const wall = side > 0 ? track.wallL[i] : track.wallR[i];
+        const setback = 8 + Math.pow(R(), 1.13) * 280, d = side * (wall + setback);
+        const x = track.x[i] + track.lx[i] * d, z = track.z[i] + track.lz[i] * d;
+        if (R() > woodlandProbability(woodlandCover(x, z), setback) || seaK(z) > 0.05) continue;
+        const a = Math.floor(x / spacing), b = Math.floor(z / spacing);
+        let space = true;
+        for (let dz = -1; dz <= 1 && space; dz++) for (let dx = -1; dx <= 1 && space; dx++)
+          for (const [sx, sz] of stems.get(id(a + dx, b + dz)) || [])
+            if ((sx - x) ** 2 + (sz - z) ** 2 < spacing * spacing) { space = false; break; }
+        if (!space) continue;
+        const q = nearest(x, z), w = q.d >= 0 ? track.wallL[q.i] : track.wallR[q.i];
+        if (Math.abs(q.d) < w + 6 || (inPaddock(q.s, 20) && Math.abs(q.d) < 80)) continue;
+        const mix = woodlandSpecies(x, z);
+        const type = R() < 0.19 + mix * mix * 0.69 ? (R() < 0.62 ? 0 : 1) : (R() < 0.50 ? 2 : 3);
+        const height = (type < 2 ? 15.5 : 12) * (0.69 + R() * 0.64);
+        const crown = (type < 2 ? 0.48 : 0.76) * (0.87 + R() * 0.26);
+        items[type].push([x, groundAt(x, z) - 0.2, z, height, R() * Math.PI * 2, crown]);
+        const k = id(a, b);
+        if (!stems.has(k)) stems.set(k, []);
+        stems.get(k).push([x, z]);
+        rawCount++;
+      }
+      // A restrained second height layer at organic woodland edges only, behind
+      // barriers. Small broadleaf crowns reuse the same atlas/instancing batches.
+      const Q = rand(181), cap = Math.floor(count * 0.085);
+      let understory = 0;
+      for (let attempt = 0; understory < cap && attempt < cap * 26; attempt++) {
+        const i = Math.floor(Q() * N), side = Q() < 0.5 ? -1 : 1;
+        const d = side * ((side < 0 ? track.wallR[i] : track.wallL[i]) + 8 + Q() ** 2 * 76);
+        const x = track.x[i] + track.lx[i] * d, z = track.z[i] + track.lz[i] * d;
+        const density = woodlandCover(x, z);
+        if (density < 0.44 || density > 0.62 || Q() > 0.54) continue;
+        const q = nearest(x, z), w = q.d >= 0 ? track.wallL[q.i] : track.wallR[q.i];
+        if (Math.abs(q.d) < w + 4 || (inPaddock(q.s, 20) && Math.abs(q.d) < 80)) continue;
+        const cluster = Q() < 0.57 ? 2 : 3;
+        items[cluster].push([x, groundAt(x, z) - 0.10, z, 1.6 + Q() ** 1.8 * 2.3, Q() * 2 * Math.PI, 0.87 + Q() * 0.52]);
+        understory++;
+      }
+    } else {
+      let tries = 0, n = 0;
+      while (n < count && tries < count * 30) {
+        tries++;
+        const i = Math.floor(R() * N);
+        const side = R() < 0.5 ? 1 : -1;
+        const wall = side > 0 ? track.wallL[i] : track.wallR[i];
+        const d = side * (wall + 7 + Math.pow(R(), 1.4) * 260);
+        const x = track.x[i] + track.lx[i] * d, z = track.z[i] + track.lz[i] * d;
+        const q2 = nearest(x, z);
+        const w2 = q2.d >= 0 ? track.wallL[q2.i] : track.wallR[q2.i];
+        if (Math.abs(q2.d) < w2 + 6) continue;
+        if (inPaddock(q2.s, 20) && Math.abs(q2.d) < 80) continue;   // keep the paddock clear
+        if (seaK(z) > 0.05) continue;                               // no trees on the beach
+        const y = (groundAt ? groundAt(x, z) : terrainY(x, z, q2)) - 0.2;
+        const type = R() < 0.6 ? (R() < 0.5 ? 0 : 1) : (R() < 0.5 ? 2 : 3);
+        const sc = (type < 2 ? 17 : 11) * (0.7 + R() * 0.55);
+        items[type].push([x, y, z, sc, R() * 6.28]);
+        n++;
+      }
     }
     addTrees = (items) => {
       const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), sv = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
@@ -1013,7 +1086,7 @@ export function buildWorld(scene, track, quality, terrain) {
         for (const it of items[t]) { const key = Math.floor(it[0] / 250) + ',' + Math.floor(it[2] / 250); if (!chunks.has(key)) chunks.set(key, []); chunks.get(key).push(it); }
         for (const list of chunks.values()) {
           const im = new THREE.InstancedMesh(geo, mat, list.length);
-          list.forEach((it, k) => { pv.set(it[0], it[1], it[2]); q.setFromAxisAngle(up, it[4]); sv.set(it[3] * 0.5, it[3], it[3] * 0.5); m4.compose(pv, q, sv); im.setMatrixAt(k, m4); });
+          list.forEach((it, k) => { pv.set(it[0], it[1], it[2]); q.setFromAxisAngle(up, it[4]); const width = it[3] * (it[5] ?? 0.5); sv.set(width, it[3], width); m4.compose(pv, q, sv); im.setMatrixAt(k, m4); });
           im.computeBoundingSphere(); im.castShadow = quality.level !== 'low'; im.receiveShadow = quality.level === 'high';
           scene.add(im);
         }
