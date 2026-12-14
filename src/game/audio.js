@@ -187,7 +187,7 @@ export class CarAudio {
       this._buildSim(this.ctx);
     }
   }
-  // decode an embedded 44.1 kHz response, resample to the context rate, energy-normalised
+  // Decode an authored 44.1 kHz exhaust response at the context sample rate.
   setIR(id) {
     if (this.conv && this.conv.buffer && id === this.irId) return;
     this.irId = id;
@@ -197,8 +197,12 @@ export class CarAudio {
     // Native automatic normalization is off. Remove gain from the higher
     // tap density above the authored rate; do not boost lower-rate mixes.
     const rateGain = Math.min(1, ir.sr / ctx.sampleRate);
+    // B and C can drive the existing output dynamics past full scale on
+    // coherent exhaust pulses. Stage only these wet responses downstream of
+    // the source and upstream of all sends; retain their decay and spectrum.
+    const wetScale = ir.scale * (id === 'B' ? 0.75 : id === 'C' ? 0.35 : 1);
     const bin = atob(ir.b64), n = bin.length >> 1, src = new Float32Array(n);
-    for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v > 32767) v -= 65536; src[i] = v / 32767 * ir.scale * 0.8 * rateGain; }
+    for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v > 32767) v -= 65536; src[i] = v / 32767 * wetScale * 0.8 * rateGain; }
     const conv = this.conv;
     const outN = Math.ceil(n * ctx.sampleRate / ir.sr);
     const OAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
