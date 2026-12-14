@@ -3,6 +3,7 @@
 import argparse
 import base64
 import json
+import math
 import struct
 from urllib.parse import urlsplit, urlunsplit
 
@@ -24,6 +25,8 @@ SNAP = """() => {
   return {t:world.t, p:[car.pos.x,car.pos.y,car.pos.z], speed:car.speed,
     fwd:[car.fwd.x,car.fwd.y,car.fwd.z], mode:car.previewTire ?? null,
     race:raceMode!==null, gear:car.gear,
+    tapePose:[car.pos.x,car.pos.y,car.pos.z,car.q.x,car.q.y,car.q.z,car.q.w,car.wheels[0].steer],
+    tapeControl:[car.rpm,car.throttleEff,car.speed,car.input.brake],
     input:{arrowUp:controls.keys.has('ArrowUp'), raw:controls.raw.throttle,
       filtered:controls.f.throttle, applied:car.input.throttle, throttleEff:car.throttleEff},
     focus:{tag:active?.tagName,id:active?.id,type:active?.type,hasFocus:document.hasFocus(),
@@ -35,21 +38,28 @@ SNAP = """() => {
     wheels:car.wheels.map(w=>({finite:[w.Fz,w.fx,w.fy,w.omega].every(Number.isFinite),
       fz:w.Fz, own:Object.hasOwn(w,'_previewBrush'), n:w._previewBrush?.brush.x.length ?? null}))};
 }"""
-TAPE = """() => new Promise((resolve,reject)=>{
-  const g=[], x=[]; let next, end=performance.now()+5000;
-  function sample(){
-    if(performance.now()>end || !window.__game) return reject(new Error('native tape stalled'));
-    const {car,world}=window.__game;
-    if(next===undefined || world.t>=next){
-      next=world.t+1/30;
-      g.push(car.pos.x,car.pos.y,car.pos.z,car.q.x,car.q.y,car.q.z,car.q.w,car.wheels[0].steer);
-      x.push(car.rpm,car.throttleEff,car.speed,car.input.brake);
-    }
-    if(g.length>=24*8) return resolve({g,x});
-    requestAnimationFrame(sample);
-  }
-  requestAnimationFrame(sample);
-})"""
+def synthetic_tape(before, after):
+    """Fixture only: interpolate two native endpoints, not a captured lap."""
+    p0, p1 = [x["tapePose"] for x in (before, after)]
+    c0, c1 = [x["tapeControl"] for x in (before, after)]
+    assert len(p0) == len(p1) == 8 and len(c0) == len(c1) == 4
+    assert all(math.isfinite(x) for x in p0+p1+c0+c1)
+    assert after["t"] > before["t"] and p0[:3] != p1[:3]
+    def unit(q):
+        norm = math.hypot(*q)
+        assert math.isfinite(norm) and norm > 0
+        return [v/norm for v in q]
+    def lerp(a, b, u):
+        return [(1-u)*x+u*y for x,y in zip(a,b)]
+    q0, q1 = unit(p0[3:7]), unit(p1[3:7])
+    if sum(x*y for x,y in zip(q0,q1)) < 0:
+        q1 = [-x for x in q1]
+    g, controls = [], []
+    for sample in range(24):
+        u = sample/23
+        g.extend(lerp(p0[:3],p1[:3],u)+unit(lerp(q0,q1,u))+lerp(p0[7:],p1[7:],u))
+        controls.extend(lerp(c0,c1,u))
+    return {"g":g,"x":controls}
 
 def encode(values):
     return base64.b64encode(struct.pack("<"+"f"*len(values), *values)).decode("ascii")
@@ -105,7 +115,6 @@ def main():
                       return g.world.t>p.t+.15 && g.car.speed>.75 &&
                         (g.car.pos.x-p.p[0])*p.fwd[0]+(g.car.pos.z-p.p[2])*p.fwd[2]>.1;
                     }""",arg=before,timeout=8000)
-                    tape=page.evaluate(TAPE) if capture else None
                     now=page.evaluate(SNAP)
                     print(json.dumps({"stage":"motion-pass","snapshot":now}),flush=True)
                 except Exception as failure:
@@ -124,7 +133,7 @@ def main():
                 draw=now["webgl"]
                 assert not draw["lost"] and draw["width"]>0 and draw["height"]>0, draw
                 assert draw["frame"]>before["webgl"]["frame"] and draw["calls"]>0, draw
-                return now,tape
+                return now,synthetic_tape(before,now) if capture else None
 
             def pause():
                 page.keyboard.press("Escape")
@@ -145,7 +154,7 @@ def main():
             assert all(original[k] is None for k in R5)
             assert all(original[k] is not None for k in MF)
             assert len(tape["g"])==192 and len(tape["x"])==96
-            # A disposable, visibly fake record from native pose samples, not a claim of a timed lap.
+            # Disposable synthetic record interpolated from two native endpoints, not a recorded lap.
             seed={"bests":{"sugo:TOY_86":{"time":float(MARKER),"sectors":[18,38,float(MARKER)],
                  "trace":encode([0,0,1,1]),"ghost":encode(tape["g"]),"xr":encode(tape["x"])}},
                  "best":{"testMigrationMarker":True}}
