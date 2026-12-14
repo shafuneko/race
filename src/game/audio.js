@@ -1,3 +1,4 @@
+import { connectFinalOutput } from './enginesound/final-output.js';
 import { engineWorkletMain } from './enginesound/worklet.js';
 import { ENGINE_SOUNDS, DEFAULT_ENGINE_SOUND } from './enginesound/presets.js';
 import { EXHAUST_IRS } from './enginesound/irs.js';
@@ -257,7 +258,8 @@ export class CarAudio {
     master.gain.value = this.volume;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 4;
-    master.connect(comp).connect(ctx.destination);
+    master.connect(comp);
+    this.outputSafety = connectFinalOutput(ctx, comp);
     this._startSim(ctx);
     // short trackside ambience: a small reverb send gives the engine a space (walls, grandstands) to bounce off
     {
