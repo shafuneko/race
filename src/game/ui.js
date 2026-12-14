@@ -1,4 +1,5 @@
 import { ACTIONS, defaultBindings, keyLabel, padLabel } from './input.js';
+import { rumbleLevel } from '../input/rumble.js';
 // Front-end: title / garage / settings / pause screens, touch controls, menu navigation (mouse, keys, pad).
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -309,7 +310,7 @@ export function createUI(ctx) {
 
   // ---------- settings ----------
   let setTab = 'ctl';
-  const seg = (key, opts, onChange) => `<div class="segc" data-key="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(settings[key]) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  const seg = (key, opts, onChange) => `<div class="segc" data-key="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(key === 'rumble' ? rumbleLevel(settings[key]) : settings[key]) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
   const rng = (key, min, max, step, def, unit) => {
     const v = settings[key] ?? def;
     return `<span class="rngw"><input type="range" data-rk="${key}" min="${min}" max="${max}" step="${step}" value="${v}"><output class="n" data-ro="${key}">${(+v).toFixed(step < 0.1 ? 2 : step < 1 ? 1 : 0)}${unit}</output></span>`;
@@ -359,7 +360,7 @@ export function createUI(ctx) {
             sens,
             ['スティックの非線形', '大きいほど中央付近が繊細（1.0=比例）', rng('padLinearity', 1, 2.5, 0.05, 1.15, '')],
             ['スティックのデッドゾーン', '中央の遊び', rng('padDeadzone', 0, 0.2, 0.01, 0.06, '')],
-            ['振動', '縁石・スリップ・接触', seg('rumble', [[true, 'ON'], [false, 'OFF']])],
+            ['振動の強さ', '対応ゲームパッドの縁石・スリップ・接触の振動', seg('rumble', [['off', 'オフ'], ['weak', '弱'], ['standard', '標準'], ['strong', '強']])],
             ['ハンドルコントローラー', 'ハンドル型コントローラーを使うときはON', seg('wheelMode', [[true, 'ON'], [false, 'OFF']])],
           ]) : [sens, ['キーボードのステア速度', 'キーを押してから切れるまでの速さ', rng('keySteerSpeed', 0.5, 2, 0.05, 1, '×')]];
         return [
@@ -370,7 +371,7 @@ export function createUI(ctx) {
             ['　トラクションコントロール', 'SPORT：姿勢安定化あり／DRIFT：横滑り角による出力制限なし（空転制御・個別輪ブレーキは維持）', seg('tc', [[true, 'ON'], ['sport', 'SPORT'], ['drift', 'DRIFT'], [false, 'OFF']])],
             ['　ドリフトアシスト', '滑り出した後は自動カウンターを基準に修正舵を加算（ステアリング補正OFF時は無効）', seg('driftAssist', [[true, 'オン'], [false, 'オフ']])],
           ] : []),
-          ['変速', 'MTはE/Q（パッドはA/X）でシフト', seg('auto', [[true, 'AT'], [false, 'MT']])],
+          ['変速', 'キーボードは E/Q（操作すると MT）／パッドは RB でアップ・LB でダウン（AT のまま操作可）', seg('auto', [[true, 'AT'], [false, 'MT']])],
           [`<span style="opacity:.7">使用中の機器：${devJP}</span>`, '最後に操作した機器の設定だけを表示しています', ''],
           ...devRows,
         ];
@@ -392,11 +393,11 @@ export function createUI(ctx) {
       $('setBody').innerHTML = `<div class="helpk">
         <kbd>↑ / W</kbd><span>アクセル</span><kbd>↓ / S</kbd><span>ブレーキ（停止中に長押しで後退）</span>
         <kbd>← → / A D</kbd><span>ステアリング</span><kbd>Space</kbd><span>サイドブレーキ</span>
-        <kbd>E / Q</kbd><span>シフトアップ / ダウン（押すとMTに切り替わる）</span><kbd>Z</kbd><span>クラッチ</span>
+        <kbd>E / Q</kbd><span>キーボードでシフトアップ / ダウン（AT 中は MT に切り替わる）</span><kbd>Z</kbd><span>クラッチ</span>
         <kbd>C</kbd><span>カメラ切替</span><kbd>V</kbd><span>後方確認</span>
         <kbd>Enter</kbd><span>クイックリトライ</span><kbd>R</kbd><span>コースに戻る（そのラップは無効）</span>
         <kbd>Esc</kbd><span>ポーズ</span><kbd>M</kbd><span>ミュート</span>
-        <kbd>パッド</kbd><span>RT アクセル / LT ブレーキ / 左スティック / A・RB シフトアップ / X・LB シフトダウン / Y カメラ / B サイド / ↓ リトライ / START ポーズ</span>
+        <kbd>パッド</kbd><span>RT アクセル / LT ブレーキ / 左スティックで操舵 / RB シフトアップ・LB シフトダウン（AT 維持） / B サイドブレーキ / 右スティックを右へ倒すと右、手前へ倒すと後方（離すと戻る） / Y カメラ切替 / ↓ リトライ / START ポーズ</span>
         <kbd>変更</kbd><span>設定 → 割り当て で、キー・ボタン・軸（ハンドルコントローラーやペダル）を自由に割り当てられます</span>
       </div>
       <p style="margin-top:22px;font-size:12px;color:var(--mute);line-height:1.6">エンジン音は燃焼と排気の流れを物理計算して生成しています。手法と排気のインパルス応答は engine-sim（AngeTheGreat, MIT License）に基づきます。</p>`;

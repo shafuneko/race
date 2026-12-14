@@ -1,6 +1,6 @@
 // Input: keyboard / gamepad / wheel / touch (+tilt). Produces raw driver intent from user-editable bindings;
 // filtering + steering assist are applied per physics step in `Controls.apply()`.
-import { defaultBindings } from '../input/bindings.js';
+import { defaultBindings, migratePadBindings } from '../input/bindings.js';
 import { bindDevices, requestTilt, pads, padVal, pollDevices } from '../input/devices.js';
 import { filterInput } from '../input/filter.js';
 import { applySteering } from '../assist/steering.js';
@@ -22,7 +22,7 @@ export class Controls {
     this.betaS = 0;
     if (typeof addEventListener !== 'undefined') this._bind();
   }
-  get B() { return (this.settings.bindings ||= defaultBindings()); }
+  get B() { return migratePadBindings(this.settings.bindings ||= defaultBindings()); }
 
   _bind() { return bindDevices.call(this); }
   async requestTilt() { return requestTilt.call(this); }

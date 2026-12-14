@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { World, DT } from '../sim/world.js';
 import { Controls } from './input.js';
+import { playRumble, rumbleEffect, rumbleLevel } from '../input/rumble.js';
 import { setTractionMode } from '../sim/control/traction-mode.js';
 import { CarAudio } from './audio.js';
 import { resolveEngineAudioMode } from './enginesound/rate.js';
@@ -392,7 +393,7 @@ if (settings.camVer !== 2) { settings.camera = 0; settings.camVer = 2; }
 const camState = { pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, init: false, look: new THREE.Vector3() };
 let lookBack = false;
 function updateCamera(dt) {
-  return updateDrivingCamera(dt, { camera, settings, car, camState, lookBack, CITY, ground, track, placeSun });
+  return updateDrivingCamera(dt, { camera, settings, car, camState, lookBack, viewStick: paused ? null : controls.viewStick, CITY, ground, track, placeSun });
 }
 function placeSun(P) { return positionSun(P, camera, sun, sunDir); }
 let orbitA = 0.6;
@@ -745,6 +746,8 @@ function frame(now) {
   for (const a of replay ? [] : controls.take()) {
     if (a === 'pause') { if (!ui.isOpen() && started) { ui.show('pause'); continue; } }
     if (paused) continue;
+    if (a === 'padShiftUp') car.paddleShift(1);
+    if (a === 'padShiftDown') car.paddleShift(-1);
     if (a === 'shiftUp') { if (car.auto) { settings.auto = false; applySettings(); hud.message('マニュアル変速', '', 1); } car.shift(1); }
     if (a === 'shiftDown') { if (car.auto) { settings.auto = false; applySettings(); hud.message('マニュアル変速', '', 1); } car.shift(-1); }
     if (a === 'camera') { settings.camera = (settings.camera + 1) % camModes.length; applySettings(); hud.message(CAM_JP[settings.camera] + 'カメラ', '', 0.8); }
@@ -825,14 +828,14 @@ function frame(now) {
     } else if (car.throttleEff > 0.4) popQueue = 0;
     }
     // gamepad rumble
-    if (controls.device === 'gamepad' && settings.rumble !== false) {
+    if (controls.device === 'gamepad' && rumbleLevel(settings.rumble) !== 'off') {
       rumbleT -= dt;
       if (rumbleT <= 0) {
         rumbleT = 0.08;
         let curb = 0, slip = 0;
         for (const w of car.wheels) { if (w.surf === 1) curb += 0.25; if (w.surf === 2 || w.surf === 3) curb += 0.07; slip = Math.max(slip, Math.min(1, (w.util - 0.9) * 2)); }
         const strong = Math.min(1, curb * Math.min(1, car.speed / 15) + car.wallHit * 2), weak = Math.min(1, Math.max(0, slip) * 0.7 + car.rpm / 9000 * 0.08);
-        for (const p of navigator.getGamepads ? navigator.getGamepads() : []) if (p && p.vibrationActuator && (strong > 0.02 || weak > 0.05)) p.vibrationActuator.playEffect('dual-rumble', { duration: 100, strongMagnitude: strong, weakMagnitude: weak }).catch(() => {});
+        playRumble(navigator.getGamepads ? navigator.getGamepads() : [], rumbleEffect(settings.rumble, strong, weak));
       }
     }
     if (car.wallHit > 0.15 && (car.lastWallImpact || 0) > 2) { audio.impact(car.lastWallImpact / 10); car.lastWallImpact = 0; }

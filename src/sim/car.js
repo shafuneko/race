@@ -178,6 +178,20 @@ export class Car {
     this.shiftDir = dir;
   }
 
+  // Forward paddle override in AT; normal automatic scheduling resumes after the shift and a short hold.
+  paddleShift(dir) {
+    if (!this.auto) return this.shift(dir);
+    if ((dir !== 1 && dir !== -1) || this.shiftTimer > 0 || this.gear < 1) return;
+    const target = this.gear + dir;
+    if (target < 1 || target > this.spec.gears.length) return;
+    // Start with the larger of wheel-imposed and ground-imposed RPM so that wheel lock and spin cannot hide over-rev.
+    const shaft = max(abs(this.inputShaft()), abs(this.vLocal.z) / this.spec.wheelRadius);
+    const targetRpm = shaft * this.gearRatio(target) * 30 / Math.PI;
+    if (!Number.isFinite(targetRpm) || targetRpm >= this.spec.redline) return;
+    this.shift(dir);
+    this._atCool = max(this._atCool, this.shiftTimer + 0.6);
+  }
+
   _autoGearbox(dt) { return autoGearbox.call(this, dt); }
 
   step(dt) {

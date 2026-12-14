@@ -1,4 +1,5 @@
 import { clamp, abs, sign } from '../sim/dmath.js';
+import { cameraStick } from './camera-stick.js';
 
 export function pads() { return (typeof navigator !== 'undefined' && navigator.getGamepads ? [...navigator.getGamepads()] : []).filter((p) => p && p.connected); }
 
@@ -12,6 +13,7 @@ export function padVal(p, b) {
 
 export function readGamepads(state, S, B) {
     let { steer, thr, brk, hb, clutch, analog, look } = state;
+    let viewStick = null, viewMagnitude = 0;
     const dz = S.padDeadzone ?? 0.06, lin = S.padLinearity ?? 1.15, pedalDz = 0.04;
     for (const p of this.pads()) {
       // binding capture: next button press or axis swing on any pad
@@ -26,6 +28,10 @@ export function readGamepads(state, S, B) {
         }
         this._padPrev[p.index] = p.buttons.map((b) => b.pressed);
         continue;
+      }
+      if (!this.capture) {
+        const view = cameraStick(p, S, B), magnitude = view ? Math.hypot(view.x, view.y) : 0;
+        if (magnitude > viewMagnitude) { viewStick = view; viewMagnitude = magnitude; }
       }
       const sb = B.pad.steer;
       let ax = sb ? (p.axes[sb.i] || 0) : 0; if (sb && sb.inv) ax = -ax;
@@ -52,9 +58,9 @@ export function readGamepads(state, S, B) {
       const pressed = (b) => b && b.t === 'b' && p.buttons[b.i] && p.buttons[b.i].pressed && !prev[b.i];
       for (const act of ['shiftUp', 'shiftDown', 'camera', 'quick', 'reset', 'pause', 'restart']) {
         const list = B.pad[act]; if (!list) continue;
-        for (const b of (Array.isArray(list) ? list : [list])) if (pressed(b)) { this.actions.push(act); this.device = 'gamepad'; break; }
+        for (const b of (Array.isArray(list) ? list : [list])) if (pressed(b)) { this.actions.push(act === 'shiftUp' ? 'padShiftUp' : act === 'shiftDown' ? 'padShiftDown' : act); this.device = 'gamepad'; break; }
       }
       this._padPrev[p.index] = p.buttons.map((b) => b.pressed);
     }
-    return { steer, thr, brk, hb, clutch, analog, look };
+    return { steer, thr, brk, hb, clutch, analog, look, viewStick };
 }

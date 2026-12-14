@@ -16,5 +16,6 @@ export function pollDevices() {
     const gamepad = readGamepads.call(this, keyboard, S, B);
     const { steer, thr, brk, hb, clutch, analog, look } = readTouch.call(this, gamepad, S);
     this.lookHeld = look;
+    this.viewStick = this.touch.active ? null : gamepad.viewStick;
     r.steer = steer; r.throttle = thr; r.brake = brk; r.handbrake = hb; r.clutch = clutch; r.analog = analog;
 }

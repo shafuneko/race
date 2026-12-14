@@ -1,13 +1,17 @@
 import * as THREE from 'three';
 import { camModes, CAMP } from './presets.js';
+import { stepCameraStickYaw } from '../../input/camera-stick.js';
 const tmpV = new THREE.Vector3(), tmpV2 = new THREE.Vector3(), tmpV3 = new THREE.Vector3(), tmpQ = new THREE.Quaternion();
 const camHint = { i: -1 }, camQ = {};
-export function updateDrivingCamera(dt, { camera, settings, car, camState, lookBack, CITY, ground, track, placeSun }) {
+export function updateDrivingCamera(dt, { camera, settings, car, camState, lookBack, viewStick, CITY, ground, track, placeSun }) {
   if (camera.view && camera.view.enabled) camera.clearViewOffset();
   const mode = camModes[settings.camera] || 'CHASE';
   const q = tmpQ.set(car.q.x, car.q.y, car.q.z, car.q.w);
   const P = tmpV.set(car.pos.x, car.pos.y, car.pos.z);
   const speed = car.speed;
+  // Keep the stick offset separate from the normal camera follow state, including LOCKED.
+  const priorStick = camState.init ? (camState.stickYaw || 0) : 0;
+  const stickYaw = camState.stickYaw = lookBack ? 0 : stepCameraStickYaw(priorStick, viewStick, dt);
   // low-passed vertical anchor: the camera rides over bumps/crests smoothly instead of bouncing with the body
   if (!camState.init || camState.ay == null) camState.ay = P.y;
   camState.ay += (P.y - camState.ay) * Math.min(1, dt * 5);
@@ -46,7 +50,8 @@ export function updateDrivingCamera(dt, { camera, settings, car, camState, lookB
     if (!camState.init || C.rate === 0) camState.yaw = yaw;   // LOCKED: heading 1:1
     let dy = yaw - camState.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
     camState.yaw += dy * Math.min(1, dt * (lookBack ? 30 : C.rate * (1 - 0.45 * slK)));
-    const target = tmpV2.set(P.x - Math.sin(camState.yaw) * dist, camState.ay + height, P.z - Math.cos(camState.yaw) * dist);
+    const viewYaw = camState.yaw + stickYaw;
+    const target = tmpV2.set(P.x - Math.sin(viewYaw) * dist, camState.ay + height, P.z - Math.cos(viewYaw) * dist);
     // rigidly follows the smoothed yaw / height / g-lag (no positional spring: it would trail by metres at speed
     // and goes unstable at low frame rates)
     camState.pos.copy(target); camState.init = true;
@@ -55,7 +60,7 @@ export function updateDrivingCamera(dt, { camera, settings, car, camState, lookB
     const sq = track.query(camState.pos.x, camState.pos.z, camHint, camQ);
     if (camState.pos.y < sq.y + 0.45) camState.pos.y = sq.y + 0.45;
     camera.position.copy(camState.pos);
-    const rx = Math.cos(camState.yaw), rz = -Math.sin(camState.yaw);
+    const rx = Math.cos(viewYaw), rz = -Math.sin(viewYaw);
     const sh = C.shake;
     const latO = camState.lat * 0.16 * (C.roll > 0 ? 1 : 0.3) * (1 - 0.6 * slK);
     camera.position.x += rx * (latO + vx * sh); camera.position.z += rz * (latO + vx * sh);
@@ -65,7 +70,7 @@ export function updateDrivingCamera(dt, { camera, settings, car, camState, lookB
     const yr = car._angVelLocalY ? car._angVelLocalY() : 0;
     camState.into = (camState.into || 0) + (Math.max(-2.6, Math.min(2.6, yr * Math.min(speed, 60) * 0.075)) - (camState.into || 0)) * Math.min(1, dt * 4);
     const ip = camState.into * (C.rate === 0 ? 0.4 : 1) * (1 - 0.75 * slK);
-    camState.look.set(P.x + Math.sin(camState.yaw) * C.look + rx * ip, camState.ay + C.lookH + camState.lon * 0.22, P.z + Math.cos(camState.yaw) * C.look + rz * ip);
+    camState.look.set(P.x + Math.sin(viewYaw) * C.look + rx * ip, camState.ay + C.lookH + camState.lon * 0.22, P.z + Math.cos(viewYaw) * C.look + rz * ip);
     camera.up.set(rx * camState.lat * C.roll * (1 - 0.6 * slK), 1, rz * camState.lat * C.roll * (1 - 0.6 * slK)).normalize();
     camera.lookAt(camState.look);
     const sp = Math.max(0, Math.min(1, (speed - 8) / 70));
@@ -82,7 +87,7 @@ export function updateDrivingCamera(dt, { camera, settings, car, camState, lookB
     camera.position.copy(local.add(head).applyQuaternion(q).add(P));
     camera.position.y += vyv * 0.7; camera.position.x += vx * 0.4;
     const fq = camState.q.clone();
-    if (lookBack) fq.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
+    if (lookBack || stickYaw) fq.multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), lookBack ? Math.PI : stickYaw));
     camera.quaternion.copy(fq).multiply(new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.PI));
     { const sp = Math.max(0, Math.min(1, (speed - 8) / 70)); camera.fov = 68 + 10 * sp * sp * (3 - 2 * sp); }
   }
