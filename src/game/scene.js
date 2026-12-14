@@ -414,7 +414,10 @@ export function buildWorld(scene, track, quality, terrain) {
     });
     // remap uv: u along, v height -> swap
     const uvA = g.getAttribute('uv');
-    for (let k = 0; k < uvA.count; k++) { const u = uvA.getX(k), v = uvA.getY(k); uvA.setXY(k, v, 1 - u); }
+    // The right-hand printed face is viewed against the longitudinal ribbon order.
+    // Correct SUGO here without changing the unprinted reverse face or other venues.
+    const along = track.layout.id === 'sugo' && side < 0 ? -1 : 1;
+    for (let k = 0; k < uvA.count; k++) { const u = uvA.getX(k), v = uvA.getY(k); uvA.setXY(k, along * v, 1 - u); }
     // fix u for column (0 bottom, 1 top)
     for (let k = 0; k < uvA.count; k++) uvA.setY(k, k % 2 === 0 ? 0 : 1);
     const m = new THREE.Mesh(g, barMat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
