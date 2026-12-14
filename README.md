@@ -1,56 +1,59 @@
-# Physics R2 — 開発用検証版
+# REAL RACING
 
-R1から車両物理・操作補助の正常化を開始。詳細は `docs/r2/REPORT.md`。ブラウザ実走は未検証。R1のZIPを保持してください。
+ブラウザで遊べるレースゲーム。three.jsで描画し、車両物理は1 kHzの固定ステップで計算します。
 
-Windows (Git Bash):
-```bash
+**[ブラウザで遊ぶ](https://shafuneko.github.io/race/)**
+
+## 遊び方
+
+モード → コース → 車両を選び、出走します。コースのプレビューは軽量な2D図です。走行エンジン、対象コース、車両は出走時に読み込みます。
+
+- **レース**：CPUと対戦。相手の台数、強さ、周回数、スタート位置を設定できます。峠は片道1本です。
+- **タイムアタック**：一人で走り、自己ベストやゴーストに挑戦します。
+
+コースは全15本。SUGO、鈴鹿（フル／東）、筑波（既存レイアウト／コース1000）、榛名山（下り／上り）のほか、架空コースもあります。車両はKAZE GT、720S、シルビア S15、86 GTの4台です。
+
+| キーボードの初期設定 | 操作 |
+| --- | --- |
+| 矢印キー／WASD | ステア、アクセル、ブレーキ |
+| Space | サイドブレーキ |
+| E／Q | シフトアップ／ダウン |
+| C／V | カメラ切り替え／後方確認 |
+| Enter／Esc | クイックリトライ／ポーズ |
+
+標準マッピングのゲームパッドとタッチ操作にも対応。スマートフォンでは縦向きでも出走条件を選べます。走行時は横向きにしてください。操作割り当てや車両設定は、走行中のポーズメニューから変更できます。
+
+## ローカルで起動
+
+Node.js 22（CIと同じメジャーバージョン）とBashでビルドし、Python 3でローカル配信します。WindowsではGit Bashから実行します。
+
+```sh
 npm ci
 bash build.sh
-npx --yes http-server dist -p 8081
-```
-Chrome/Edgeで http://localhost:8081 を開く（R1と別ポートにして保存データを分離）。
-
-テスト: `node test/r2-invariants.mjs`、`node test/r2-recovery.mjs`。旧R1との完全一致テストはR2の合格基準ではありません。
-
-# REAL RACING — 開発用ソース
-
-ブラウザで動くリアル挙動レースゲーム（three.js、1 kHz 物理）。
-
-## 構成
-| パス | 中身 |
-|---|---|
-| `src/sim/` | 物理（車・タイヤ・熱・コース・AI・計時・レース） |
-| `src/game/` | 描画・HUD・音・入力・UI・メイン |
-| `src/data/courses/` | 実在コースのレイアウト（OSM＋国土地理院DEMから生成） |
-| `assets/` | 車モデル（GLB を base64 JSON 化）、峠の地形グリッド |
-| `city/` | 首都高C1背景用の PLATEAU 建物・地面データ |
-| `test/` | 物理の検証スクリプト（node で実行） |
-| `pipeline/courses/` | 実在コース生成（Python：OSM取得・DEM・峠） |
-| `pipeline/shots/` | ブラウザでのスクリーンショット確認（Playwright） |
-| `tools/` | 架空コースの設計ツール |
-
-## ビルド
-```
-npm install
-./build.sh          # dist/ に選択画面・走行用チャンク・コース別データを出力
-```
-`dist/` を静的サーバーで配信して `index.html` を開く。モード → コース → 車両を選ぶと、出走時に走行エンジン・対象コースと車両を読み込む。ホームのシルエットはビルド時に生成される軽量な2Dデータ。
-
-## 主なテスト
-```
-node test/audit.mjs            # 挙動の総合監査（全車・13場面、異常を FLAGS に出力）
-node test/review.mjs           # 0-100、制動、横G、アンダーステア勾配など（CAR=TOY_86）
-node test/kbdlap.mjs           # キーボード操作の模擬ラップ（CAR=…）
-node test/drift.mjs            # ドリフト保持（INERT=0.3 で慣性ドリフト）
-node test/hairpin.mjs          # ヘアピン進入
-node test/airace.mjs           # AI レース（COURSE=haruna など）
-node test/sprint.mjs           # 峠（片道）の AI 走行
+python3 -m http.server 8081 --bind 127.0.0.1 --directory dist
 ```
 
-## コース生成（Python 3、numpy / scipy）
-- [筑波コース1000のデータ出典と再生成手順](docs/TSUKUBA_1000.md)
+Windowsで `python3` が見つからない場合は `py -3` に置き換えてください。[localhost:8081](http://localhost:8081) を開きます。ビルド先は `dist/`。ゲームをビルドして遊ぶだけなら、地図データを取得し直す必要はありません。
 
-`pipeline/courses/touge.py` が峠、`build.py` がサーキット・C1 を生成。OSM と国土地理院タイルのキャッシュ（数百MB）は同梱していないので、初回実行時にダウンロードされます。
+主な開発用ディレクトリ：
 
-## R4.2
-ドリフト用TC DRIFTを追加。詳細は docs/r42/README.md を参照。
+- `src/sim/`：車両、タイヤ、コース、AI、計時
+- `src/game/`：出走画面、描画、HUD、入力、音
+- `src/data/courses/`・`assets/`：コースデータ、車両モデル、峠の地形
+- `pipeline/courses/`：コースデータの生成用スクリプト
+
+## 検証と実験版
+
+テストはNode.jsで個別に実行します。継続的に実行する項目は[CI設定](.github/workflows/ci-pages.yml)を参照。
+
+```sh
+node test/r44-contact.mjs    # タイヤ接触
+node test/r44-numerics.mjs   # 数値回帰
+node test/course-ground.mjs  # 路面と周辺地形
+```
+
+[R5タイヤ実験版](https://shafuneko.github.io/race/r5-preview/) は通常版とは別に配信され、セーブ領域も分かれています。[比較用の旧グリップ設定](https://shafuneko.github.io/race/r5-preview/?tire=legacy)と[実験の詳細](docs/R5_PREVIEW.md)があります。
+
+## コースデータの出典
+
+実在コースは地図データからの近似で、測量データを再現したものではありません。中心線は © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright)、標高は[国土地理院の標高タイル](https://maps.gsi.go.jp/development/ichiran.html)を使用しています。出典と再生成の例は[筑波コース1000](docs/TSUKUBA_1000.md)を参照。
