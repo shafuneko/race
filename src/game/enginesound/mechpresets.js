@@ -251,6 +251,7 @@ B.V10 = () => { const b = net(); b.headers(Array(10).fill(0.6), 0.04);
   for (const [j, L] of [0.37, 0.44, 0.41].entries()) b.pipes['Mt' + j].L = L;
   return { ...P4('V10'), topo: b.topo([[1], [2], [3], [4], [5], [6], [7], [8], [9], [10]]),
     itopo: bankInduction(5, { rl: 0.22, rd: 0.042, itb: true, plL: [0.31, 0.37], pld: 0.224, snL: 0.24, snd: 0.09 }),
+    trackMovingIntakeClose: true, // 602–637° intake close never wraps the 720° cycle.
     intakeRad: IR_F, intakeLP: LP_F, mvalve: { rpm: 3000 } }; };
 
 // 60° V12. Each bank fires 120° apart. Stage the exhaust as two trios per
