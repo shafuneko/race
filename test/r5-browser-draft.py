@@ -18,11 +18,17 @@ MARKER = "58.321"
 FONT_STYLESHEET = "https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@300;400;500;600;700&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap"
 
 SNAP = """() => {
-  const {world,car,raceMode,renderer} = window.__game;
+  const {world,car,raceMode,renderer,controls,ui} = window.__game;
+  const active=document.activeElement;
   const gl=renderer.getContext(), draw=renderer.info.render;
   return {t:world.t, p:[car.pos.x,car.pos.y,car.pos.z], speed:car.speed,
     fwd:[car.fwd.x,car.fwd.y,car.fwd.z], mode:car.previewTire ?? null,
-    race:raceMode!==null,
+    race:raceMode!==null, gear:car.gear,
+    input:{arrowUp:controls.keys.has('ArrowUp'), raw:controls.raw.throttle,
+      filtered:controls.f.throttle, applied:car.input.throttle, throttleEff:car.throttleEff},
+    focus:{tag:active?.tagName,id:active?.id,type:active?.type,hasFocus:document.hasFocus(),
+      menuOpen:ui.isOpen(),menu:ui.current(),controlMenuOpen:controls.menuOpen,
+      visibility:document.visibilityState,bodyClass:document.body.className},
     webgl:{frame:draw.frame,calls:draw.calls,lost:gl.isContextLost(),
       width:gl.drawingBufferWidth,height:gl.drawingBufferHeight},
     assists:[car.auto,car.abs,car.tc,car.tcSport,car.tcDrift],
@@ -54,7 +60,8 @@ def main():
     base = "http://127.0.0.1:8765/"
     if ap.parse_args().loopback != base:
         ap.error("Required private fixture URL: " + base)
-    r5url = urlunsplit(urlsplit(base)._replace(query="physics=r5-test"))
+    mfurl = urlunsplit(urlsplit(base)._replace(query="q=low"))
+    r5url = urlunsplit(urlsplit(base)._replace(query="physics=r5-test&q=low"))
     origin = ("http", "127.0.0.1", 8765)
 
     with sync_playwright() as pw:
@@ -88,8 +95,11 @@ def main():
 
             def motion(capture=False):
                 before=page.evaluate(SNAP)
+                print(json.dumps({"stage":"before-ArrowUp","snapshot":before}),flush=True)
                 page.keyboard.down("ArrowUp")
                 try:
+                    post_key=page.evaluate(SNAP)
+                    print(json.dumps({"stage":"after-ArrowUp","snapshot":post_key}),flush=True)
                     page.wait_for_function("""p=>{
                       const g=window.__game;
                       return g.world.t>p.t+.15 && g.car.speed>.75 &&
@@ -97,6 +107,16 @@ def main():
                     }""",arg=before,timeout=8000)
                     tape=page.evaluate(TAPE) if capture else None
                     now=page.evaluate(SNAP)
+                    print(json.dumps({"stage":"motion-pass","snapshot":now}),flush=True)
+                except Exception as failure:
+                    print(json.dumps({"stage":"motion-failed","error":str(failure),
+                                      "native_errors":errors[-8:],"blocked_origins":forbidden[-8:]}),flush=True)
+                    try:
+                        at_failure=page.evaluate(SNAP)
+                        print(json.dumps({"stage":"motion-failed-snapshot","snapshot":at_failure}),flush=True)
+                    except Exception as snapshot_error:
+                        print(json.dumps({"stage":"motion-failed-snapshot-unavailable","error":str(snapshot_error)}),flush=True)
+                    raise
                 finally:
                     page.keyboard.up("ArrowUp")
                 assert now["t"]>before["t"] and all(w["finite"] for w in now["wheels"])
@@ -116,7 +136,7 @@ def main():
                 page.wait_for_function("""() => !window.__game && document.body.dataset.rrTestHome==='1'
                   && document.body.classList.contains('rr-shell')""")
 
-            choose(base)
+            choose(mfurl)
             mf,tape=motion(capture=True)
             assert mf["mode"] is None and all(not w["own"] for w in mf["wheels"])
             pause()
