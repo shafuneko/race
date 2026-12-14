@@ -4,6 +4,8 @@ import { engineBraking } from '../control/engine-braking.js';
 import { updateBrakes } from '../control/brakes.js';
 import { distributeTorque } from './differential.js';
 
+export const shiftRatioRemaining = 0.45;
+
 export function updatePowertrain(dt, throttle, brake) {
     const sp = this.spec;
     const W = this.wheels;
@@ -12,7 +14,7 @@ export function updatePowertrain(dt, throttle, brake) {
     let clutchCap;
     if (this.shiftTimer > 0) {
       this.shiftTimer -= dt;
-      if (this.shiftTimer <= sp.shiftTime * 0.45 && this.gear !== this.shiftTarget) this.gear = this.shiftTarget;
+      if (this.shiftTimer <= sp.shiftTime * shiftRatioRemaining && this.gear !== this.shiftTarget) this.gear = this.shiftTarget;
       clutchCap = 0;
       if (this.shiftTimer <= 0) this.postShift = 0.09;
       // auto blip / cut: match target rpm
