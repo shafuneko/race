@@ -2,6 +2,7 @@
 // filtering + steering assist are applied per physics step in `Controls.apply()`.
 import { defaultBindings, migratePadBindings } from '../input/bindings.js';
 import { bindDevices, requestTilt, pads, padVal, pollDevices } from '../input/devices.js';
+import { createControllerGyro, ownsPad } from '../input/controller-gyro.js';
 import { filterInput } from '../input/filter.js';
 import { applySteering } from '../assist/steering.js';
 export { ACTIONS, defaultBindings, keyLabel, padLabel } from '../input/bindings.js';
@@ -10,6 +11,8 @@ export { ASSIST } from '../assist/steering.js';
 export class Controls {
   constructor(signal) {
     this.signal = signal;
+    this.controllerGyro = createControllerGyro();
+    signal?.addEventListener('abort', () => { void this.controllerGyro.close(); }, { once: true });
     this.keys = new Set();
     this.device = 'keyboard'; // last used: keyboard | gamepad | touch
     this.raw = { steer: 0, throttle: 0, brake: 0, handbrake: 0, clutch: 0 };
@@ -31,7 +34,10 @@ export class Controls {
   poll() { return pollDevices.call(this); }
   apply(car, dt) {
     filterInput.call(this, car, dt);
-    applySteering.call(this, car, dt);
+    const gyro = this.device === 'gamepad' && !this.menuOpen && !this.capture && !this.settings.wheelMode
+      && this.controllerGyro.status() === 'ready' && ownsPad(this.pads())
+      ? this.controllerGyro.sample(this.raw.steer) : null;
+    applySteering.call(this, car, dt, gyro);
   }
 
   take() { const a = this.actions; this.actions = []; return a; }

@@ -21,14 +21,16 @@ export function steeringMode(S, car) {
   // Custom and older test harnesses without a style retain the drift toggle.
   return (S.driftAssist ?? car.driftAssist) ? 'drift' : 'grip';
 }
-export function applySteering(car, dt) {
+export function applySteering(car, dt, gyro) {
   const f = this.f, S = this.settings, inp = car.input;
   const max = car.spec.maxSteer, sens = S.steerSens ?? 1;
   const P = ASSIST[S.assistLevel] || ASSIST.std;
-  const previous = steeringState(this, car), mode = steeringMode(S, car);
-  inp.steerIntent = f.steer;
+  const previous = steeringState(this, car), mode = Number.isFinite(gyro) ? 'gyro' : steeringMode(S, car);
+  inp.steerIntent = mode === 'gyro' ? clamp(gyro, -1, 1) : f.steer;
   let base = 0, trim = 0, weight = 0, align = 0, beta = 0, bias = 0, betaRate = 0, target;
-  if (mode === 'wheel') {
+  if (mode === 'gyro') {
+    target = trim = directSteering(car, inp.steerIntent, 1);
+  } else if (mode === 'wheel') {
     const k = ((S.wheelRotation ?? 540) / 2) / (max * (car.spec.steerRatio || 11) * 57.3);
     target = directSteering(car, f.steer, k);
     trim = target;
@@ -42,11 +44,12 @@ export function applySteering(car, dt) {
   }
   // Explicit OFF and legacy wheel compatibility retain direct input; all named
   // driving modes use the final rack limiter, including transitions between them.
-  const cmd = mode === 'off' || mode === 'wheel' ? clamp(target, -max, max) : limitSteering(target, previous, max, dt);
+  const cmd = mode === 'off' || mode === 'wheel' || mode === 'gyro' ? clamp(target, -max, max) : limitSteering(target, previous, max, dt);
   this._steerCmd = cmd;
   inp.steer = cmd / max;
   // Preserve exact normalized direct-input compatibility (avoid rad round trip).
   if (mode === 'off') inp.steer = clamp(f.steer * sens, -1, 1);
+  if (mode === 'gyro') inp.steer = inp.steerIntent;
   this.driftActive = mode === 'drift' && weight > 0.1 && Math.abs(base) > 0.015;
   // Debug snapshot, not a physics input. Radians, except weight and mode.
   const d = this.steeringDebug ||= {};
