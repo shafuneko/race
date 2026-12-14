@@ -147,7 +147,7 @@ function makeTextures(venue = 'KIRISHIMA RING', sugo = false, printed = false) {
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
     const R2 = rand(9); for (let k = 0; k < 160; k++) { g.fillStyle = `rgba(40,34,28,${R2() * 0.06})`; g.fillRect(R2() * w, h * (0.3 + R2() * 0.5), 1 + R2() * 3, h); }
   });
-  const barrierRight = printed ? canvasTex(barrier.image.width, barrier.image.height,
+  const barrierRight = (printed || sugo) ? canvasTex(barrier.image.width, barrier.image.height,
     (g, w, h) => mirrorPanelsInPlace(g, barrier.image, w, h, panelCount)) : null;
   const checker = canvasTex(256, 64, (g, w, h) => {
     const n = 16;
@@ -426,7 +426,7 @@ export function buildWorld(scene, track, quality, terrain) {
     g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(0, 8, w, 3);                                                            // reflector stripe
   }) : null;
   const barMat = hwy ? new THREE.MeshStandardMaterial({ map: concTex, roughness: 0.85, metalness: 0 }) : new THREE.MeshStandardMaterial({ map: tex.barrier, roughness: printedBoards ? 0.76 : 0.42, metalness: 0 });
-  const rightBoardMat = printedBoards ? new THREE.MeshStandardMaterial({ map: tex.barrierRight, roughness: 0.76, metalness: 0 }) : barMat;
+  const rightBoardMat = (printedBoards || sugoGround) ? new THREE.MeshStandardMaterial({ map: tex.barrierRight, roughness: barMat.roughness, metalness: 0 }) : barMat;
   if (touge) {
     // galvanised W-beam guardrail on white posts every 4 m (the collision line is the rail face)
     const railTex = canvasTex(64, 64, (g, w, h) => {
