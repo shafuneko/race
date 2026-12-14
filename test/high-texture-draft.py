@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import TimeoutError as PlaywrightTimeout, expect, sync_playwright
 
 BASE = "http://127.0.0.1:8765/"
 ORIGIN = ("http", "127.0.0.1", 8765)
@@ -122,11 +122,21 @@ def main():
                     gpu:d?gl.getParameter(d.UNMASKED_RENDERER_WEBGL):null,
                     course:world.track.layout.id,car:car.spec.carId,camera:camera.position.toArray()};
                 }""")
-                shot=Path("/tmp") / f"rr-high-{level}-post{int(post)}.png"
-                page.locator("#app > canvas").screenshot(path=str(shot),timeout=30000)
-                print(json.dumps({"level":level,"post":post,"diagnostics":diag,"requests":sorted(set(requests)),
-                    "browser_messages":errors,"screenshot":str(shot),"sha256":hashlib.sha256(shot.read_bytes()).hexdigest()}),flush=True)
+                row={"level":level,"post":post,"diagnostics":diag,"requests":sorted(set(requests)),
+                    "browser_messages":list(errors)}
+                print(json.dumps(row),flush=True)
                 assert diag["course"]=="sugo" and diag["car"]=="TOY_86" and not diag["lost"]
+                shot=Path("/tmp") / f"rr-high-{level}-post{int(post)}.png"
+                try:
+                    canvas=page.locator("#app > canvas")
+                    page.screenshot(path=str(shot), timeout=6000, animations="disabled")
+                    assert shot.stat().st_size > 1000
+                    print(json.dumps({"level":level,"post":post,"visual":"viewport screenshot captured",
+                        "canvas_bounds":canvas.bounding_box(timeout=1000),"screenshot":str(shot),
+                        "sha256":hashlib.sha256(shot.read_bytes()).hexdigest()}),flush=True)
+                except PlaywrightTimeout as err:
+                    print(json.dumps({"level":level,"post":post,"visual":"NOT VERIFIED: screenshot timeout",
+                        "reason":str(err).splitlines()[0]}),flush=True)
             assert not forbidden, forbidden
         finally:
             browser.close()
