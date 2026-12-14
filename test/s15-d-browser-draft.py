@@ -87,18 +87,21 @@ script = r"""async () => {
     result[sr]={impulseDelaysMs:delays.map(x=>x*1000),impulseGainDB:gains};
     for(const div of [1,2]){
       const c=new OfflineAudioContext(5,n,sr);
-      const url=URL.createObjectURL(new Blob(['('+mechWorkletMain.toString()+')();'],{type:'text/javascript'}));
+      // A fast OfflineAudioContext can finish before a main-to-worklet MessagePort
+      // message is serviced. Give only the fixture the exact preset at construction.
+      const workletSource='((registerProcessor)=>{('+mechWorkletMain.toString()+')();})((name,Native)=>globalThis.registerProcessor(name,class extends Native{constructor(options){super(options);this.dsp.setPreset(options.processorOptions.qaPreset);}}));';
+      const url=URL.createObjectURL(new Blob([workletSource],{type:'text/javascript'}));
       await c.audioWorklet.addModule(url);URL.revokeObjectURL(url);
-      const src=new AudioWorkletNode(c,'engine-mech',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[5],processorOptions:{div}});
+      const qaPreset={...MECH.I4_TURBO(),redline:7800,idle:900,levelMax:24};
+      const src=new AudioWorkletNode(c,'engine-mech',{numberOfInputs:0,numberOfOutputs:1,outputChannelCount:[5],processorOptions:{div,qaPreset}});
       let err;src.onprocessorerror=e=>err=e.type;
-      src.port.postMessage({type:'preset',p:{...MECH.I4_TURBO(),redline:7800,idle:900,levelMax:24}});
       src.parameters.get('rpm').setValueAtTime(3600,0);
       src.parameters.get('rpm').linearRampToValueAtTime(4900,1.35);
       src.parameters.get('load').value=.8;src.parameters.get('throttle').value=.75;src.parameters.get('boost').value=.67;
       src.connect(c.destination);
       const out=await c.startRendering();
       const stems=Array.from({length:5},(_,i)=>out.getChannelData(i));
-      ok(!err && rms(stems[0])>1e-5 && stems[0].every(Number.isFinite),'worklet emitted finite live tail');
+      ok(!err && rms(stems[0])>1e-5 && stems[0].every(Number.isFinite), `worklet tail sr=${sr} div=${div} rms=${rms(stems[0])} error=${err??'none'}`);
       const [base,wideOnly,chaseOnly,sw,off]=await Promise.all(['base','wide','chase','switch','off'].map(m=>render(m,stems)));
       const frame=t=>Math.round(t*sr);
       const tr=[0,1].map(i=>[
