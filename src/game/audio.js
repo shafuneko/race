@@ -622,7 +622,12 @@ export class CarAudio {
       this.whOsc.frequency.setTargetAtTime(oscHz, t, 0.03);
       this.whBP.frequency.setTargetAtTime(bandHz, t, 0.03);
     }
-    this.whGain.gain.setTargetAtTime(forwardWhine ? (0.006 + 0.014 * Math.min(1, car.speed / 60) * (0.5 + 0.5 * Math.abs(thr - 0.3))) * (this.ext < 0.5 ? 1.6 : 1) : 0, t, 0.08);
+    // The S15's live BUMPER mic is outside. Remove the gearbox-only cabin
+    // boost; keep its intentionally preserved engine/intake receiver and
+    // non-BUMPER camera, Classic and replay routes as they were.
+    const bumperWhine = this.sim && this.mech && livePhysicsStep > 0 && this.listen?.nearBumper === true &&
+      car.spec?.carId === 'NIS_S15' && car.spec.sound === 'I4_TURBO';
+    this.whGain.gain.setTargetAtTime(forwardWhine ? (0.006 + 0.014 * Math.min(1, car.speed / 60) * (0.5 + 0.5 * Math.abs(thr - 0.3))) * (this.ext < 0.5 && !bumperWhine ? 1.6 : 1) : 0, t, 0.08);
     this.iBP.frequency.setTargetAtTime(f * 12 + 300, t, tc);
     this.iGain.gain.setTargetAtTime(this.sim ? 0 : 0.05 + thr * 0.28 * (rpm / red), t, tc);
 
