@@ -49,10 +49,10 @@ script = r"""async () => {
       const dry=ctx.createGain(),inlet=ctx.createGain(),camLP=ctx.createBiquadFilter();
       camLP.type='lowpass';camLP.frequency.value=18000;camLP.Q.value=.5;camLP.connect(ctx.destination);
       let feed=tail;
-      if(mode==='gain-only'||mode==='delay-only'){
-        const dn=ctx.createDelay(.05), gn=ctx.createGain();
-        dn.delayTime.value=mode==='delay-only'?chase/343:0;
-        gn.gain.value=mode==='gain-only'?wide/chase:1;
+      if(['gain-only','delay-only','chase-reference'].includes(mode)){
+        const dn=ctx.createDelay(mode==='chase-reference'?25/343:.05), gn=ctx.createGain();
+        dn.delayTime.setValueAtTime(mode==='gain-only'?0:chase/343,0);
+        gn.gain.setValueAtTime(mode==='delay-only'?1:wide/chase,0);
         tail.connect(dn).connect(gn);feed=gn;
       }
       const receiver=connectCabinTransfer(ctx,feed,dry,camLP,inlet);
@@ -70,7 +70,7 @@ script = r"""async () => {
       const out=await ctx.startRendering();await Promise.all(holds);
       return [out.getChannelData(0),out.getChannelData(1)];
     }
-    const [b,w,c,gainOnly,delayOnly]=await Promise.all(['base','wide','chase','gain-only','delay-only'].map(m=>render(m,[impulse,impulse])));
+    const [b,w,c,gainOnly,delayOnly,chaseRef]=await Promise.all(['base','wide','chase','gain-only','delay-only','chase-reference'].map(m=>render(m,[impulse,impulse])));
     // Absolute threshold onset is amplitude dependent. Measure normalized energy centroid
     // as well as matching the independently wired native delay's complete waveform.
     const onset=a=>a.findIndex(x=>Math.abs(x)>1e-5);
@@ -81,9 +81,15 @@ script = r"""async () => {
     const pressure=wide/chase;
     const onsetSamples=[w[0],c[0],gainOnly[0],delayOnly[0]].map(a=>onset(a)-onset(b[0]));
     const delayRef=measured(delayOnly[0]);
-    let referenceResidual=0;
-    for(let i=0;i<n;i++)referenceResidual=Math.max(referenceResidual,Math.abs(c[0][i]-pressure*delayOnly[0][i]));
-    console.log(JSON.stringify({sr,onsetSamples,centroidDelaysSamples:delays.map(v=>v*sr),delayRefSamples:delayRef*sr,referenceResidual}));
+    let referenceResidual=0, postFilterResidual=0, referencePeak=0, rss=0, energy=0;
+    for(let i=0;i<n;i++){
+      const e=c[0][i]-chaseRef[0][i];
+      referenceResidual=Math.max(referenceResidual,Math.abs(e));
+      postFilterResidual=Math.max(postFilterResidual,Math.abs(c[0][i]-pressure*delayOnly[0][i]));
+      referencePeak=Math.max(referencePeak,Math.abs(chaseRef[0][i]));
+      rss+=e*e;energy+=chaseRef[0][i]**2;
+    }
+    console.log(JSON.stringify({sr,onsetSamples,centroidDelaysSamples:delays.map(v=>v*sr),delayRefSamples:delayRef*sr,referenceResidual,postFilterResidual,referencePeak,relativePeak:referenceResidual/referencePeak,relativeRMS:Math.sqrt(rss/energy)}));
     near(delayRef,chase/343,1.5/sr,'independent native CHASE delay');
     near(referenceResidual,0,2e-6,'CHASE matches independent native delay + gain');
     near(delays[0],wide/343,1.5/sr,'WIDE delay');
