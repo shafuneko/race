@@ -197,7 +197,7 @@ export function mechWorkletMain() {
     }
   }
 
-  // Dual profiles have non-wrapping IVC and EVO well inside (0,720).
+  // The phased profiles using this helper have non-wrapping IVC/EVO in (0,720).
   // Compare against the previous edge too: a moving cam can otherwise
   // skip or repeat an event. A crank wrap cannot reach either edge in one tick.
   const camCrossed = (prev, th, oldEdge, edge) => prev >= 0 && prev < oldEdge && th >= edge;
@@ -537,6 +537,7 @@ export function mechWorkletMain() {
       if (P.egcv) { const V = P.egcv; if (!this.egcvCmd && s.rpm > V.on && s.load > V.minLoad) this.egcvCmd = 1; else if (this.egcvCmd && (s.rpm < V.off || s.load < V.minLoad * 0.6)) this.egcvCmd = 0;
         this.egcv += (this.egcvCmd - this.egcv) * dt / 0.12; }
       const dual = P.dualVvt, prevIvc = this.camLo.ivc, prevEvo = this.camLo.evo;
+      const trackIvc = P.trackMovingIntakeClose === true, prevIntakePhase = this.vvtOff;
       // Slow the hydraulic actuators at cranking speeds; stop with the shaft.
       if (dual) this.phaseCams(dual, rpmN, s.load, dt * clamp(degPerS / 600, 0, 1));
       else if (P.vvt) this.vvtOff += ((P.vvt.idleRetard * (1 - Math.min(1, s.load / 0.5))) - this.vvtOff) * dt / 0.3;   // intake cam phaser: retarded (little overlap) at light load
@@ -561,7 +562,9 @@ export function mechWorkletMain() {
         { const w = pres(g) * (V - cy.lastV); g.E -= w; cy.work = (cy.work || 0) + w; this.Wt += w; } g.V = V; cy.lastV = V;
         const crossed = (a) => cy.prevTh >= 0 && (cy.prevTh < th ? (cy.prevTh < a && th >= a) : (cy.prevTh < a || th >= a));
         const io = this.vvtOff;
-        if (dual ? camCrossed(cy.prevTh, th, prevIvc, cy.ci.ivc) : crossed((cy.ci.ivc + io) % cyc)) cy.mTrap = g.m;
+        if (dual ? camCrossed(cy.prevTh, th, prevIvc, cy.ci.ivc) : trackIvc
+          ? camCrossed(cy.prevTh, th, cy.ci.ivc + prevIntakePhase, cy.ci.ivc + io)
+          : crossed((cy.ci.ivc + io) % cyc)) cy.mTrap = g.m;
         if (cy.prevTh !== th && crossed(sparkAt)) {
           const dfco = ovOn;
           let burn = s.cut > 0.5 ? 0 : 1, retard = 0;

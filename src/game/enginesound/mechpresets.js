@@ -287,6 +287,7 @@ B.F6_NA = () => { const b = net(); b.headers([0.7, 0.74, 0.78, 0.7, 0.74, 0.78],
   b.pipe('cL', 0.9, 0.06, 's'); b.pipe('cR', 0.9, 0.06, 's'); b.join(['h0', 'h1', 'h2'], 'cL'); b.join(['h3', 'h4', 'h5'], 'cR');
   b.pipe('c', 0.4, 0.07, 's'); b.join(['cL', 'cR'], 'c'); b.muffler('M', 'c', 0, { type: 'valved', first: true, td: 0.07, pans: [-0.1, 0.1], rzHz: drone(6) });
   return { ...P4('F6_NA'), topo: b.topo([[1], [2], [3], [4], [5], [6]]), itopo: kazeAPath(intake(6, { rl: 0.3, rd: 0.044, pld: 0.14, plL: 0.5 }), 'F6_NA'), intakeRad: IR_M, intakeLP: LP_M,
+    trackMovingIntakeClose: true, // 600–635° intake close never wraps the 720° cycle
     mvalve: { rpm: 3500, thr: 0.7, minRpm: 2500 } }; };
 // 水平対向4 (FA20): OEM 4-2-1; equal lengths and cross-bank 360° pairs are model estimates
 B.F4_NA = () => { const b = net(); b.headers([0.62, 0.62, 0.62, 0.62], 0.04);
