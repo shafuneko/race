@@ -188,15 +188,77 @@ camera.layers.enable(2);
 camera.layers.enable(1);   // opponents
 // dynamic reflection probe around the car: paint and glass mirror the real surroundings (sky, trees, fencing, track)
 let probe = null;
-disposers.push(() => probe?.rt.dispose());
-if (quality.level !== 'low') {
+function releaseCachedProbe(p) {
+  scene.remove(p.cc);
+  p.filtered?.dispose();
+  p.rt.dispose();
+}
+disposers.push(() => { if (probe?.cached) releaseCachedProbe(probe); else probe?.rt.dispose(); });
+// On low quality the 86 can reuse a single local capture, but keep the normal
+// sky-only path unless the driver actually supports renderable RGBA16F.
+const cached86Probe = quality.level === 'low' && draft.car === 'TOY_86' && params.get('car') !== 'none' &&
+  renderer.extensions.has('EXT_color_buffer_float');
+function makeProbe(cached) {
   const rt = new THREE.WebGLCubeRenderTarget(quality.level === 'high' ? 256 : 128, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
-  const cc = new THREE.CubeCamera(0.4, 900, rt);
-  probe = { rt, cc, n: 0 };
-  scene.add(cc);
+  try {
+    const cc = new THREE.CubeCamera(0.4, 900, rt);
+    scene.add(cc);
+    return { rt, cc, n: 0, cached, filtered: null };
+  } catch (error) {
+    rt.dispose();
+    throw error;
+  }
+}
+if (quality.level !== 'low') probe = makeProbe(false);
+else if (cached86Probe) {
+  try { probe = makeProbe(true); }
+  catch (error) { console.warn('86 local reflection unavailable; using the course sky', error); }
+}
+function captureCachedProbe() {
+  const p = probe, gl = renderer.getContext(), target = renderer.getRenderTarget();
+  const face = renderer.getActiveCubeFace(), mip = renderer.getActiveMipmapLevel();
+  const xr = renderer.xr.enabled, shadows = renderer.shadowMap.autoUpdate;
+  const mipmaps = p.rt.texture.mipmapsAutoUpdate;
+  const nodes = [carView.root, ghostView?.root, carView.blobRoot].filter(Boolean);
+  const visibility = nodes.map((node) => node.visible);
+  let failed = false, generator;
+  try {
+    const checkTarget = () => {
+      if (gl.isContextLost() || gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) {
+        throw new Error('Reflection framebuffer is incomplete');
+      }
+    };
+    for (let side = 0; side < 6; side++) {
+      renderer.setRenderTarget(p.rt, side);
+      checkTarget();
+    }
+    p.cc.position.set(car.pos.x, car.pos.y + 0.3, car.pos.z);
+    nodes.forEach((node) => { node.visible = false; });
+    renderer.shadowMap.autoUpdate = false;
+    p.cc.update(renderer, scene);
+    generator = new THREE.PMREMGenerator(renderer);
+    p.filtered = generator.fromCubemap(p.rt.texture);
+    renderer.setRenderTarget(p.filtered);
+    checkTarget();
+  } catch (error) {
+    failed = true;
+    console.warn('86 local reflection unavailable; using the course sky', error);
+  } finally {
+    nodes.forEach((node, i) => { node.visible = visibility[i]; });
+    renderer.shadowMap.autoUpdate = shadows;
+    renderer.xr.enabled = xr;
+    p.rt.texture.mipmapsAutoUpdate = mipmaps;
+    renderer.setRenderTarget(target, face, mip);
+    generator?.dispose();
+    if (failed) { probe = null; releaseCachedProbe(p); }
+  }
 }
 function updateProbe(force) {
   if (!probe || !carView || !carView.loaded) return;
+  if (probe.cached) {
+    if (force && !probe.filtered) captureCachedProbe();
+    return;
+  }
   if (!force && (probe.n++ % (quality.level === 'high' ? 3 : 6)) !== 0) return;
   probe.cc.position.set(car.pos.x, car.pos.y + 0.3, car.pos.z);
   const v1 = carView.root.visible, v2 = ghostView.root.visible, v3 = carView.blobRoot ? carView.blobRoot.visible : false;
@@ -208,12 +270,15 @@ function updateProbe(force) {
   carView.root.visible = v1; ghostView.root.visible = v2; if (carView.blobRoot) carView.blobRoot.visible = v3;
 }
 function applyProbe() {
-  if (!probe || !carView) return;
+  if (!probe || !carView || (probe.cached && !probe.filtered)) return;
   carView.root.traverse((o) => {
     if (!o.isMesh || !o.material) return;
     for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
       if (!m.isMeshStandardMaterial) continue;
-      m.envMap = probe.rt.texture; m.envMapIntensity = m.isMeshPhysicalMaterial ? 1.0 : 0.6; m.needsUpdate = true;
+      if (probe.cached && (car.spec.carId !== 'TOY_86' || (m !== carView.tailMat && o.name !== 'transparent_glazing'))) continue;
+      m.envMap = probe.cached ? probe.filtered.texture : probe.rt.texture;
+      m.envMapIntensity = probe.cached ? (o.name === 'transparent_glazing' ? 0.82 : 0.68) : (m.isMeshPhysicalMaterial ? 1.0 : 0.6);
+      m.needsUpdate = true;
     }
   });
 }
@@ -225,7 +290,7 @@ function buildViews() {
   const glb = modelFor(C, params);
   const tl = document.getElementById('tiLoad'); if (tl) tl.style.display = '';
   carView = new CarView(car, { glb, paint: C.paint });
-  carView.onReady = () => { if (signal.aborted) return; const el = document.getElementById('tiLoad'); if (el) el.style.display = 'none'; carView.loaded = true; sceneNeedsFrame = true; applyProbe(); updateProbe(true); };
+  carView.onReady = () => { if (signal.aborted) return; const el = document.getElementById('tiLoad'); if (el) el.style.display = 'none'; carView.loaded = true; sceneNeedsFrame = true; if (probe?.cached) updateProbe(true); applyProbe(); updateProbe(true); };
   scene.add(carView.root);
   if (carView.blobRoot) scene.add(carView.blobRoot);
   ghostView = new CarView(car, { ghost: true, glb, paint: C.paint });
@@ -392,7 +457,7 @@ function startRace() {
       view.loaded = true;
       view.root.traverse((m) => {
         m.layers.set(1);   // seen by the main and shadow cameras, skipped by the reflection probe (6 renders per update)
-        if (probe && m.isMesh && m.material && m.material.isMeshStandardMaterial) { m.material.envMap = probe.rt.texture; m.material.envMapIntensity = m.material.isMeshPhysicalMaterial ? 1.0 : 0.6; }
+        if (probe && !probe.cached && m.isMesh && m.material && m.material.isMeshStandardMaterial) { m.material.envMap = probe.rt.texture; m.material.envMapIntensity = m.material.isMeshPhysicalMaterial ? 1.0 : 0.6; }
       });
       if (view.blobRoot) view.blobRoot.traverse((m) => m.layers.set(1));
     };

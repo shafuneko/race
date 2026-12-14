@@ -129,7 +129,8 @@ function carShader(mat, paintL) {
         #else
           const float deck = 0.;
         #endif
-        { float pm = mix(texture2D(emissiveMap, vEmissiveMapUv).b, 1., deck) * uTintOn;
+        float bodyPaint = texture2D(emissiveMap, vEmissiveMapUv).b;
+        { float pm = mix(bodyPaint, 1., deck) * uTintOn;
           float l = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
           diffuseColor.rgb = mix(diffuseColor.rgb, uTint * clamp(l / uPaintL, 0.22, 1.5), pm); }
         #endif`)
@@ -137,6 +138,12 @@ function carShader(mat, paintL) {
         #ifdef S15_DECK
           roughnessFactor = mix(roughnessFactor, 0.36, deck);
           metalnessFactor = mix(metalnessFactor, 0.5, deck);
+        #endif
+        #if defined(GT86_COAT) && defined(USE_EMISSIVEMAP)
+          // Adjust only the red-painted panels. The same atlas is shared by the
+          // wheels, and preserving its original masks keeps them and mouldings intact.
+          roughnessFactor = mix(roughnessFactor, 0.30, bodyPaint);
+          metalnessFactor = mix(metalnessFactor, 0.31, bodyPaint);
         #endif`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
         #ifdef S15_DECK
@@ -157,11 +164,15 @@ function carShader(mat, paintL) {
         vec2 fu = vClearcoatMapUv * 9000.0; vec2 fc = floor(fu);
         float px = length(fwidth(fu));
         vec3 fl = vec3(fract(sin(dot(fc, vec2(12.9898, 78.233))) * 43758.5453), fract(sin(dot(fc, vec2(39.3468, 11.135))) * 24634.6345), fract(sin(dot(fc, vec2(73.156, 52.235))) * 14375.7151)) - 0.5;
-        normal = normalize(normal + fl * 0.45 * pm * clamp(1.6 - px, 0.0, 1.0));
+        #ifdef GT86_COAT
+          normal = normalize(normal + fl * 0.15 * pm * clamp(1.6 - px, 0.0, 1.0));
+        #else
+          normal = normalize(normal + fl * 0.45 * pm * clamp(1.6 - px, 0.0, 1.0));
+        #endif
       }
       #endif`);
   };
-  mat.customProgramCacheKey = () => 'carpaint2';
+  mat.customProgramCacheKey = () => mat.defines.GT86_COAT ? 'carpaint-gt86' : 'carpaint2';
 }
 function upgradeMaterial(m, lamps = true, mode = 'auto') {
   const key = m.uuid + (lamps ? ':L' : ':N') + mode;
@@ -362,6 +373,10 @@ export class CarView {
       if (!this.ghost) {
         this.tailMat = byName.body.material;
         if (url === './s15.json' && this.tailMat.userData.carShader) this.tailMat.defines.S15_DECK = 1;
+        if (url === './gt86.json' && this.tailMat.userData.carShader) {
+          this.tailMat.defines.GT86_COAT = 1;
+          this.tailMat.clearcoatRoughness = 0.095;
+        }
       }
       this.body.add(holder);
       this.placeholder.visible = false;

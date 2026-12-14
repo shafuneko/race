@@ -17,6 +17,21 @@ const glassMaterial = new THREE.MeshPhysicalMaterial({
   opacity: 0.34, transparent: true, depthWrite: false,
 });
 glassMaterial.userData.shared = true;
+// Laminated glass, not a dark sheet of paint: show the interior through the
+// normal-incidence pane; retain a soft reflected edge at a grazing angle.
+const gt86Glass = new THREE.MeshPhysicalMaterial({
+  color: 0x9ba5a9, roughness: 0.16, metalness: 0, ior: 1.5,
+  opacity: 0.18, transparent: true, depthWrite: false,
+});
+gt86Glass.onBeforeCompile = (shader) => {
+  shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+    float paneFacing = abs(dot(normalize(normal), normalize(vViewPosition)));
+    float paneRim = pow(1.0 - clamp(paneFacing, 0.0, 1.0), 4.0);
+    diffuseColor.a = mix(diffuseColor.a, 0.42, paneRim);
+    #include <opaque_fragment>
+  `);
+};
+gt86Glass.customProgramCacheKey = () => 'gt86-fresnel-pane-v1';
 
 export function fitCarGlass(body, url) {
   const id = /^\.\/(car|gt86|mclaren|s15)\.json$/.exec(url)?.[1];
@@ -36,7 +51,14 @@ export function fitCarGlass(body, url) {
     glassCache.set(body.geometry, p);
   }
   body.geometry = p.shell;
-  const glass = new THREE.Mesh(p.pane, glassMaterial);
+  // The drive session can bind its local reflection probe. Give this pane its own
+  // instance so it cannot retain a disposed probe on a subsequent low-quality run.
+  const material = id === 'gt86' ? gt86Glass.clone() : glassMaterial;
+  if (id === 'gt86') {
+    material.onBeforeCompile = gt86Glass.onBeforeCompile;
+    material.customProgramCacheKey = gt86Glass.customProgramCacheKey;
+  }
+  const glass = new THREE.Mesh(p.pane, material);
   glass.receiveShadow = true;
   glass.name = 'transparent_glazing';
   body.add(glass);
