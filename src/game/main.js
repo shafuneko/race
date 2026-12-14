@@ -72,7 +72,7 @@ function saveStore(o, optionalBoostRecord) {
   }
 }
 const store = loadStore();
-const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, quality: qLevel, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, exhaustIR: 'D', engineSynth: 'auto', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, draft.race, { course: draft.course, car: draft.car });
+const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, quality: qLevel, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, engineSynth: 'auto', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, draft.race, { course: draft.course, car: draft.car });
 
 // ---------- renderer ----------
 const renderer = new THREE.WebGLRenderer({ antialias: quality.level !== 'high', powerPreference: 'high-performance' });
@@ -295,7 +295,7 @@ function applySettings() {
   for (const id of ['tele', 'scrimBl']) { const el = document.getElementById(id); if (el) el.style.display = settings.tele === false ? 'none' : ''; }
   car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
   setOffTrack('real'); world.timing.strict = strictTiming();
-  audio.setVolume(settings.volume); audio.setIR(settings.exhaustIR || 'D');
+  audio.setVolume(settings.volume); audio.setIR('D');
   // Automatic mode is latched while driving. Only an explicit menu choice
   // can change it mid-session; graphics/camera updates cannot restart audio.
   if (settings.engineSynth !== engineAudioChoice) prepareEngineAudio();
