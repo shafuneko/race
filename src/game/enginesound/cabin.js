@@ -1,6 +1,7 @@
 // Reduced-order source → path → listener model, not measured vehicle transfer functions.
 // The worklet supplies separate tail L/R and one already-mixed induction/turbo stem.
 // Keep the exterior path identical; apply the cabin approximations only to onboard views.
+import { connectS15TailPath, s15TailTransfer } from './s15-tail-path.js';
 const clamp = (x, lo, hi) => Math.min(hi, Math.max(lo, x));
 const AIR = 343; // m/s, nominal cabin air at room temperature
 const BAY = { F: [0.40, 2600], M: [0.22, 3600], R: [0.53, 2200] }; // fraction of wheelbase; estimated leakage corner Hz
@@ -105,6 +106,18 @@ export function connectCabinTransfer(ctx, tail, dry, out, inlet = null, isg = nu
     set(dryLP.frequency, v.dryCut); set(mode.frequency, v.mode); set(mode.gain, v.modeGain); set(creatorGain.gain, v.fa20Creator ?? 0);
     if (isgGain) set(isgGain.gain, v.m840ISG ?? 0);
   }
+  let s15TailPath = null;
+  function applyS15Tail(observation, t = ctx.currentTime, retire = false) {
+    const v = !retire && s15TailTransfer(observation);
+    if (!v) {
+      if (s15TailPath && (retire || s15TailPath.release(t))) {
+        s15TailPath.disconnect(); s15TailPath = null;
+      }
+      return;
+    }
+    s15TailPath ||= connectS15TailPath(ctx, tail, exPosition);
+    s15TailPath.apply(v, t);
+  }
   apply(cabinTransfer(null, false), ctx.currentTime, 0);
-  return { exLP, exG, dryG, dryLP, dryCabG, mode, apply, applyInletPosition, applyExteriorPosition };
+  return { exLP, exG, dryG, dryLP, dryCabG, mode, apply, applyInletPosition, applyExteriorPosition, applyS15Tail };
 }

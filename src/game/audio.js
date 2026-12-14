@@ -80,6 +80,7 @@ export class CarAudio {
   _retireSim(ctx) {
     const node = this.sim;
     if (!node) return;
+    this.receiver?.applyS15Tail(null, ctx.currentTime, true);
     this.replayCutOutput?.stop(ctx.currentTime);
     this.liveCutOutput?.stop(ctx.currentTime);
     if (this.tvPath) { this.tvPath.disconnect(); this.tvPath = null; this.tvClock = null; }
@@ -528,6 +529,7 @@ export class CarAudio {
     this._setCoastRelease(this._driveAudio ? -1 : 0, t);
     this.liveCutOutput?.stop(t);
     this.replayCutOutput?.stop(t);
+    if (!this._driveAudio) this.receiver?.applyS15Tail(null, t);
     this._tvMode(null, t);
     for (const n of [this.simGain, this.whGain, this.eGain, this.iGain, this.sqGain, this.rdGain,
       this.wGain, this.cbGain, this.grGain, this.whoGain, this.scGain, this.scrGain, this.refGain, this.tunGain]) {
@@ -576,6 +578,9 @@ export class CarAudio {
       // the TV delay path crossfades back to a direct Chase/Onboard receiver.
       const L = this.listen || {}, onb = this.ext < 0.5;
       const dist = fin(L.dist, 0, 5000, 0), tv = this.mech ? L.tv : null;
+      const liveS15Tail = livePhysicsStep > 0 && coastRunning && !tv && !onb && this.irId === 'D' &&
+        car.spec?.carId === 'NIS_S15' && car.spec.sound === 'I4_TURBO';
+      this.receiver?.applyS15Tail(liveS15Tail ? L.s15Tail : null, t);
       this._tvMode(tv, t);
       // Keep the pitch-based approximation in Classic only.
       P('rpm').setTargetAtTime(this.mech ? rpm : rpm * fin(L.doppler, 0.5, 2, 1), t, 0.012);
