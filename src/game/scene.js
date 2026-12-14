@@ -1,3 +1,4 @@
+import { mirrorPanelsInPlace, paintPrintedPanels } from './barrier-signs.js';
 import { paintWoodlandAtlas, woodlandCover, woodlandProbability, woodlandSpecies } from './sugo-woodland.js';
 import { packSugoAggregate, sugoCoverGLSL } from './sugo-ground.js';
 // World rendering: sky, lights, terrain, track surface meshes, barriers, props, trees.
@@ -66,7 +67,7 @@ function groundMaterial(detail, stripes, sugo = false) {
   return mat;
 }
 
-function makeTextures(venue = 'KIRISHIMA RING', sugo = false) {
+function makeTextures(venue = 'KIRISHIMA RING', sugo = false, printed = false) {
   const R = rand(7);
   // asphalt: fine, even aggregate (it should read as one dark grey at distance, like a real track),
   // only a few long sealing seams for scale; large-scale variation comes from vertex colours (rubber, dust)
@@ -94,6 +95,7 @@ function makeTextures(venue = 'KIRISHIMA RING', sugo = false) {
     g.fillStyle = 'rgba(0,0,0,0.12)'; for (let y = 0; y < h; y += 16) g.fillRect(0, y, w, 3);
   });
   // trackside boards: printed vinyl panels for fictional sponsors, each with its own layout
+  const panelCount = 8;
   const barrier = canvasTex(4096, 128, (g, w, h) => {
     const P = [
       { bg: '#0f2a55', fg: '#ffffff', t: venue, st: 'bar' },
@@ -105,6 +107,7 @@ function makeTextures(venue = 'KIRISHIMA RING', sugo = false) {
       { bg: '#0b5d3b', fg: '#ffffff', t: 'KUROSHIO', st: 'bar' },
       { bg: '#222833', fg: '#7fd3ff', t: 'HAYATE ENERGY', st: 'slash' },
     ];
+    if (printed) { paintPrintedPanels(g, w, h, P, rand); return; }
     const pw = w / P.length;
     P.forEach((p, k) => {
       const x0 = k * pw;
@@ -121,6 +124,8 @@ function makeTextures(venue = 'KIRISHIMA RING', sugo = false) {
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
     const R2 = rand(9); for (let k = 0; k < 160; k++) { g.fillStyle = `rgba(40,34,28,${R2() * 0.06})`; g.fillRect(R2() * w, h * (0.3 + R2() * 0.5), 1 + R2() * 3, h); }
   });
+  const barrierRight = printed ? canvasTex(barrier.image.width, barrier.image.height,
+    (g, w, h) => mirrorPanelsInPlace(g, barrier.image, w, h, panelCount)) : null;
   const checker = canvasTex(256, 64, (g, w, h) => {
     const n = 16;
     for (let x = 0; x < n; x++) for (let y = 0; y < 4; y++) { g.fillStyle = (x + y) % 2 ? '#111' : '#f4f4f4'; g.fillRect(x * w / n, y * h / 4, w / n, h / 4); }
@@ -181,13 +186,14 @@ function makeTextures(venue = 'KIRISHIMA RING', sugo = false) {
   const meanOf = (t) => { const c = t.image, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let a = 0; for (let i = 0; i < d.length; i += 4) a += d[i]; return a / (d.length / 4) / 255; };
   grassDet.userData.mean = meanOf(grassDet);
   asphalt.userData.meanLin = Math.pow(meanOf(asphalt), 2.2);
-  return { asphalt, noiseGray, curb, barrier, checker, asphaltN, asphaltR, blades, grassDet };
+  return { asphalt, noiseGray, curb, barrier, barrierRight, checker, asphaltN, asphaltR, blades, grassDet };
 }
 
 export const grassTime = { value: 0 };
 export function buildWorld(scene, track, quality, terrain) {
   const sugoGround = track.layout.id === 'sugo';
-  const tex = makeTextures(track.layout.name && track.layout.id !== 'kirishima' ? track.layout.name : 'KIRISHIMA RING', sugoGround);
+  const printedBoards = !sugoGround && track.layout.theme !== 'highway' && track.layout.theme !== 'touge' && !track.layout.city;
+  const tex = makeTextures(track.layout.name && track.layout.id !== 'kirishima' ? track.layout.name : 'KIRISHIMA RING', sugoGround, printedBoards);
   const N = track.N, ds = track.ds;
   const hwy = track.layout.theme === 'highway', touge = track.layout.theme === 'touge';
   const hid = track.hiddenI;   // sprint: the hidden connector (never drawn)
@@ -395,7 +401,8 @@ export function buildWorld(scene, track, quality, terrain) {
     g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(0, h - 6, w, 6); g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(w - 2, 0, 2, h);   // dirt line + joint
     g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(0, 8, w, 3);                                                            // reflector stripe
   }) : null;
-  const barMat = hwy ? new THREE.MeshStandardMaterial({ map: concTex, roughness: 0.85, metalness: 0 }) : new THREE.MeshStandardMaterial({ map: tex.barrier, roughness: 0.42, metalness: 0 });
+  const barMat = hwy ? new THREE.MeshStandardMaterial({ map: concTex, roughness: 0.85, metalness: 0 }) : new THREE.MeshStandardMaterial({ map: tex.barrier, roughness: printedBoards ? 0.76 : 0.42, metalness: 0 });
+  const rightBoardMat = printedBoards ? new THREE.MeshStandardMaterial({ map: tex.barrierRight, roughness: 0.76, metalness: 0 }) : barMat;
   if (touge) {
     // galvanised W-beam guardrail on white posts every 4 m (the collision line is the rail face)
     const railTex = canvasTex(64, 64, (g, w, h) => {
@@ -433,7 +440,7 @@ export function buildWorld(scene, track, quality, terrain) {
     for (let k = 0; k < uvA.count; k++) { const u = uvA.getX(k), v = uvA.getY(k); uvA.setXY(k, v, 1 - u); }
     // fix u for column (0 bottom, 1 top)
     for (let k = 0; k < uvA.count; k++) uvA.setY(k, k % 2 === 0 ? 0 : 1);
-    const m = new THREE.Mesh(g, barMat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+    const m = new THREE.Mesh(g, side < 0 ? rightBoardMat : barMat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
     const back = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x9a9a94, roughness: 0.9, side: THREE.BackSide }));
     scene.add(back);
   }
