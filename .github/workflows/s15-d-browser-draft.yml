@@ -72,7 +72,7 @@ jobs:
           test "$(id -u)" -ne 0
           test "$(readlink /proc/self/ns/net)" != "$2"
           ip -j link | "$python" -c 'import json,sys; a=json.load(sys.stdin); assert [i["ifname"] for i in a] == ["lo"], a'
-          "$python" test/s15-d-browser-draft.py "$GITHUB_WORKSPACE" "$GITHUB_WORKSPACE/dist"
+          "$python" test/s15-d-browser-draft.py . ./dist
           SH
           provisioned_netns="$(readlink /proc/self/ns/net)"
           mkdir -m 700 "$RUNNER_TEMP/s15-d-browser-home"
