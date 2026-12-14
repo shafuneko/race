@@ -1,3 +1,4 @@
+import { packSugoAggregate, sugoCoverGLSL } from './sugo-ground.js';
 // World rendering: sky, lights, terrain, track surface meshes, barriers, props, trees.
 import * as THREE from 'three';
 import { gridOf, sinkUnderBand, fitPaddock } from './ground.js';
@@ -34,7 +35,7 @@ function withWorldPos(sh) {
 }
 // natural ground: vertex colour = surface type; detail = grass-blade texture sampled at two world scales;
 // macro = dry/lush patches and brightness drift; steep slopes turn to earth. Optional mown stripes.
-function groundMaterial(detail, stripes) {
+function groundMaterial(detail, stripes, sugo = false) {
   const mat = new THREE.MeshStandardMaterial({ map: detail, vertexColors: true, roughness: 0.97 });
   mat.onBeforeCompile = (sh) => {
     withWorldPos(sh);
@@ -53,18 +54,18 @@ function groundMaterial(detail, stripes) {
         vec3 earth = vec3(0.36, 0.30, 0.22);
         float slope = smoothstep(0.86, 0.7, vWNrm.y) * grass;
         vec3 base = mix(vColor.rgb * tint * bright, earth * (0.8 + 0.4 * n2), slope * 0.8);
-        vec3 gcol = base * det * 0.56; float gl = dot(gcol, vec3(0.3, 0.59, 0.11)); diffuseColor.rgb *= mix(vec3(gl), gcol, 0.8);
-      }`).replace('#include <color_fragment>', stripes ? `
+        ${sugo ? sugoCoverGLSL(stripes) : `vec3 gcol = base * det * 0.56; float gl = dot(gcol, vec3(0.3, 0.59, 0.11)); diffuseColor.rgb *= mix(vec3(gl), gcol, 0.8);`}
+      }`).replace('#include <color_fragment>', stripes && !sugo ? `
       { float dd = abs(vStripeU) * 4.0; float w = fwidth(dd);
         float st = smoothstep(0.5 - w / 6.4, 0.5 + w / 6.4, abs(fract(dd / 6.4) - 0.5) * 2.0);
         float grassS = step(vColor.r * 1.2, vColor.g);
         diffuseColor.rgb *= mix(1.0, mix(0.9, 1.1, st), grassS); }` : '');
   };
-  mat.customProgramCacheKey = () => 'ground' + (stripes ? 's' : '');
+  mat.customProgramCacheKey = () => 'ground' + (stripes ? 's' : '') + (sugo ? ':sugo' : '');
   return mat;
 }
 
-function makeTextures(venue = 'KIRISHIMA RING') {
+function makeTextures(venue = 'KIRISHIMA RING', sugo = false) {
   const R = rand(7);
   // asphalt: fine, even aggregate (it should read as one dark grey at distance, like a real track),
   // only a few long sealing seams for scale; large-scale variation comes from vertex colours (rubber, dust)
@@ -174,6 +175,7 @@ function makeTextures(venue = 'KIRISHIMA RING') {
       }
     }
   });
+  if (sugo) packSugoAggregate(grassDet.image, rand(487));
   grassDet.anisotropy = 8; grassDet.colorSpace = THREE.NoColorSpace;
   const meanOf = (t) => { const c = t.image, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let a = 0; for (let i = 0; i < d.length; i += 4) a += d[i]; return a / (d.length / 4) / 255; };
   grassDet.userData.mean = meanOf(grassDet);
@@ -183,7 +185,8 @@ function makeTextures(venue = 'KIRISHIMA RING') {
 
 export const grassTime = { value: 0 };
 export function buildWorld(scene, track, quality, terrain) {
-  const tex = makeTextures(track.layout.name && track.layout.id !== 'kirishima' ? track.layout.name : 'KIRISHIMA RING');
+  const sugoGround = track.layout.id === 'sugo';
+  const tex = makeTextures(track.layout.name && track.layout.id !== 'kirishima' ? track.layout.name : 'KIRISHIMA RING', sugoGround);
   const N = track.N, ds = track.ds;
   const hwy = track.layout.theme === 'highway', touge = track.layout.theme === 'touge';
   const hid = track.hiddenI;   // sprint: the hidden connector (never drawn)
@@ -355,11 +358,11 @@ export function buildWorld(scene, track, quality, terrain) {
 
   // ---------- runoff (grass / gravel / paved) ----------
   const runColor = (t) => t === SURF.GRAVEL ? [0.74, 0.67, 0.53] : t === SURF.PAVED ? [0.33, 0.34, 0.36] : [0.29, 0.44, 0.17];
-  const runMat = groundMaterial(tex.grassDet, true);
+  const runMat = groundMaterial(tex.grassDet, true, sugoGround);
   for (const side of [1, -1]) {
     const curb = side > 0 ? track.curbL : track.curbR, wall = side > 0 ? track.wallL : track.wallR, run = side > 0 ? track.runL : track.runR;
     const g = ribbon(full, 8, (i, f) => side * (track.hw[i] + curb[i] + (wall[i] + 1.5 - track.hw[i] - curb[i]) * f), {
-      u: (i, d) => d / 4, v: (i, v) => v / 4, flip: side < 0,
+      u: (i, d) => (sugoGround ? Math.max(0, Math.abs(d) - track.hw[i] - curb[i]) : d) / 4, v: (i, v) => v / 4, flip: side < 0,
       color: (i, d, f) => {
         const c = runColor(run[i]);
         let k = 0.93 + 0.1 * Math.sin(i * 0.013 + f * 3);
@@ -651,7 +654,7 @@ export function buildWorld(scene, track, quality, terrain) {
     sinkUnderBand(grid, track, hid, (i, side) => (side > 0 ? track.wallL[i] : track.wallR[i]) + 1.5, H, 0.4);
     groundAt = grid.at; groundGrid = grid; groundGeo = g;
     g.computeVertexNormals();
-    const m = new THREE.Mesh(g, groundMaterial(tex.grassDet, false));
+    const m = new THREE.Mesh(g, groundMaterial(tex.grassDet, false, sugoGround));
     m.receiveShadow = true; m.castShadow = quality.level !== 'low';
     scene.add(m);
     if (coast) {
