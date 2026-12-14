@@ -2,6 +2,7 @@
 """Test settings visibility and persistence in sandboxed Chrome on a private loopback."""
 import argparse
 import json
+import re
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -13,6 +14,31 @@ FONT = "https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@300;
 MF, R5 = "kirishima_v2", "kirishima_v2:r5-v1"
 URL = BASE + "?physics=mf&q=mid#settings-proof"
 AFTER = BASE + "?physics=mf#settings-proof"
+
+
+# esbuild emits these static imports as leading compact ESM statements:
+# import{...}from"./chunks/..."; or import"./chunks/...";
+# Dynamic import(...) is never matched and cannot enter this allowlist.
+STATIC_IMPORT = re.compile(r'''\s*import\s*(?:[^;"'()]+?\s*from\s*)?["'](\.[./][^"']+\.js)["']\s*;''')
+
+
+def static_launch_scripts():
+    dist = Path("dist").resolve()
+    scripts = {}
+    todo = [dist / "launch.js"]
+    while todo:
+        script = todo.pop().resolve()
+        key = "/" + script.relative_to(dist).as_posix()
+        if key in scripts:
+            continue
+        assert not re.match(r"^(main|carview)-", script.name), key
+        source = script.read_text(encoding="utf-8")
+        scripts[key] = script.stat().st_size
+        cursor = 0
+        while match := STATIC_IMPORT.match(source, cursor):
+            todo.append(script.parent / match.group(1))
+            cursor = match.end()
+    return scripts
 
 
 def main():
@@ -94,12 +120,19 @@ def main():
                 launch(action).click()
             assert saved() == seed, saved()
             assert page.evaluate("!window.__game && window.__glCalls === 0 && !document.querySelector('#app > canvas')")
-            # Known tiny shell/route chunks are allowed; no large 3D module or model/track data.
-            bad = [path for path in requests if path.endswith((".json",".glb",".gltf",".wasm"))
-                   or (path.startswith("/chunks/") and (Path("dist") / path.lstrip("/")).stat().st_size > 500)]
-            assert not bad, (bad, requests)
+            # Independently enforce the production build's static closure at the actual
+            # network boundary: preferences may make a legitimate shared chunk larger.
+            static_js = static_launch_scripts()
+            loaded_js = {path for path in requests if path.endswith(".js")}
+            pre_start_js = {path: (Path("dist") / path.lstrip("/")).stat().st_size for path in sorted(loaded_js)}
+            print(json.dumps({"pre_start_js_bytes": pre_start_js, "static_home_js_bytes": sum(static_js.values())}), flush=True)
+            assert "/launch.js" in loaded_js and loaded_js <= static_js.keys(), (loaded_js, static_js)
+            assert sum(static_js.values()) <= 80_000, static_js
+            data = [path for path in requests if path.endswith((".json", ".glb", ".gltf", ".wasm", ".ktx2", ".bin"))]
+            assert not data, (data, requests)
             print("Title: real focus, settings draft, zero WebGL/model fetch, no persistence", flush=True)
 
+            requests.clear()
             launch("start").click()
             page.wait_for_function("window.__game && !document.body.classList.contains('rr-shell')", timeout=90000)
             page.wait_for_function("""() => {
@@ -107,6 +140,9 @@ def main():
               return gl.drawingBufferWidth > 0 && !gl.isContextLost() &&
                 window.__game.renderer.info.render.frame > 0;
             }""", timeout=30000)
+            assert any(re.fullmatch(r"/chunks/main-[A-Z0-9]+\.js", path) for path in requests), requests
+            assert any(re.fullmatch(r"/chunks/carview-[A-Z0-9]+\.js", path) for path in requests), requests
+            assert "/layouts/sugo.json" in requests and "/gt86.json" in requests, requests
             prefs, r5 = saved()
             prefs = json.loads(prefs)["settings"]
             assert (prefs["quality"], prefs["volume"], prefs["auto"]) == ("high", .35, False), prefs
