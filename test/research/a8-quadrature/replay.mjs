@@ -25,6 +25,8 @@ function row(p,h,{g,N,u},mid,dt,peers){
     capacity:b.capacityImpulse,gap,excess,segments:b.count,exits:b.exits}};
 }
 
+export {row as grid3MaterialAdvance}; // Same numerical update, also used by resumable Phase 3.
+
 export function replay({rec,meta,check},variants){
   const trials=variants.map(v=>{
     const {h,patches}=initial(meta.speed,v);

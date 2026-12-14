@@ -13,6 +13,10 @@ import {compare,reference} from './research/a8-quadrature/compare.mjs';
 import {checks} from './research/a8-quadrature/checks.mjs';
 import {phase2} from './research/a8-quadrature/phase2.mjs';
 import {phase2Checks} from './research/a8-quadrature/phase2-checks.mjs';
+import {grid3} from './research/a8-quadrature/grid3-run.mjs';
+import {grid3Check} from './research/a8-quadrature/grid3-checks.mjs';
+import {grid3Compare} from './research/a8-quadrature/grid3-reference-compare.mjs';
+import {referenceGateCheck} from './research/a8-quadrature/grid3-reference-checks.mjs';
 
 const [action,...args]=process.argv.slice(2);
 const all=jobs();
@@ -57,6 +61,19 @@ function run(){
   }
 }
 
+// The experiment executed at A. New bookkeeping readers can verify and
+// assemble A's exact data without running or re-stamping a solver.
+function frozenPhase3(){
+  const [kind,...rest]=args;
+  assert.ok(kind==='seal'||kind==='direction','phase3-frozen <seal|direction> ...; read-only with respect to candidate outputs');
+  const live=provenance();
+  const sha='d361d27de5572c7813a10eeac6fe544bfa05d746',tree='0a89d6a5fbdaaee720bbc706e529184afdc88a97';
+  assert.equal(git('rev-parse',sha+'^{tree}'),tree,'actual frozen execution object');
+  git('diff','--quiet',sha,live.sha,'--',...['grid3-resume','grid3-protocol','grid3-analysis','replay','rules','contract']
+    .map(n=>'test/research/a8-quadrature/'+n+'.mjs'));
+  return grid3('phase3-'+kind,rest,{...live,sha,tree});
+}
+
 switch(action){
   case 'jobs':console.log(JSON.stringify(all));break;
   case 'replay':case 'rerun':run();break;
@@ -81,5 +98,14 @@ switch(action){
     break;
   }
   case 'phase2':console.log(JSON.stringify(phase2(args,provenance())));break;
-  default:throw Error('expected jobs, replay, rerun, check, audit, compare, phase2-check or phase2');
+  case 'phase3-check':{assert.equal(args.length,1);console.log(JSON.stringify(grid3Check(args[0])));break;}
+  case 'phase3-reference-check':{
+    assert.equal(args.length,0);console.log(JSON.stringify(referenceGateCheck()));break;
+  }
+  case 'phase3-compare':console.log(JSON.stringify(grid3Compare(args,provenance())));break;
+  case 'phase3-frozen':console.log(JSON.stringify(frozenPhase3()));break;
+  case 'phase3-jobs':console.log(JSON.stringify(grid3(action,args)));break;
+  case 'phase3-run':case 'phase3-direction':case 'phase3-seal':
+    console.log(JSON.stringify(grid3(action,args,provenance())));break;
+  default:throw Error('expected jobs, replay, rerun, check, audit, compare, phase2-check, phase2, phase3-check, phase3-jobs, phase3-run, phase3-direction, phase3-seal, phase3-frozen, phase3-reference-check or phase3-compare');
 }
