@@ -23,6 +23,16 @@ export function isR5LaunchContext(context) {
 export function isR5TestLaunchContext(context) { return context === R5_CONTEXT; }
 export function isR5v1LaunchContext(context) { return context === R5_V1_CONTEXT; }
 const qualityValues = ['low', 'mid', 'high'];
+export function launchPreferences(raw) {
+  const mm = raw && typeof raw === 'object' ? raw : {};
+  const out = {};
+  if (mm.quality === '' || qualityValues.includes(mm.quality)) out.quality = mm.quality;
+  if (Number.isFinite(mm.volume) && mm.volume >= 0 && mm.volume <= 1) out.volume = mm.volume;
+  if (['auto', 'mech', 'lite', 'classic'].includes(mm.engineSynth)) out.engineSynth = mm.engineSynth;
+  if (typeof mm.auto === 'boolean') out.auto = mm.auto;
+  if (Number.isFinite(mm.steerSens) && mm.steerSens >= .6 && mm.steerSens <= 1.5) out.steerSens = mm.steerSens;
+  return out;
+}
 
 export function initialR5v1Preferences(storage) {
   try {

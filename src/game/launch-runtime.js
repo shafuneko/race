@@ -1,5 +1,5 @@
 import { COURSES, VEHICLES } from './launch-catalog.generated.js';
-import { modelFor, isR5LaunchContext, isR5TestLaunchContext, validateLaunchContext, stageR5LaunchStorage } from './launch-data.js';
+import { modelFor, isR5LaunchContext, isR5TestLaunchContext, validateLaunchContext, stageR5LaunchStorage, launchPreferences } from './launch-data.js';
 
 let live = null;
 let pending = false;
@@ -12,7 +12,7 @@ const getJSON = async (path, signal) => {
   return response.json();
 };
 
-export async function launchSession(input, { signal, onStage = () => {}, launchContext, qualityOverride } = {}) {
+export async function launchSession(input, { signal, onStage = () => {}, launchContext, qualityOverride, preferenceOverrides } = {}) {
   if (pending || live) throw new Error('すでに出走しています。');
   validateLaunchContext(launchContext);
   const r5 = isR5LaunchContext(launchContext);
@@ -78,6 +78,7 @@ export async function launchSession(input, { signal, onStage = () => {}, launchC
     await runtime.mountGame({
       draft, layout, terrain, catalog: COURSES, signal: scope.signal, onExit: end,
       registerCleanup: (dispose) => cleanup.push(dispose), audioContext,
+      preferenceOverrides: launchPreferences(preferenceOverrides),
       ...(tx ? { launchContext, sessionStorage: tx.storage, persistence: tx.persistence } : {}),
     });
     scope.signal.throwIfAborted();
