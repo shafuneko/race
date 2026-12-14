@@ -1,4 +1,6 @@
+import { mirrorPanelsInPlace, paintPrintedPanels } from './barrier-signs.js';
 import { paintWoodlandAtlas, woodlandCover, woodlandProbability, woodlandSpecies } from './sugo-woodland.js';
+import { suzukaWoodland, suzukaRidge, suzukaRidgeFacet } from './suzuka-woodland.js';
 import { packSugoAggregate, sugoCoverGLSL } from './sugo-ground.js';
 // World rendering: sky, lights, terrain, track surface meshes, barriers, props, trees.
 import * as THREE from 'three';
@@ -66,7 +68,7 @@ function groundMaterial(detail, stripes, sugo = false) {
   return mat;
 }
 
-function makeTextures(venue = 'KIRISHIMA RING', sugo = false) {
+function makeTextures(venue = 'KIRISHIMA RING', sugo = false, printed = false) {
   const R = rand(7);
   // asphalt: fine, even aggregate (it should read as one dark grey at distance, like a real track),
   // only a few long sealing seams for scale; large-scale variation comes from vertex colours (rubber, dust)
@@ -89,11 +91,34 @@ function makeTextures(venue = 'KIRISHIMA RING', sugo = false) {
     for (let k = 0; k < 400; k++) { g.fillStyle = `rgba(255,255,255,${R() * 0.15})`; g.fillRect(R() * w, R() * h, 2 + R() * 6, 1 + R() * 3); }
   });
   const curb = canvasTex(64, 256, (g, w, h) => {
-    g.fillStyle = '#d42020'; g.fillRect(0, 0, w, h / 2);
-    g.fillStyle = '#f2f2f2'; g.fillRect(0, h / 2, w, h / 2);
-    g.fillStyle = 'rgba(0,0,0,0.12)'; for (let y = 0; y < h; y += 16) g.fillRect(0, y, w, 3);
+    // Painted concrete: dedicate a seed so the other atlases remain unchanged.
+    const R = rand(212), image = g.createImageData(w, h), data = image.data;
+    const scuff = Array.from({ length: h }, () => 0.6 + 0.4 * R());
+    for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+      const p = (y * w + x) * 4, t = x / (w - 1);
+      const paint = y < h / 2 ? [207, 39, 36] : [235, 232, 222];
+      const exposed = R() < 0.019 + 0.025 * Math.pow(Math.abs(t - 0.5) * 2, 4);
+      const grain = (R() - 0.5) * 26 + 6 * Math.sin(2 * Math.PI * (3 * y / h + t));
+      const bevel = 1 - 0.21 * Math.pow(1 - t, 19) - 0.23 * Math.pow(t, 17);
+      const scuffMask = 1 - 0.09 * Math.exp(-Math.pow((t - 0.32) / 0.21, 2)) * scuff[y];
+      const joint = y % (h / 2);
+      const mortar = joint < 2 ? 0.63 : joint === 2 ? 0.82 : joint === h / 2 - 1 ? 1.08 : 1;
+      for (let c = 0; c < 3; c++) data[p + c] =
+        ((exposed ? 139 - 5 * c : paint[c]) + grain) * bevel * scuffMask * mortar;
+      data[p + 3] = 255;
+    }
+    g.putImageData(image, 0, 0);
+    for (let i = 0; i < 118; i++) {
+      const x = R() * w, y = R() * h, edge = Math.abs(x / w - 0.5) * 2;
+      if (R() > 0.23 + 0.7 * edge) continue;
+      g.globalAlpha = 0.25 + R() * 0.5;
+      g.fillStyle = '#807a70';
+      g.fillRect(x, y, 0.6 + R() * 2.5, 0.7 + R() * 2.2);
+    }
+    g.globalAlpha = 1;
   });
   // trackside boards: printed vinyl panels for fictional sponsors, each with its own layout
+  const panelCount = 8;
   const barrier = canvasTex(4096, 128, (g, w, h) => {
     const P = [
       { bg: '#0f2a55', fg: '#ffffff', t: venue, st: 'bar' },
@@ -105,6 +130,7 @@ function makeTextures(venue = 'KIRISHIMA RING', sugo = false) {
       { bg: '#0b5d3b', fg: '#ffffff', t: 'KUROSHIO', st: 'bar' },
       { bg: '#222833', fg: '#7fd3ff', t: 'HAYATE ENERGY', st: 'slash' },
     ];
+    if (printed) { paintPrintedPanels(g, w, h, P, rand); return; }
     const pw = w / P.length;
     P.forEach((p, k) => {
       const x0 = k * pw;
@@ -121,6 +147,8 @@ function makeTextures(venue = 'KIRISHIMA RING', sugo = false) {
     g.fillStyle = gr; g.fillRect(0, 0, w, h);
     const R2 = rand(9); for (let k = 0; k < 160; k++) { g.fillStyle = `rgba(40,34,28,${R2() * 0.06})`; g.fillRect(R2() * w, h * (0.3 + R2() * 0.5), 1 + R2() * 3, h); }
   });
+  const barrierRight = printed ? canvasTex(barrier.image.width, barrier.image.height,
+    (g, w, h) => mirrorPanelsInPlace(g, barrier.image, w, h, panelCount)) : null;
   const checker = canvasTex(256, 64, (g, w, h) => {
     const n = 16;
     for (let x = 0; x < n; x++) for (let y = 0; y < 4; y++) { g.fillStyle = (x + y) % 2 ? '#111' : '#f4f4f4'; g.fillRect(x * w / n, y * h / 4, w / n, h / 4); }
@@ -181,13 +209,15 @@ function makeTextures(venue = 'KIRISHIMA RING', sugo = false) {
   const meanOf = (t) => { const c = t.image, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let a = 0; for (let i = 0; i < d.length; i += 4) a += d[i]; return a / (d.length / 4) / 255; };
   grassDet.userData.mean = meanOf(grassDet);
   asphalt.userData.meanLin = Math.pow(meanOf(asphalt), 2.2);
-  return { asphalt, noiseGray, curb, barrier, checker, asphaltN, asphaltR, blades, grassDet };
+  return { asphalt, noiseGray, curb, barrier, barrierRight, checker, asphaltN, asphaltR, blades, grassDet };
 }
 
 export const grassTime = { value: 0 };
 export function buildWorld(scene, track, quality, terrain) {
   const sugoGround = track.layout.id === 'sugo';
-  const tex = makeTextures(track.layout.name && track.layout.id !== 'kirishima' ? track.layout.name : 'KIRISHIMA RING', sugoGround);
+  const suzukaFull = track.layout.id === 'suzuka';
+  const printedBoards = !sugoGround && track.layout.theme !== 'highway' && track.layout.theme !== 'touge' && !track.layout.city;
+  const tex = makeTextures(track.layout.name && track.layout.id !== 'kirishima' ? track.layout.name : 'KIRISHIMA RING', sugoGround, printedBoards);
   const N = track.N, ds = track.ds;
   const hwy = track.layout.theme === 'highway', touge = track.layout.theme === 'touge';
   const hid = track.hiddenI;   // sprint: the hidden connector (never drawn)
@@ -355,7 +385,7 @@ export function buildWorld(scene, track, quality, terrain) {
   }
 
   // ---------- curbs ----------
-  const curbMat = new THREE.MeshStandardMaterial({ map: tex.curb, roughness: 0.6 });
+  const curbMat = new THREE.MeshStandardMaterial({ map: tex.curb, roughness: 0.83 });
   for (const [arr, side] of [[track.curbL, 1], [track.curbR, -1]]) {
     const ranges = [];
     let st = -1;
@@ -395,7 +425,8 @@ export function buildWorld(scene, track, quality, terrain) {
     g.fillStyle = 'rgba(0,0,0,0.18)'; g.fillRect(0, h - 6, w, 6); g.fillStyle = 'rgba(0,0,0,0.25)'; g.fillRect(w - 2, 0, 2, h);   // dirt line + joint
     g.fillStyle = 'rgba(255,255,255,0.5)'; g.fillRect(0, 8, w, 3);                                                            // reflector stripe
   }) : null;
-  const barMat = hwy ? new THREE.MeshStandardMaterial({ map: concTex, roughness: 0.85, metalness: 0 }) : new THREE.MeshStandardMaterial({ map: tex.barrier, roughness: 0.42, metalness: 0 });
+  const barMat = hwy ? new THREE.MeshStandardMaterial({ map: concTex, roughness: 0.85, metalness: 0 }) : new THREE.MeshStandardMaterial({ map: tex.barrier, roughness: printedBoards ? 0.76 : 0.42, metalness: 0 });
+  const rightBoardMat = printedBoards ? new THREE.MeshStandardMaterial({ map: tex.barrierRight, roughness: 0.76, metalness: 0 }) : barMat;
   if (touge) {
     // galvanised W-beam guardrail on white posts every 4 m (the collision line is the rail face)
     const railTex = canvasTex(64, 64, (g, w, h) => {
@@ -433,7 +464,7 @@ export function buildWorld(scene, track, quality, terrain) {
     for (let k = 0; k < uvA.count; k++) { const u = uvA.getX(k), v = uvA.getY(k); uvA.setXY(k, v, 1 - u); }
     // fix u for column (0 bottom, 1 top)
     for (let k = 0; k < uvA.count; k++) uvA.setY(k, k % 2 === 0 ? 0 : 1);
-    const m = new THREE.Mesh(g, barMat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
+    const m = new THREE.Mesh(g, side < 0 ? rightBoardMat : barMat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
     const back = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x9a9a94, roughness: 0.9, side: THREE.BackSide }));
     scene.add(back);
   }
@@ -943,7 +974,7 @@ export function buildWorld(scene, track, quality, terrain) {
     const atlas = canvasTex(1024, 512, (g, w, h) => {
       g.clearRect(0, 0, w, h);
       const R = rand(77);
-      if (sugoGround) { paintWoodlandAtlas(g, w, h, R); return; }
+      if (sugoGround || suzukaFull) { paintWoodlandAtlas(g, w, h, R); return; }
       const blob = (x, y, rx, ry, col) => { g.fillStyle = col; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill(); };
       const cedar = (ox, seed) => {
         const cx = ox + 128, top = 18 + seed * 20, base = h - 70;
@@ -1001,13 +1032,13 @@ export function buildWorld(scene, track, quality, terrain) {
       return geo;
     };
     const mat = new THREE.MeshStandardMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1, alphaToCoverage: quality.level === 'high' });
-    if (sugoGround) {
+    if (sugoGround || suzukaFull) {
       // These texture cards represent up-lit crowns even on their back faces.
       mat.onBeforeCompile = (sh) => {
         sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>',
           '#include <normal_fragment_begin>\n normal *= faceDirection; nonPerturbedNormal = normal;');
       };
-      mat.customProgramCacheKey = () => 'sugo-woodland-crown';
+      mat.customProgramCacheKey = () => sugoGround ? 'sugo-woodland-crown' : 'suzuka-woodland-crown';
     }
     const R = rand(5);
     const items = [[], [], [], []];
@@ -1056,6 +1087,10 @@ export function buildWorld(scene, track, quality, terrain) {
         items[cluster].push([x, groundAt(x, z) - 0.10, z, 1.6 + Q() ** 1.8 * 2.3, Q() * 2 * Math.PI, 0.87 + Q() * 0.52]);
         understory++;
       }
+    } else if (suzukaFull) {
+      const groves = suzukaWoodland(track, count, R, nearest, inPaddock,
+        (x, z, q) => groundAt ? groundAt(x, z) : terrainY(x, z, q));
+      for (let i = 0; i < items.length; i++) items[i] = groves[i];
     } else {
       let tries = 0, n = 0;
       while (n < count && tries < count * 30) {
@@ -1116,6 +1151,7 @@ export function buildWorld(scene, track, quality, terrain) {
     const ring = (radius, hMax, seed, colTop, colBot, segs) => {
       const ph = [R() * 6, R() * 6, R() * 6, R() * 6];
       const hAt = (t) => {
+        if (suzukaFull) return suzukaRidge(t, seed, ph) * hMax;
         const a = t * Math.PI * 2;
         let h = 0.55 * Math.pow(Math.max(0, Math.sin(a * 2 + ph[0]) * 0.5 + 0.5), 1.6) + 0.3 * (Math.sin(a * 5 + ph[1]) * 0.5 + 0.5)
           + 0.12 * (Math.sin(a * 13 + ph[2]) * 0.5 + 0.5) + 0.05 * (Math.sin(a * 37 + ph[3]) * 0.5 + 0.5);
@@ -1128,7 +1164,10 @@ export function buildWorld(scene, track, quality, terrain) {
         const t = k / segs, a = t * Math.PI * 2, x = cx + Math.cos(a) * radius, z = cz + Math.sin(a) * radius;
         const h = hAt(t);
         P.push(x, -80, z, x, h, z);
-        C.push(...colBot, ...colTop);
+        if (suzukaFull) {
+          const facet = suzukaRidgeFacet(a, ph);
+          C.push(...colBot.map(v => v * (1 + facet * 0.42)), ...colTop.map(v => v * (1 + facet)));
+        } else C.push(...colBot, ...colTop);
         if (k < segs) { const b = k * 2; I.push(b, b + 2, b + 1, b + 1, b + 2, b + 3); }
       }
       const g = new THREE.BufferGeometry();
@@ -1136,8 +1175,13 @@ export function buildWorld(scene, track, quality, terrain) {
       const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide }));
       m.frustumCulled = false; m.renderOrder = -1; scene.add(m);
     };
-    ring(6800, 950, 0, [0.4, 0.47, 0.57], [0.6, 0.67, 0.75], 360);
-    ring(4300, 560, 1, [0.27, 0.34, 0.38], [0.55, 0.62, 0.7], 300);
+    if (suzukaFull) {
+      ring(6800, 940, 0, [0.34, 0.44, 0.56], [0.47, 0.55, 0.63], 360);
+      ring(4300, 445, 1, [0.21, 0.31, 0.39], [0.35, 0.44, 0.51], 300);
+    } else {
+      ring(6800, 950, 0, [0.4, 0.47, 0.57], [0.6, 0.67, 0.75], 360);
+      ring(4300, 560, 1, [0.27, 0.34, 0.38], [0.55, 0.62, 0.7], 300);
+    }
   }
 
   // ---------- mountain pass: real terrain from the GSI DEM grid (loaded after the road), verge, forest ----------
