@@ -34,15 +34,19 @@ import { updateDrivingCamera } from './camera/driving.js';
 import { positionSun } from './camera/sun.js';
 import { updateAttractCamera } from './camera/attract.js';
 
-import { STORE, modelFor } from './launch-data.js';
+import { STORE, modelFor, isR5LaunchContext, validateLaunchContext } from './launch-data.js';
 const inletRxP = new THREE.Vector3(), tailRxP = new THREE.Vector3();
 const listenerLocal = new THREE.Vector3(), receiverInvQ = new THREE.Quaternion();
 const audioHeading = new THREE.Vector3();
 
-export async function mountGame({ draft, layout: LAY, terrain, catalog, signal, onExit, registerCleanup, audioContext }) {
+export async function mountGame({ draft, layout: LAY, terrain, catalog, signal, onExit, registerCleanup, audioContext, launchContext, sessionStorage }) {
+validateLaunchContext(launchContext);
+const r5 = isR5LaunchContext(launchContext);
+if (r5 && (draft.mode !== 'timeattack' || !sessionStorage)) throw new Error('Invalid R5 mount');
+const storeKey = r5 ? launchContext.store : STORE;
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 const params = new URLSearchParams(location.search);
-function loadStore0() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
+function loadStore0() { try { return JSON.parse((r5 ? sessionStorage : localStorage).getItem(storeKey)) || {}; } catch { return {}; } }
 const qLevel = params.get('q') || (loadStore0().settings || {}).quality || (isTouch ? 'low' : 'high');
 const quality = { level: qLevel, low: qLevel === 'low' };
 setCarTextureQuality(qLevel);
@@ -52,10 +56,10 @@ const b64 = {
   enc(f32) { const u = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); },
   dec(str) { const s = atob(str); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); },
 };
-function loadStore() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
+function loadStore() { try { return JSON.parse((r5 ? sessionStorage : localStorage).getItem(storeKey)) || {}; } catch { return {}; } }
 function saveStore(o, optionalBoostRecord) {
   try {
-    writeReplayStore(localStorage, STORE, o, optionalBoostRecord);
+    writeReplayStore(r5 ? sessionStorage : localStorage, storeKey, o, optionalBoostRecord);
   } catch (e) { console.warn(e); }
 }
 const store = loadStore();
@@ -111,6 +115,7 @@ const CITY = false;
 const ground = null;
 const world = new World(undefined, LAY, ground);
 const car = world.car;
+if (r5) car.previewTire = 'r5';
 const track = world.track;
 const NIGHT = !!LAY.night;
 const { sun, sunDir } = buildSkyAndLights(scene, renderer, quality, NIGHT);
@@ -399,6 +404,7 @@ function clearRace() {
   car.noReverse = false;
 }
 function startRace() {
+  if (r5) return;
   if (CITY) return;
   prepareEngineAudio(); audio.start();
   clearRace();
