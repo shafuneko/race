@@ -16,7 +16,7 @@ with sync_playwright() as playwright:
     page.on("pageerror", lambda error: errors.append(str(error)))
     try:
         page.goto("http://127.0.0.1:8765/?physics=mf&q=low", wait_until="domcontentloaded")
-        def launch(action): return page.locator('#launch [data-launch="' + action + '"]')
+        def launch(action): return page.locator('#launch [data-launch="' + action + '"]:visible').first
         launch("settings").click()
         page.locator("#launch [data-setting=quality]").select_option("low")
         launch("settings").click()
