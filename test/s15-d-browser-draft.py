@@ -206,7 +206,11 @@ try:
                       window._orbitQA={method:ctl.pads,pad:{id:'QA synthetic standard pad',index:0,connected:true,mapping:'standard',
                         axes:[0,0,1,0],buttons:Array.from({length:17},()=>({pressed:false,value:0}))}};
                       ctl.pads=()=>[_orbitQA.pad];}""")
-                    pg.wait_for_function("__game.controls.viewStick?.x===1 && _qa.args===null", timeout=12000)
+                    try:
+                        pg.wait_for_function("__game.controls.viewStick?.x===1 && (_qa.args?.mode??null)===null", timeout=12000)
+                    except Exception:
+                        print("synthetic orbit diagnostic:", pg.evaluate("({stick:__game.controls.viewStick,mode:_qa.args?.mode??null})"), flush=True)
+                        raise
                     pg.evaluate("window._orbitQA.pad.axes[2]=0")
                     pg.wait_for_function("!__game.controls.viewStick && _qa.args?.mode==='WIDE'", timeout=12000)
                     pg.evaluate("__game.controls.pads=_orbitQA.method; delete window._orbitQA")
