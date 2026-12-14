@@ -270,9 +270,22 @@ export function buildWorld(scene, track, quality, terrain) {
         diffuseColor.rgb *= (0.86 + 0.26 * m1) * (0.94 + 0.12 * m2) * mix(1.0, d2, 0.35);
         diffuseColor.rgb *= mix(vec3(1.0), vec3(1.03, 1.0, 0.95), smoothstep(0.55, 0.8, m1)); // sun-bleached patches
       }`).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-      roughnessFactor *= 0.82 + 0.22 * rrFbm(vWPos.xz / 9.0);`);
+        // The existing asphalt vertex tint encodes rubber deposits and dusty
+        // shoulders. Keep the albedo, grain normal and shadows; polish only
+        // the tyre path so diffuse pavement still reads as dry.
+        float roadRun = 1.0 - exp(-6.0 * max(0.0, 1.0 - vColor.r));
+        roughnessFactor *= mix(0.93, 0.77, roadRun) + 0.14 * rrFbm(vWPos.xz / 9.0);
+      `).replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+        #if defined( USE_ENVMAP ) && defined( RE_IndirectSpecular )
+          // Use only the prefiltered course sky already sampled by Three.
+          // Lift its broad grazing lobe, not diffuse fill or scene exposure.
+          float roadNoV = saturate(dot(geometryNormal, geometryViewDir));
+          float roadGrazing = 1.0 - roadNoV;
+          radiance += iblRadiance * (roadGrazing * roadGrazing * mix(0.95, 1.64, roadRun));
+        #endif
+      `);
   };
-  roadMat.customProgramCacheKey = () => 'asphalt2';
+  roadMat.customProgramCacheKey = () => 'asphalt-dry-grazing';
   const road = new THREE.Mesh(ribbon(full, 26, (i, f) => -track.hw[i] + 2 * track.hw[i] * f, {
     u: (i, d) => d / 4, v: (i, v) => v / 4,
     color: (i, d) => {
