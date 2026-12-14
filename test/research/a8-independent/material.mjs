@@ -57,8 +57,15 @@ export function advance(state, flow, sx,sy,O, cm,sm, rx,ry, L,R) {
   // Piecewise-linear average with the first yield point inserted.
   const fx=.5*(x+state.x+tau*(tx-state.x)), fy=.5*(y+state.y+tau*(ty-state.y));
   const arm=(ix-iy)*fx*fy;
+  const Fx=cm*fx-sm*fy, Fy=sm*fx+cm*fy;
   state.W=h*(a*fx+b*fy-O*arm);
-  state.I=h*(rx*(sm*fx+cm*fy)-ry*(cm*fx-sm*fy)+arm);
+  state.I=h*(rx*Fy-ry*Fx+arm);
+  // Optional direct support-frame impulse [N s] on the wheel. F is the
+  // same yield-aware average used in I, not a CSR/g.J velocity Jacobian.
+  if (state.Jx!==undefined) {
+    state.Jx=h*Fx;
+    state.Jy=h*Fy;
+  }
   state.P=P;
   const E=energy(state.x,state.y);
   state.absResidual=Math.abs(state.W-(E-state.E)-P);

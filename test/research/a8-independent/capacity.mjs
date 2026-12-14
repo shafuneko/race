@@ -83,6 +83,8 @@ export function subdivideCapacity(g, cert, total, state, m, sx,sy,
   const bounds={};
   total.P=0; total.I=0; total.W=0; total.absResidual=0;
   total.surface=0; total.normal=0; total.updates=0;
+  const impulse=state.Jx!==undefined;
+  if (impulse) { total.Jx=0; total.Jy=0; }
   function run(m,x,y,c,s,rx,ry,S0,Sm,S1,L,R,depth) {
     capacityBounds(g,m.h,L,R,rx,ry,bounds);
     const local=localTolerance(cert,mu*L*S0,mu*R*S1);
@@ -105,6 +107,7 @@ export function subdivideCapacity(g, cert, total, state, m, sx,sy,
     if (visit) visit('after',{state});
     const h=m.h;
     total.P+=state.P; total.I+=state.I; total.W+=state.W;
+    if (impulse) { total.Jx+=state.Jx; total.Jy+=state.Jy; }
     total.absResidual+=state.absResidual;
     total.surface+=h*(S0+4*Sm+S1)/6;
     total.normal+=h*(S0*L+2*Sm*(L+R)+S1*R)/6;

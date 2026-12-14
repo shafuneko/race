@@ -7,7 +7,7 @@ const sum = (rows,fn) => rows.reduce((s,r) => s+fn(r),0);
 const max = (rows,fn) => rows.reduce((s,r) => Math.max(s,fn(r)),0);
 const lerp = (l,r,f) => l+(r-l)*f;
 
-export function solveWheel(history, nx, ny, limit, capacityTolerance=undefined) {
+export function solveWheel(history, nx, ny, limit, capacityTolerance=undefined, impulse=false) {
   const cert=capacityTolerance===undefined?null:createCertificate(capacityTolerance);
   if (cert) assert.ok(Number.isFinite(limit) && limit>0);
   const geometry=cert?history.map(capacityFrame):null;
@@ -21,6 +21,10 @@ export function solveWheel(history, nx, ny, limit, capacityTolerance=undefined) 
   }));
   let born=0, left=0, injected=0, escaped=0, remaining=0, exitE=0;
   const state={x:0,y:0,W:0,I:0,P:0,E:0,absResidual:0,maxExcess:0};
+  if (impulse) {
+    state.Jx=0; state.Jy=0;
+    for (const row of out) { row.Jx=0; row.Jy=0; }
+  }
 
   // A particle exists in exactly one call; only quadrature outputs persist.
   function ray(j, offset, x, y, weight) {
@@ -57,6 +61,7 @@ export function solveWheel(history, nx, ny, limit, capacityTolerance=undefined) 
         if (cert && !(bounds.over<=Math.min(cert.tolerance,local) && bounds.under<=local)) {
           subdivideCapacity(geometry[j],cert,sub,state,m,sx,sy,x,y,c,s,rx,ry,S0,Sm,S1,load0,load1);
           row.P+=weight*sub.P; row.W+=weight*sub.W; row.I+=weight*sub.I;
+          if (impulse) { row.Jx+=weight*sub.Jx; row.Jy+=weight*sub.Jy; }
           row.absResidual+=weight*sub.absResidual; row.updates+=sub.updates;
           row.shapeDt+=weight*sub.surface; row.normal+=weight*sub.normal;
         } else {
@@ -64,6 +69,7 @@ export function solveWheel(history, nx, ny, limit, capacityTolerance=undefined) 
           advance(state,m,sx,sy,O, m.c*c-m.s*s, m.s*c+m.c*s,rx,ry,
             mu*load0*S0,mu*load1*S1);
           row.P+=weight*state.P; row.W+=weight*state.W; row.I+=weight*state.I;
+          if (impulse) { row.Jx+=weight*state.Jx; row.Jy+=weight*state.Jy; }
           row.absResidual+=weight*state.absResidual;
           row.updates++;
           row.shapeDt+=wh*(S0+4*Sm+S1)/6;
