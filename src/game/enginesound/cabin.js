@@ -107,10 +107,12 @@ export function connectCabinTransfer(ctx, tail, dry, out, inlet = null, isg = nu
     if (isgGain) set(isgGain.gain, v.m840ISG ?? 0);
   }
   let s15TailPath = null;
-  function applyS15Tail(observation, t = ctx.currentTime) {
-    const v = s15TailTransfer(observation);
+  function applyS15Tail(observation, t = ctx.currentTime, retire = false) {
+    const v = !retire && s15TailTransfer(observation);
     if (!v) {
-      s15TailPath?.disconnect(); s15TailPath = null;
+      if (s15TailPath && (retire || s15TailPath.release(t))) {
+        s15TailPath.disconnect(); s15TailPath = null;
+      }
       return;
     }
     s15TailPath ||= connectS15TailPath(ctx, tail, exPosition);

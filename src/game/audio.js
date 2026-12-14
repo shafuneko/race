@@ -80,7 +80,7 @@ export class CarAudio {
   _retireSim(ctx) {
     const node = this.sim;
     if (!node) return;
-    this.receiver?.applyS15Tail(null, ctx.currentTime);
+    this.receiver?.applyS15Tail(null, ctx.currentTime, true);
     this.replayCutOutput?.stop(ctx.currentTime);
     this.liveCutOutput?.stop(ctx.currentTime);
     if (this.tvPath) { this.tvPath.disconnect(); this.tvPath = null; this.tvClock = null; }

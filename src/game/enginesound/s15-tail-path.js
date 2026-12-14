@@ -23,19 +23,36 @@ export function connectS15TailPath(ctx, input, output) {
   bypass.gain.value = 1;
   input.disconnect(output);
   input.connect(bypass).connect(output);
-  let active = -1, settledAt = 0, last = null;
+  let active = -1, settledAt = 0, last = null, exiting = false;
+  const gains = [bypass.gain, ...taps.map(tap => tap.level.gain)];
+  const ramp = gains.map((_, i) => ({from: +(i === 0), to: +(i === 0), start: 0, end: 0}));
+  function fade(i, to, t) {
+    const p = gains[i], r = ramp[i];
+    const mix = t >= r.end ? 1 : Math.max(0, (t - r.start) / (r.end - r.start));
+    const from = r.from + (r.to - r.from) * mix;
+    if (typeof p.cancelAndHoldAtTime === 'function') p.cancelAndHoldAtTime(t);
+    else p.cancelScheduledValues(t);
+    p.setValueAtTime(from, t);
+    p.linearRampToValueAtTime(to, t + FADE_SEC);
+    ramp[i] = {from, to, start: t, end: t + FADE_SEC};
+  }
   return {
     apply(v, t) {
       if (t < settledAt || (last?.mode === v.mode && Math.abs(last.metres - v.metres) < REDISTANCE_M)) return;
       const next = active === 0 ? 1 : 0;
       const nextTap = taps[next];
       nextTap.read.delayTime.setValueAtTime(v.delay, t);
-      nextTap.level.gain.setValueAtTime(0, t);
-      nextTap.level.gain.linearRampToValueAtTime(v.level, t + FADE_SEC);
-      const prev = active < 0 ? bypass.gain : taps[active].level.gain;
-      prev.setValueAtTime(active < 0 ? 1 : last.level, t);
-      prev.linearRampToValueAtTime(0, t + FADE_SEC);
-      active = next; last = v; settledAt = t + FADE_SEC;
+      fade(next + 1, v.level, t);
+      fade(active + 1, 0, t);
+      active = next; last = v; exiting = false; settledAt = t + FADE_SEC;
+    },
+    release(t) {
+      if (!exiting) {
+        exiting = true;
+        for (let i = 0; i < gains.length; i++) fade(i, +(i === 0), t);
+        active = -1; last = null; settledAt = t + FADE_SEC;
+      }
+      return t >= settledAt;
     },
     disconnect() {
       input.disconnect(bypass); bypass.disconnect();

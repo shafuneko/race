@@ -59,13 +59,19 @@ script = r"""async () => {
       if(lane==='tail')src([stems[0],stems[1]],tail);
       if(lane==='dry')src([stems[2]],dry);
       if(lane==='inlet')src([stems[3]],inlet);
-      if(['wide','chase','switch','off'].includes(mode))receiver.applyS15Tail(mode==='chase'?choose('CHASE',chase):choose('WIDE',wide),0);
+      if(['wide','chase','switch','off','reenter'].includes(mode))receiver.applyS15Tail(mode==='chase'?choose('CHASE',chase):choose('WIDE',wide),0);
       let holds=[];
-      if(mode==='switch'||mode==='off')holds.push(ctx.suspend(tSwitch).then(()=>{
+      if(mode==='switch'||mode==='off'||mode==='reenter')holds.push(ctx.suspend(tSwitch).then(()=>{
         receiver.applyS15Tail(choose('CHASE',chase),ctx.currentTime);ctx.resume();
       }));
-      if(mode==='off')holds.push(ctx.suspend(tOff).then(()=>{
+      if(mode==='off'||mode==='reenter')holds.push(ctx.suspend(tOff).then(()=>{
         receiver.applyS15Tail(null,ctx.currentTime);ctx.resume();
+      }));
+      if(mode==='off')holds.push(ctx.suspend(1.11).then(()=>{
+        receiver.applyS15Tail(null,ctx.currentTime);ctx.resume();
+      }));
+      if(mode==='reenter')for(const time of [1.055,1.12])holds.push(ctx.suspend(time).then(()=>{
+        receiver.applyS15Tail(choose('CHASE',chase),ctx.currentTime);ctx.resume();
       }));
       const out=await ctx.startRendering();await Promise.all(holds);
       return [out.getChannelData(0),out.getChannelData(1)];
@@ -119,19 +125,21 @@ script = r"""async () => {
       const out=await c.startRendering();
       const stems=Array.from({length:5},(_,i)=>out.getChannelData(i));
       ok(!err && rms(stems[0])>1e-5 && stems[0].every(Number.isFinite), `worklet tail sr=${sr} div=${div} rms=${rms(stems[0])} error=${err??'none'}`);
-      const [base,wideOnly,chaseOnly,sw,off]=await Promise.all(['base','wide','chase','switch','off'].map(m=>render(m,stems)));
+      const [base,wideOnly,chaseOnly,sw,off,reenter]=await Promise.all(['base','wide','chase','switch','off','reenter'].map(m=>render(m,stems)));
       const frame=t=>Math.round(t*sr);
       const tr=[0,1].map(i=>[
         delta(wideOnly[i],sw[i],frame(.2),frame(.59)),
         delta(chaseOnly[i],sw[i],frame(.75),frame(1.01)),
-        delta(base[i],off[i],frame(1.12),frame(1.42))
+        delta(base[i],off[i],frame(1.12),frame(1.42)),
+        delta(off[i],reenter[i],frame(1.055),frame(1.10)),
+        delta(chaseOnly[i],reenter[i],frame(1.24),frame(1.42))
       ]);
       for(const row of tr)for(const d of row)near(d,0,4e-6,'native steady/replay receiver isolation');
       let switchSlope=0, offSlope=0, steadySlope=0;
-      for(let i=frame(.5);i<frame(1.15);i++){
+      for(let i=frame(.5);i<frame(1.24);i++){
         const max=(x)=>Math.max(...x.map(y=>Math.abs(y[i]-y[i-1])));
         if(i>=frame(.58)&&i<frame(.68))switchSlope=Math.max(switchSlope,max(sw));
-        if(i>=frame(1.00)&&i<frame(1.05))offSlope=Math.max(offSlope,max(off));
+        if(i>=frame(1.00)&&i<frame(1.20))offSlope=Math.max(offSlope,max(off),max(reenter));
         steadySlope=Math.max(steadySlope,max(base),max(wideOnly),max(chaseOnly));
       }
       // Matched trajectory slope budget: flag significantly larger steps, not all audible combing.
