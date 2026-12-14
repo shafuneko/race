@@ -1,5 +1,6 @@
 import { mirrorPanelsInPlace, paintPrintedPanels } from './barrier-signs.js';
 import { paintWoodlandAtlas, woodlandCover, woodlandProbability, woodlandSpecies } from './sugo-woodland.js';
+import { suzukaWoodland, suzukaRidge, suzukaRidgeFacet } from './suzuka-woodland.js';
 import { packSugoAggregate, sugoCoverGLSL } from './sugo-ground.js';
 // World rendering: sky, lights, terrain, track surface meshes, barriers, props, trees.
 import * as THREE from 'three';
@@ -214,6 +215,7 @@ function makeTextures(venue = 'KIRISHIMA RING', sugo = false, printed = false) {
 export const grassTime = { value: 0 };
 export function buildWorld(scene, track, quality, terrain) {
   const sugoGround = track.layout.id === 'sugo';
+  const suzukaFull = track.layout.id === 'suzuka';
   const printedBoards = !sugoGround && track.layout.theme !== 'highway' && track.layout.theme !== 'touge' && !track.layout.city;
   const tex = makeTextures(track.layout.name && track.layout.id !== 'kirishima' ? track.layout.name : 'KIRISHIMA RING', sugoGround, printedBoards);
   const N = track.N, ds = track.ds;
@@ -972,7 +974,7 @@ export function buildWorld(scene, track, quality, terrain) {
     const atlas = canvasTex(1024, 512, (g, w, h) => {
       g.clearRect(0, 0, w, h);
       const R = rand(77);
-      if (sugoGround) { paintWoodlandAtlas(g, w, h, R); return; }
+      if (sugoGround || suzukaFull) { paintWoodlandAtlas(g, w, h, R); return; }
       const blob = (x, y, rx, ry, col) => { g.fillStyle = col; g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fill(); };
       const cedar = (ox, seed) => {
         const cx = ox + 128, top = 18 + seed * 20, base = h - 70;
@@ -1030,13 +1032,13 @@ export function buildWorld(scene, track, quality, terrain) {
       return geo;
     };
     const mat = new THREE.MeshStandardMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1, alphaToCoverage: quality.level === 'high' });
-    if (sugoGround) {
+    if (sugoGround || suzukaFull) {
       // These texture cards represent up-lit crowns even on their back faces.
       mat.onBeforeCompile = (sh) => {
         sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>',
           '#include <normal_fragment_begin>\n normal *= faceDirection; nonPerturbedNormal = normal;');
       };
-      mat.customProgramCacheKey = () => 'sugo-woodland-crown';
+      mat.customProgramCacheKey = () => sugoGround ? 'sugo-woodland-crown' : 'suzuka-woodland-crown';
     }
     const R = rand(5);
     const items = [[], [], [], []];
@@ -1085,6 +1087,10 @@ export function buildWorld(scene, track, quality, terrain) {
         items[cluster].push([x, groundAt(x, z) - 0.10, z, 1.6 + Q() ** 1.8 * 2.3, Q() * 2 * Math.PI, 0.87 + Q() * 0.52]);
         understory++;
       }
+    } else if (suzukaFull) {
+      const groves = suzukaWoodland(track, count, R, nearest, inPaddock,
+        (x, z, q) => groundAt ? groundAt(x, z) : terrainY(x, z, q));
+      for (let i = 0; i < items.length; i++) items[i] = groves[i];
     } else {
       let tries = 0, n = 0;
       while (n < count && tries < count * 30) {
@@ -1145,6 +1151,7 @@ export function buildWorld(scene, track, quality, terrain) {
     const ring = (radius, hMax, seed, colTop, colBot, segs) => {
       const ph = [R() * 6, R() * 6, R() * 6, R() * 6];
       const hAt = (t) => {
+        if (suzukaFull) return suzukaRidge(t, seed, ph) * hMax;
         const a = t * Math.PI * 2;
         let h = 0.55 * Math.pow(Math.max(0, Math.sin(a * 2 + ph[0]) * 0.5 + 0.5), 1.6) + 0.3 * (Math.sin(a * 5 + ph[1]) * 0.5 + 0.5)
           + 0.12 * (Math.sin(a * 13 + ph[2]) * 0.5 + 0.5) + 0.05 * (Math.sin(a * 37 + ph[3]) * 0.5 + 0.5);
@@ -1157,7 +1164,10 @@ export function buildWorld(scene, track, quality, terrain) {
         const t = k / segs, a = t * Math.PI * 2, x = cx + Math.cos(a) * radius, z = cz + Math.sin(a) * radius;
         const h = hAt(t);
         P.push(x, -80, z, x, h, z);
-        C.push(...colBot, ...colTop);
+        if (suzukaFull) {
+          const facet = suzukaRidgeFacet(a, ph);
+          C.push(...colBot.map(v => v * (1 + facet * 0.42)), ...colTop.map(v => v * (1 + facet)));
+        } else C.push(...colBot, ...colTop);
         if (k < segs) { const b = k * 2; I.push(b, b + 2, b + 1, b + 1, b + 2, b + 3); }
       }
       const g = new THREE.BufferGeometry();
@@ -1165,8 +1175,13 @@ export function buildWorld(scene, track, quality, terrain) {
       const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide }));
       m.frustumCulled = false; m.renderOrder = -1; scene.add(m);
     };
-    ring(6800, 950, 0, [0.4, 0.47, 0.57], [0.6, 0.67, 0.75], 360);
-    ring(4300, 560, 1, [0.27, 0.34, 0.38], [0.55, 0.62, 0.7], 300);
+    if (suzukaFull) {
+      ring(6800, 940, 0, [0.34, 0.44, 0.56], [0.47, 0.55, 0.63], 360);
+      ring(4300, 445, 1, [0.21, 0.31, 0.39], [0.35, 0.44, 0.51], 300);
+    } else {
+      ring(6800, 950, 0, [0.4, 0.47, 0.57], [0.6, 0.67, 0.75], 360);
+      ring(4300, 560, 1, [0.27, 0.34, 0.38], [0.55, 0.62, 0.7], 300);
+    }
   }
 
   // ---------- mountain pass: real terrain from the GSI DEM grid (loaded after the road), verge, forest ----------
