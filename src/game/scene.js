@@ -1018,7 +1018,7 @@ export function buildWorld(scene, track, quality, terrain) {
         const q = nearest(x, z), w = q.d >= 0 ? track.wallL[q.i] : track.wallR[q.i];
         if (Math.abs(q.d) < w + 6 || (inPaddock(q.s, 20) && Math.abs(q.d) < 80)) continue;
         const mix = woodlandSpecies(x, z);
-        const type = R() < 0.12 + mix * mix * 0.74 ? (R() < 0.62 ? 0 : 1) : (R() < 0.50 ? 2 : 3);
+        const type = R() < 0.19 + mix * mix * 0.69 ? (R() < 0.62 ? 0 : 1) : (R() < 0.50 ? 2 : 3);
         const height = (type < 2 ? 15.5 : 12) * (0.69 + R() * 0.64);
         const crown = (type < 2 ? 0.48 : 0.76) * (0.87 + R() * 0.26);
         items[type].push([x, groundAt(x, z) - 0.2, z, height, R() * Math.PI * 2, crown]);

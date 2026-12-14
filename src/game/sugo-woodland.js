@@ -30,7 +30,8 @@ export function woodlandProbability(cover, setback) {
   // Meadows still occasionally carry a tree. Slightly favor the less manicured
   // ground farther from the barriers over an even line down the race corridor.
   const edge = Math.max(0, Math.min(1, (cover - 0.42) / 0.25));
-  return 0.025 + edge * edge * (3 - 2 * edge) * (0.70 + 0.26 * Math.min(1, setback / 130));
+  // Keep scattered field-edge crowns on SUGO instead of entirely bald bowls.
+  return 0.115 + edge * edge * (3 - 2 * edge) * (0.56 + 0.24 * Math.min(1, setback / 130));
 }
 
 // Local pilot adaptation of the original woodland work (cd04716 / PR #15).
