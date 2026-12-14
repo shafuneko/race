@@ -345,6 +345,21 @@ export function createUI(ctx) {
     }
     ctl.capture = { kind, done: finish };
   }
+  let gyroError = false;
+  const gyro = ctx.controls.controllerGyro;
+  function rerenderGyro() {
+    if (!ctx.signal?.aborted && current === 'settings' && setTab === 'ctl') renderSettings();
+  }
+  gyro.onChange(rerenderGyro);
+  function gyroRow(wheel) {
+    const name = 'コントローラージャイロ（試験）';
+    if (!gyro.supported) return [name, 'このブラウザーでは利用できません。', ''];
+    const status = gyro.status();
+    const desc = '純正 DualShock 4（CUH-ZCT2）の USB 接続のみ。初期設定はオフ。使用中は自動カウンターなし。';
+    if (status === 'pending') return [name, desc, '<button type="button" disabled>接続確認中…</button>'];
+    if (status === 'off') return [name, desc + (gyroError ? ' 接続できませんでした。USB とブラウザーの許可を確認してください。' : ''), wheel ? '' : '<button type="button" data-gyro="connect">接続してオン</button>'];
+    return [name, desc + ' 中央を合わせてから走行してください。', '<button type="button" data-gyro="recenter">中央合わせ</button> <button type="button" data-gyro="close">オフ</button>'];
+  }
   function renderSettings() {
     if (setTab === 'bind') { renderBind(); return; }
     const rows = {
@@ -374,6 +389,7 @@ export function createUI(ctx) {
           ['変速', 'キーボードは E/Q（操作すると MT）／パッドは RB でアップ・LB でダウン（AT のまま操作可）', seg('auto', [[true, 'AT'], [false, 'MT']])],
           [`<span style="opacity:.7">使用中の機器：${devJP}</span>`, '最後に操作した機器の設定だけを表示しています', ''],
           ...devRows,
+          gyroRow(wheel),
         ];
       })(),
       view: [
@@ -414,6 +430,18 @@ export function createUI(ctx) {
   }
   scoped($('setTabs'), 'click', (ev) => { const b = ev.target.closest('.tab'); if (!b) return; setTab = b.dataset.tab; for (const t of $('setTabs').children) t.classList.toggle('on', t === b); renderSettings(); });
   scoped($('setBody'), 'click', async (ev) => {
+    const gyroButton = ev.target.closest('[data-gyro]');
+    if (gyroButton) {
+      if (ctx.signal?.aborted || ctx.controls.capture || !gyro.supported) return;
+      const action = gyroButton.dataset.gyro;
+      if (action === 'connect' && ev.isTrusted && !settings.wheelMode && gyro.status() === 'off') {
+        gyroError = !(await gyro.connect());
+      } else if (action === 'recenter' && !settings.wheelMode) gyro.recenter();
+      else if (action === 'close') await gyro.close();
+      else return;
+      rerenderGyro();
+      return;
+    }
     const bk = ev.target.closest('[data-bk]'), bp = ev.target.closest('[data-bp]');
     if (bk) { startCapture('key', bk.dataset.bk, bk); return; }
     if (bp) { startCapture('pad', bp.dataset.bp, bp); return; }
@@ -489,6 +517,7 @@ export function createUI(ctx) {
   }
   scoped(window, 'keydown', (e) => {
     if (!isOpen()) return;
+    if (e.code === 'Enter' && document.activeElement?.dataset.gyro === 'connect') return;
     if (e.code === 'Enter' && document.activeElement?.tagName === 'BUTTON') { e.preventDefault(); document.activeElement.click(); return; }
     const map = { ArrowDown: 'down', ArrowUp: 'up', ArrowLeft: 'left', ArrowRight: 'right' };
     if (map[e.code]) { e.preventDefault(); move(map[e.code]); }

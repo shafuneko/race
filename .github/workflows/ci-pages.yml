@@ -32,6 +32,7 @@ jobs:
           node test/r44-numerics.mjs
           node test/r5-main-optin.mjs
           node test/r5-gyro.mjs
+          node test/r49-controller-gyro.mjs
       - name: Build browser game
         run: bash build.sh
       - name: Validate build outputs

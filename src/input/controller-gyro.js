@@ -1,0 +1,96 @@
+// Experimental DS4 USB adapter. USB report layout: Linux hid-playstation.c @ 2b414a95.
+export const filter = Object.freeze({ vendorId: 0x054c, productId: 0x09cc });
+export const ownsPad = pads => pads.length === 1 && /\bVendor:\s*054c\s+Product:\s*09cc\b/i.test(pads[0].id || '');
+const D = Math.PI / 180, wrap = x => Math.atan2(Math.sin(x), Math.cos(x));
+export function parseFactory(d) {
+  if (!(d instanceof DataView) || d.byteLength !== 37 || d.getUint8(0) !== 2) return null;
+  const i = k => d.getInt16(k, true), speed = i(19) + i(21);
+  const g = [0,1,2].map(j => speed / (Math.abs(i(7+4*j)-i(1+2*j)) + Math.abs(i(9+4*j)-i(1+2*j))) * D);
+  const a = [0,1,2].map(j => [i(23+4*j),i(25+4*j)]);
+  return g.every(x => Number.isFinite(x) && x > 0) && a.every(([p,n]) => p > n) ? {g,a} : null;
+}
+export function parseInput(e, c) {
+  const d = e.data;
+  if (e.reportId !== 1 || !(d instanceof DataView) || d.byteLength !== 63 || !c) return null;
+  const i = k => d.getInt16(k, true);
+  return {gyro:c.g.map((s,j) => s*i(13+2*j)), acc:c.a.map(([p,n],j) => (2*i(19+2*j)-p-n)/(p-n)), tick:d.getUint16(9,true)};
+}
+export function steering() {
+  let last, tick, good, streak, neutral, angle, base, bias, override, suspended;
+  function reset() { last=-Infinity; tick=undefined; good=-Infinity; streak=0; neutral=undefined; angle=0; base=0; bias=[0,0,0]; override=false; suspended=false; }
+  function suspend() { reset(); suspended=true; }
+  reset();
+  function update({gyro:w,acc:[x,y,z],tick:t}, now) {
+    if (suspended || !(now > last) || !Number.isFinite(now)) return;
+    if (neutral !== undefined && (now-last > 100 || now-good > 100)) { suspend(); return; }
+    if (now-last > 100) reset();
+    if (t === tick) return;
+    const dt = (now-last)/1000; last=now; tick=t;
+    const mag=Math.hypot(x,y,z), xy=x*x+y*y, rel=Math.atan2(x,y);
+    const grav=mag>=.82 && mag<=1.18 && xy>.30;
+    if (neutral === undefined) {
+      if (!grav || Math.hypot(...w)>10*D || (streak && Math.abs(wrap(rel-base))>2*D)) { streak=0; bias=[0,0,0]; return; }
+      if (!streak) { base=rel; good=now; }
+      for (let j=0;j<3;j++) bias[j]+=w[j];
+      if (++streak>=12 && now-good>=120) { bias=bias.map(v=>v/streak); neutral=rel; good=now; }
+      return;
+    }
+    if (!grav) return;
+    good=now;
+    const [wx,wy,wz]=w.map((v,j)=>v-bias[j]);
+    const pred=angle+(wz-z*(wx*x+wy*y)/xy)*Math.min(.025,dt);
+    angle=wrap(pred+(1-Math.exp(-dt/.16))*wrap(rel-neutral-pred));
+    if (Math.abs(angle)>100*D) suspend();
+  }
+  function sample(stick, now) {
+    if (suspended || neutral === undefined) return null;
+    if (!Number.isFinite(now) || now<last || now-last>100 || now-good>100) { suspend(); return null; }
+    if (Math.abs(stick)>.14) override=true;
+    if (override) { if (Math.abs(stick)<=.08 && Math.abs(angle)<=3*D) override=false; return null; }
+    return Math.sign(angle)*Math.min(1,Math.max(0,(Math.abs(angle)/D-3)/42));
+  }
+  return {update,sample,reset,suspend,status:()=>suspended?'recenter':neutral===undefined?'neutral':'ready'};
+}
+export function createControllerGyro({nav=globalThis.navigator,win=globalThis.window,doc=globalThis.document,clock=globalThis.performance}={}) {
+  const hid=nav?.hid, state=steering();
+  const supported=!!win?.isSecureContext && typeof hid?.requestDevice==='function';
+  let active, pending=false, epoch=0, change=()=>{};
+  const status=()=>pending?'pending':active?state.status():'off';
+  const blur=()=>state.suspend();
+  const input=e=>{
+    if (e.device!==active?.device || doc?.hidden || !doc?.hasFocus?.()) return;
+    const s=parseInput(e,active.cal); if (s) state.update(s,e.timeStamp);
+  };
+  function disconnect(e) { if (e.device===active?.device) void close(); }
+  async function close() {
+    epoch++;
+    const d=active?.device; active=undefined; state.reset();
+    hid?.removeEventListener('disconnect',disconnect); win?.removeEventListener('blur',blur); doc?.removeEventListener('visibilitychange',blur);
+    if (d) { d.removeEventListener('inputreport',input); try { await d.close(); } catch {} }
+    change();
+  }
+  async function connect() {
+    if (!supported || active || pending) return false;
+    pending=true; const token=++epoch; let device, opened=false;
+    try {
+      const request=hid.requestDevice({filters:[filter]}); change();
+      const devices=await request;
+      if (devices.length!==1 || token!==epoch) return false;
+      [device]=devices;
+      if (device.vendorId!==filter.vendorId || device.productId!==filter.productId || device.opened) return false;
+      await device.open(); opened=true;
+      const cal=parseFactory(await device.receiveFeatureReport(2));
+      if (!cal || token!==epoch) return false;
+      state.reset(); active={device,cal};
+      device.addEventListener('inputreport',input); hid.addEventListener('disconnect',disconnect);
+      win.addEventListener('blur',blur); doc.addEventListener('visibilitychange',blur);
+      return true;
+    } catch { return false; }
+    finally {
+      if (opened && device!==active?.device) { try { await device.close(); } catch {} }
+      pending=false; change();
+    }
+  }
+  return {supported,status,connect,close,onChange:fn=>{change=fn;},recenter:()=>{state.reset();change();},
+    sample:s=>active?.device.opened && !doc?.hidden && doc?.hasFocus?.() ? state.sample(s,clock.now()) : null};
+}
