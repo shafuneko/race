@@ -34,15 +34,20 @@ import { updateDrivingCamera } from './camera/driving.js';
 import { positionSun } from './camera/sun.js';
 import { updateAttractCamera } from './camera/attract.js';
 
-import { STORE, modelFor } from './launch-data.js';
+import { STORE, modelFor, isR5LaunchContext, isR5TestLaunchContext, validateLaunchContext } from './launch-data.js';
 const inletRxP = new THREE.Vector3(), tailRxP = new THREE.Vector3();
 const listenerLocal = new THREE.Vector3(), receiverInvQ = new THREE.Quaternion();
 const audioHeading = new THREE.Vector3();
 
-export async function mountGame({ draft, layout: LAY, terrain, catalog, signal, onExit, registerCleanup, audioContext }) {
+export async function mountGame({ draft, layout: LAY, terrain, catalog, signal, onExit, registerCleanup, audioContext, launchContext, sessionStorage, persistence }) {
+validateLaunchContext(launchContext);
+const r5 = isR5LaunchContext(launchContext);
+const r5test = isR5TestLaunchContext(launchContext);
+if (r5 && (!sessionStorage || (r5test && draft.mode !== 'timeattack'))) throw new Error('Invalid R5 mount');
+const storeKey = r5 ? launchContext.store : STORE;
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 const params = new URLSearchParams(location.search);
-function loadStore0() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
+function loadStore0() { try { return JSON.parse((r5 ? sessionStorage : localStorage).getItem(storeKey)) || {}; } catch { return {}; } }
 const qLevel = params.get('q') || (loadStore0().settings || {}).quality || (isTouch ? 'low' : 'high');
 const quality = { level: qLevel, low: qLevel === 'low' };
 setCarTextureQuality(qLevel);
@@ -52,11 +57,19 @@ const b64 = {
   enc(f32) { const u = new Uint8Array(f32.buffer, f32.byteOffset, f32.byteLength); let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(s); },
   dec(str) { const s = atob(str); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); },
 };
-function loadStore() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
+function loadStore() { try { return JSON.parse((r5 ? sessionStorage : localStorage).getItem(storeKey)) || {}; } catch { return {}; } }
 function saveStore(o, optionalBoostRecord) {
   try {
-    writeReplayStore(localStorage, STORE, o, optionalBoostRecord);
-  } catch (e) { console.warn(e); }
+    persistence?.beginWrite();
+    writeReplayStore(r5 ? sessionStorage : localStorage, storeKey, o, optionalBoostRecord);
+  } catch (error) {
+    console.warn(error);
+    // Serialization/program errors are not storage failures. Let native quota retry first.
+    if (persistence?.isBackingWriteError(error) && persistence.enterVolatile()) {
+      try { writeReplayStore(sessionStorage, storeKey, o, optionalBoostRecord); }
+      catch (retryError) { console.warn(retryError); }
+    }
+  }
 }
 const store = loadStore();
 const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, quality: qLevel, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, exhaustIR: 'D', engineSynth: 'auto', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, draft.race, { course: draft.course, car: draft.car });
@@ -109,8 +122,9 @@ addEventListener('resize', () => { needResize = true; }, { signal });
 // C1 is retired. The selected session supplies its only layout.
 const CITY = false;
 const ground = null;
-const world = new World(undefined, LAY, ground);
+const world = new World(undefined, LAY, ground, { tireMode: r5 ? 'r5' : 'mf' });
 const car = world.car;
+if (r5 && car.previewTire !== 'r5') throw new Error('R5 World backend mismatch');
 const track = world.track;
 const NIGHT = !!LAY.night;
 const { sun, sunDir } = buildSkyAndLights(scene, renderer, quality, NIGHT);
@@ -255,6 +269,7 @@ const audio = new CarAudio(audioContext);
 disposers.push(() => audio.dispose());
 audio.onPop = (st) => { if (carView) carView.fire(Math.min(1, st)); };
 const hud = new HUD(track, signal);
+persistence?.onVolatile(() => hud.message('記録を保存できません', 'bad', 3));
 hud.resetSectors();
 
 // driving styles: one choice instead of four aid switches ('custom' keeps the individual switches)
@@ -399,6 +414,7 @@ function clearRace() {
   car.noReverse = false;
 }
 function startRace() {
+  if (r5test) return;
   if (CITY) return;
   prepareEngineAudio(); audio.start();
   clearRace();

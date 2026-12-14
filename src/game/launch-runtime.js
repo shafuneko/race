@@ -1,5 +1,5 @@
 import { COURSES, VEHICLES } from './launch-catalog.generated.js';
-import { modelFor } from './launch-data.js';
+import { modelFor, isR5LaunchContext, isR5TestLaunchContext, validateLaunchContext, stageR5LaunchStorage } from './launch-data.js';
 
 let live = null;
 let pending = false;
@@ -12,8 +12,11 @@ const getJSON = async (path, signal) => {
   return response.json();
 };
 
-export async function launchSession(input, { signal, onStage = () => {} } = {}) {
+export async function launchSession(input, { signal, onStage = () => {}, launchContext, qualityOverride } = {}) {
   if (pending || live) throw new Error('すでに出走しています。');
+  validateLaunchContext(launchContext);
+  const r5 = isR5LaunchContext(launchContext);
+  if (isR5TestLaunchContext(launchContext) && input.mode !== 'timeattack') throw new Error('R5試験はタイムアタックのみです。');
   const course = COURSES.find((x) => x.id === input.course);
   const vehicle = VEHICLES.find((x) => x.id === input.car);
   if (!course || !vehicle || !['race', 'timeattack'].includes(input.mode)) throw new Error('出走設定が正しくありません。');
@@ -52,8 +55,10 @@ export async function launchSession(input, { signal, onStage = () => {} } = {}) 
     live = null;
     if (detail) window.dispatchEvent(new CustomEvent('rr:home', { detail }));
   };
-  const p = new URLSearchParams(location.search);
+  let tx = null;
   try {
+    const p = new URLSearchParams(location.search);
+    if (r5) tx = stageR5LaunchStorage(launchContext, () => localStorage, qualityOverride);
     onStage('fetch');
     const [layout, runtime, models] = await Promise.all([
       getJSON('./layouts/' + course.id + '.json', scope.signal),
@@ -73,10 +78,16 @@ export async function launchSession(input, { signal, onStage = () => {} } = {}) 
     await runtime.mountGame({
       draft, layout, terrain, catalog: COURSES, signal: scope.signal, onExit: end,
       registerCleanup: (dispose) => cleanup.push(dispose), audioContext,
+      ...(tx ? { launchContext, sessionStorage: tx.storage, persistence: tx.persistence } : {}),
     });
     scope.signal.throwIfAborted();
-    onStage('ready');
+    if (tx) {
+      tx.commit();
+      try { onStage('ready'); } catch (error) { console.warn('R5 ready observer failed', error); }
+      if (tx.persistence) return { recordsVolatile: tx.persistence.isVolatile() };
+    } else onStage('ready');
   } catch (error) {
+    if (tx) tx.discard();
     end();
     throw error;
   } finally {

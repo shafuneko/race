@@ -1,5 +1,11 @@
 import { COURSES, VEHICLES } from './launch-catalog.generated.js';
 import { launchSession } from './launch-runtime.js';
+import { resolveLaunchContext, isR5v1LaunchContext, initialR5v1Preferences } from './launch-data.js';
+const launchContext=resolveLaunchContext(location.search);
+const r5v1=isR5v1LaunchContext(launchContext);
+let draftQuality;
+function initialQuality(){try{return r5v1?initialR5v1Preferences(localStorage).quality:undefined}catch{return undefined}}
+const selectedQuality=()=>draftQuality ?? readRecord(launchContext.store)?.settings?.quality ?? initialQuality() ?? '';
 const root=document.getElementById('launch');
 const courses=Array.isArray(COURSES)?COURSES:Object.values(COURSES), vehicles=Array.isArray(VEHICLES)?VEHICLES:Object.values(VEHICLES);
 const names=['モード','コース','車両'], codes=['mode','course','car'];
@@ -13,7 +19,7 @@ const ready=()=>!!(draft.mode&&course()&&car());
 const fmtCourse=o=>[(Number(o.length||o.raceLength)/1000).toFixed(2)+' km',o.sprint?'片道':'周回'].join(' ／ ');
 const displays=()=>[draft.mode==='race'?'レース':draft.mode==='timeattack'?'タイムアタック':null,course()?.jp,car()?.short||car()?.name];
 const okLast=d=>!!d&&['race','timeattack'].includes(d.mode)&&courses.some(c=>c.id===d.course)&&vehicles.some(c=>c.id===d.car);
-last=readRecord('rr:last-session');if(!okLast(last))last=null;
+last=readRecord(launchContext.lastSession);if(!okLast(last))last=null;
 const button=(a,t,cl='',extra='')=>'<button type="button" data-launch="'+html(a)+'" class="'+cl+'" '+extra+'>'+t+'</button>';
 function pathPreview(o){
  const pts=o.pts||o.points;if(!pts?.length||!Array.isArray(pts[0]))return '';
@@ -39,7 +45,7 @@ function raceDetails(){
 function cars(){
  const x=car();return panelHead('車両を選ぶ','マシンの特徴を見比べて、出走条件を決める。')+'<div class="l-grid">'+vehicles.map(o=>button('car:'+o.id,'<b>'+html(o.name)+'</b><small>'+html(o.desc)+'</small>','l-card','aria-pressed="'+(o.id===draft.car)+'"')).join('')+'</div>'+(x?'<p class="l-detail">'+html(x.name)+' ／ '+html(x.drive==='RWD'?'後輪駆動':x.drive==='AWD'?'4WD':x.drive==='FWD'?'前輪駆動':x.custom?'エンジンと駆動方式を変更可':'')+'<br>セッティングは出走後、ポーズの「ガレージ」から変更できます。</p>':'')+raceDetails()+'<div class="l-actions">'+button('step:1','戻る','ghost')+'</div>';
 }
-function settings(){return panelHead('設定・操作','出走前の表示品質と操作を確認。')+'<div class="l-advanced"><label>描画品質<select data-setting="quality"><option value="">端末に合わせる</option>'+[['low','低'],['mid','中'],['high','高']].map(([k,v])=>'<option value="'+k+'" '+((readRecord('kirishima_v2')?.settings?.quality||'')===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label><p class="l-nohint">ゲーム内の操作割り当て・サウンド・車両のセッティングは、出走後のポーズメニューから変更できます。</p><p class="l-nohint">方向キーで移動、Enterで決定、Escで戻る。ゲームパッドは十字キー、Aで決定、Bで戻る。</p></div><div class="l-actions">'+button('settings','戻る','ghost')+'</div>'}
+function settings(){return panelHead('設定・操作','出走前の表示品質と操作を確認。')+'<div class="l-advanced"><label>描画品質<select data-setting="quality"><option value="">端末に合わせる</option>'+[['low','低'],['mid','中'],['high','高']].map(([k,v])=>'<option value="'+k+'" '+(selectedQuality()===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label><p class="l-nohint">ゲーム内の操作割り当て・サウンド・車両のセッティングは、出走後のポーズメニューから変更できます。</p><p class="l-nohint">方向キーで移動、Enterで決定、Escで戻る。ゲームパッドは十字キー、Aで決定、Bで戻る。</p></div><div class="l-actions">'+button('settings','戻る','ghost')+'</div>'}
 function pending(){
  const label=stage==='canceling'?'読み込みを中止しています':stage==='initialize'?'走行環境を準備しています':stage==='ready'?'準備完了':'選んだコースと車両を読み込んでいます';
  return '<section class="l-loading" aria-labelledby="l-screen-title"><h2 id="l-screen-title" tabindex="-1">'+(error?'読み込みに失敗しました':'出走準備中')+'</h2><p role="status">'+(error?'選択内容はそのままです。再試行するか、条件を変更できます。':label)+'</p><p class="l-nohint">'+html(displays().join(' ／ '))+'</p>'+(error?'':'<div class="l-loadtrack" aria-hidden="true"><i style="width:'+(stage==='ready'?100:stage==='initialize'?78:26)+'%"></i></div>')+'<div class="l-actions">'+(error?button('start','再試行','cta'):'')+button('cancel',error?'選択に戻る':'中止','ghost',!error&&stage!=='fetch'?'disabled':'')+'</div></section>';
@@ -59,9 +65,9 @@ async function start(){
  const token=new AbortController();task=token;stage='fetch';error=false;render('heading');
  const runDraft={...draft};if(course()?.sprint)runDraft.rLaps=1;
  try{
-  await launchSession(runDraft,{signal:token.signal,onStage(next){if(task===token&&!token.signal.aborted){stage=next;render('',true)}}});
+  const launchResult=await launchSession(runDraft,{launchContext,qualityOverride:draftQuality,signal:token.signal,onStage(next){if(task===token&&!token.signal.aborted){stage=next;render('',true)}}});
   if(token.signal.aborted){if(task===token){task=null;step=2;render('heading')}return}
-  last={...runDraft};saveRecord('rr:last-session',last);
+  last={...runDraft};if(!launchResult?.recordsVolatile)saveRecord(launchContext.lastSession,last);draftQuality=undefined;
   document.body.classList.remove('rr-shell','rr-home');task=null;
  }catch(e){
   if(token.signal.aborted){if(task===token){task=null;error=false;step=2;render('heading')}return}
@@ -92,7 +98,7 @@ function command(key){
 root.addEventListener('click',e=>{const el=e.target.closest('[data-launch]');if(el&&!el.disabled)command(el.dataset.launch)});
 root.addEventListener('change',e=>{
  const o=e.target.dataset.option;if(o){draft[o]=['rOpps','rLaps'].includes(o)?+e.target.value:e.target.value;return}
- if(e.target.dataset.setting==='quality'){const store=readRecord('kirishima_v2')||{};store.settings={...store.settings};if(e.target.value)store.settings.quality=e.target.value;else delete store.settings.quality;saveRecord('kirishima_v2',store)}
+ if(e.target.dataset.setting==='quality'){if(r5v1){draftQuality=e.target.value;return;}const store=readRecord(launchContext.store)||{};store.settings={...store.settings};if(e.target.value)store.settings.quality=e.target.value;else delete store.settings.quality;saveRecord(launchContext.store,store)}
 });
 function controls(key,gamepad=false){
  if(!document.body.classList.contains('rr-shell'))return false;

@@ -9,12 +9,18 @@ import { collideCars } from './collide.js';
 export const DT = 0.001;
 
 export class World {
-  constructor(spec = FR20, layout, ground) {
+  #tireMode;
+  // Fourth options arg: { tireMode: 'mf' | 'r5' }; omission keeps the stock MF path.
+  constructor(spec = FR20, layout, ground, options = {}) {
+    if (options === null || typeof options !== 'object' || Array.isArray(options)) throw new TypeError('World options must be an object');
+    const { tireMode = 'mf' } = options;
+    if (tireMode !== 'mf' && tireMode !== 'r5') throw new RangeError('World tireMode must be mf or r5');
+    this.#tireMode = tireMode;
     this.track = ground || new Track(layout);   // a circuit, or the real-city ground (free drive)
     this.free = !!ground;
     this.opps = [];      // opponents: { car, ai, hint, proj, s, d }
     this.race = null;
-    this.car = new Car(spec, this.track);
+    this.car = this.#createCar(spec);
     this.car.isPlayer = true;
     this.timing = new Timing(this.track);
     this.t = 0;
@@ -74,8 +80,14 @@ export class World {
     this.timing.invalid = true;
   }
   // ---- opponents ----
-  addOpp(spec, ai) {
+  #createCar(spec) {
     const car = new Car(spec, this.track);
+    if (this.#tireMode === 'r5') Object.defineProperty(car, 'previewTire', { value: 'r5', enumerable: true });
+    return car;
+  }
+
+  addOpp(spec, ai) {
+    const car = this.#createCar(spec);
     const o = { car, ai, hint: { i: -1 }, proj: {}, s: 0, d: 0 };
     if (ai) ai.attach(o, this);
     this.opps.push(o);
