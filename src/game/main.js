@@ -891,8 +891,10 @@ function frame(now) {
       const pose = carView.root;
       inletRxP.set(0.22, 0.15 - h, 0.43 * len).applyQuaternion(pose.quaternion).add(pose.position);
       tailRxP.set(0, 0.21 - h, -0.49 * len).applyQuaternion(pose.quaternion).add(pose.position);
-      audio.listen = { inletM: camera.position.distanceTo(inletRxP), tailM: camera.position.distanceTo(tailRxP),
-        nearBumper };
+      const tailM = camera.position.distanceTo(tailRxP), mode = camModes[settings.camera];
+      audio.listen = { inletM: camera.position.distanceTo(inletRxP), tailM, nearBumper };
+      if (started && !lookBack && !window.__camOverride && car.spec.carId === 'NIS_S15' &&
+          (mode === 'WIDE' || mode === 'CHASE')) audio.listen.s15Tail = { mode, metres: tailM };
     } else if (car.spec.sound === 'V8_FLAT_TT') {
       // The 720S feeds through both rear-quarter inlets. Use an equivalent
       // equal-power distance for the shared acoustic stem, not a second DSP.
