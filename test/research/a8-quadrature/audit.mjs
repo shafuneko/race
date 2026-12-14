@@ -8,8 +8,12 @@ import {contract,recording,sha} from './contract.mjs';
 import {compare,validate} from './compare.mjs';
 
 export function load(stem){
-  const receipt=JSON.parse(readFileSync(stem+'.receipt.json'));
-  const bytes=gunzipSync(readFileSync(stem+'.json.gz'));
+  return decodeCandidate(readFileSync(stem+'.receipt.json'),readFileSync(stem+'.json.gz'));
+}
+
+export function decodeCandidate(receiptBytes,compressed){
+  const receipt=JSON.parse(receiptBytes);
+  const bytes=gunzipSync(compressed);
   assert.equal(sha(bytes),receipt.rawSha256,'candidate SHA-256');
   const log=JSON.parse(bytes);
   assert.match(receipt.code.sha,/^[a-f0-9]{40}$/);
@@ -46,7 +50,7 @@ export function baseline(log,data,control){
   return {P:b.plastic,I:b.impulse,segments:b.visits,matchedYawIntervals:4*data.steps,checks};
 }
 
-function ledger({frames,totals,settings},rec){
+export function ledger({frames,totals,settings},rec){
   const E=[0,0,0,0],out={segments:0,exits:0,work:0,P:0,capacity:0,gap:0,
     maxGap:0,maxExcess:0,maxBalance:0,maxWrench:0,minPlastic:Infinity};
   for(const [k,f] of frames.entries()){

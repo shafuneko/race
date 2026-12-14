@@ -11,6 +11,8 @@ import {replay} from './research/a8-quadrature/replay.mjs';
 import {audit,load} from './research/a8-quadrature/audit.mjs';
 import {compare,reference} from './research/a8-quadrature/compare.mjs';
 import {checks} from './research/a8-quadrature/checks.mjs';
+import {phase2} from './research/a8-quadrature/phase2.mjs';
+import {phase2Checks} from './research/a8-quadrature/phase2-checks.mjs';
 
 const [action,...args]=process.argv.slice(2);
 const all=jobs();
@@ -73,5 +75,11 @@ switch(action){
     console.log(JSON.stringify({candidate:receipt,reference:{hash,commit,tree},...compare(log,ref)}));
     break;
   }
-  default:throw Error('expected jobs, replay, rerun, check, audit or compare');
+  case 'phase2-check':{
+    assert.equal(args.length,1,'phase2-check <pinned-handoff>');
+    console.log(JSON.stringify(phase2Checks(args[0])));
+    break;
+  }
+  case 'phase2':console.log(JSON.stringify(phase2(args,provenance())));break;
+  default:throw Error('expected jobs, replay, rerun, check, audit, compare, phase2-check or phase2');
 }
