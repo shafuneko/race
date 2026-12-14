@@ -35,12 +35,12 @@ import { updateDrivingCamera } from './camera/driving.js';
 import { positionSun } from './camera/sun.js';
 import { updateAttractCamera } from './camera/attract.js';
 
-import { STORE, modelFor, isR5LaunchContext, isR5TestLaunchContext, validateLaunchContext } from './launch-data.js';
+import { STORE, modelFor, isR5LaunchContext, isR5TestLaunchContext, validateLaunchContext, launchPreferences } from './launch-data.js';
 const inletRxP = new THREE.Vector3(), tailRxP = new THREE.Vector3();
 const listenerLocal = new THREE.Vector3(), receiverInvQ = new THREE.Quaternion();
 const audioHeading = new THREE.Vector3();
 
-export async function mountGame({ draft, layout: LAY, terrain, catalog, signal, onExit, registerCleanup, audioContext, launchContext, sessionStorage, persistence }) {
+export async function mountGame({ draft, layout: LAY, terrain, catalog, signal, onExit, registerCleanup, audioContext, launchContext, sessionStorage, persistence, preferenceOverrides }) {
 validateLaunchContext(launchContext);
 const r5 = isR5LaunchContext(launchContext);
 const r5test = isR5TestLaunchContext(launchContext);
@@ -49,7 +49,10 @@ const storeKey = r5 ? launchContext.store : STORE;
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 const params = new URLSearchParams(location.search);
 function loadStore0() { try { return JSON.parse((r5 ? sessionStorage : localStorage).getItem(storeKey)) || {}; } catch { return {}; } }
-const qLevel = params.get('q') || (loadStore0().settings || {}).quality || (isTouch ? 'low' : 'high');
+const preRace = launchPreferences(preferenceOverrides);
+const queryQuality = launchPreferences({quality:params.get('q')}).quality;
+const preferredQuality = preRace.quality ?? launchPreferences(loadStore0().settings).quality;
+const qLevel = queryQuality || preferredQuality || (isTouch ? 'low' : 'high');
 const quality = { level: qLevel, low: qLevel === 'low' };
 setCarTextureQuality(qLevel);
 
@@ -73,7 +76,7 @@ function saveStore(o, optionalBoostRecord) {
   }
 }
 const store = loadStore();
-const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, quality: qLevel, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, engineSynth: 'auto', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, draft.race, { course: draft.course, car: draft.car });
+const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, engineSynth: 'auto', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, preRace, draft.race, { course: draft.course, car: draft.car, quality: preferredQuality ?? '' });
 
 // ---------- renderer ----------
 const renderer = new THREE.WebGLRenderer({ antialias: quality.level !== 'high', powerPreference: 'high-performance' });
@@ -697,6 +700,7 @@ const currentDraft = (course = settings.course) => ({
 const ui = createUI({
   settings, store, fmtTime, ENGINE_POS, DRIVE, SETUP_FIELDS, engines: ENGINE_LIB, cars: { CARS, CAR_ORDER }, isTouch, controls, car, world,
   saveStore: () => saveStore(store), applySettings, applyLayout, setupPost, buildLineMesh,
+  effectiveQuality: qLevel,
   engineAudioMode: () => audio.sim && !audio.mech ? 'classic' : audio.synth,
   curCode, codeOf: (e, d, m = settings.motor, c = settings.car) => layoutCode(e, d, m, c), medalSet: () => medalSet, history: () => history,
   isStarted: () => started, startDriving,

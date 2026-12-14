@@ -1,0 +1,101 @@
+name: Settings visibility browser validation (draft only)
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  browser-smoke:
+    if: >-
+      github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/settings-visibility-validation'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          lfs: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Build the exact draft head
+        shell: bash
+        env:
+          EXPECTED_SETTINGS_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SETTINGS_HEAD"
+          git lfs version
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import subprocess
+          required = ["assets/launch-backdrop.jpg", "assets/gt86.json", "src/data/courses/sugo.json"]
+          for name in required:
+              source = Path(name)
+              assert source.is_file() and source.stat().st_size, name
+          output = subprocess.check_output(["git", "ls-files", "-z", "--", "assets", "src/data/courses"])
+          pointers = []
+          for raw in filter(None, output.split(b"\0")):
+              source = Path(os.fsdecode(raw))
+              with source.open("rb") as f:
+                  if f.readline(128).rstrip(b"\r\n") == b"version https://git-lfs.github.com/spec/v1":
+                      pointers.append(str(source))
+          assert not pointers, "Unexpected unmaterialized Git LFS pointers: " + ", ".join(pointers)
+          PY
+          npm ci
+          sh ./build.sh
+          test -s dist/index.html
+      - name: Provision the pinned driver (no browser install)
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v google-chrome
+          google-chrome --version
+          python3 -m venv "$RUNNER_TEMP/settings-browser-venv"
+          "$RUNNER_TEMP/settings-browser-venv/bin/python" -m pip install --disable-pip-version-check 'playwright==1.65.1'
+      - name: Start localhost server and sandboxed Chrome inside one private network
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/settings-private-run.sh" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          python="$1"
+          test "$(id -u)" -ne 0
+          test "$(readlink /proc/self/ns/net)" != "$2"
+          ip -j link | "$python" -c 'import json,sys; a=json.load(sys.stdin); assert [i["ifname"] for i in a] == ["lo"], a'
+          "$python" -m http.server 8765 --bind 127.0.0.1 --directory dist &
+          server=$!
+          trap 'kill "$server" 2>/dev/null || true; wait "$server" 2>/dev/null || true' EXIT
+          "$python" - <<'PY'
+          import time
+          import urllib.request
+          opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+          for attempt in range(50):
+              try:
+                  with opener.open("http://127.0.0.1:8765/", timeout=1) as result:
+                      assert result.status == 200
+                  break
+              except OSError:
+                  if attempt == 49:
+                      raise
+                  time.sleep(0.1)
+          PY
+          "$python" test/settings-visibility-browser.py http://127.0.0.1:8765/
+          SH
+          provisioned_netns="$(readlink /proc/self/ns/net)"
+          mkdir -m 700 "$RUNNER_TEMP/settings-browser-home"
+          sudo systemd-run --pipe --wait --collect \
+            --property=PrivateNetwork=yes \
+            --uid="$(id -u)" --gid="$(id -g)" \
+            --working-directory="$GITHUB_WORKSPACE" \
+            --setenv="HOME=$RUNNER_TEMP/settings-browser-home" \
+            /bin/bash "$RUNNER_TEMP/settings-private-run.sh" "$RUNNER_TEMP/settings-browser-venv/bin/python" "$provisioned_netns"

@@ -1,11 +1,14 @@
 import { COURSES, VEHICLES } from './launch-catalog.generated.js';
 import { launchSession } from './launch-runtime.js';
-import { resolveLaunchContext, isR5v1LaunchContext, initialR5v1Preferences } from './launch-data.js';
+import { resolveLaunchContext, isR5v1LaunchContext, initialR5v1Preferences, launchPreferences } from './launch-data.js';
 const launchContext=resolveLaunchContext(location.search);
 const r5v1=isR5v1LaunchContext(launchContext);
-let draftQuality;
-function initialQuality(){try{return r5v1?initialR5v1Preferences(localStorage).quality:undefined}catch{return undefined}}
-const selectedQuality=()=>draftQuality ?? readRecord(launchContext.store)?.settings?.quality ?? initialQuality() ?? '';
+let draftPreferences={};
+function selectedPreferences(){
+ const saved=readRecord(launchContext.store)?.settings;
+ let inherited={};if(r5v1&&!saved)try{inherited=initialR5v1Preferences(localStorage)}catch{}
+ return {quality:'',volume:.8,engineSynth:'auto',auto:true,steerSens:1,...launchPreferences(inherited),...launchPreferences(saved),...draftPreferences};
+}
 const root=document.getElementById('launch');
 const courses=Array.isArray(COURSES)?COURSES:Object.values(COURSES), vehicles=Array.isArray(VEHICLES)?VEHICLES:Object.values(VEHICLES);
 const names=['モード','コース','車両'], codes=['mode','course','car'];
@@ -45,7 +48,17 @@ function raceDetails(){
 function cars(){
  const x=car();return panelHead('車両を選ぶ','マシンの特徴を見比べて、出走条件を決める。')+'<div class="l-grid">'+vehicles.map(o=>button('car:'+o.id,'<b>'+html(o.name)+'</b><small>'+html(o.desc)+'</small>','l-card','aria-pressed="'+(o.id===draft.car)+'"')).join('')+'</div>'+(x?'<p class="l-detail">'+html(x.name)+' ／ '+html(x.drive==='RWD'?'後輪駆動':x.drive==='AWD'?'4WD':x.drive==='FWD'?'前輪駆動':x.custom?'エンジンと駆動方式を変更可':'')+'<br>セッティングは出走後、ポーズの「ガレージ」から変更できます。</p>':'')+raceDetails()+'<div class="l-actions">'+button('step:1','戻る','ghost')+'</div>';
 }
-function settings(){return panelHead('設定・操作','出走前の表示品質と操作を確認。')+'<div class="l-advanced"><label>描画品質<select data-setting="quality"><option value="">端末に合わせる</option>'+[['low','低'],['mid','中'],['high','高']].map(([k,v])=>'<option value="'+k+'" '+(selectedQuality()===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label><p class="l-nohint">ゲーム内の操作割り当て・サウンド・車両のセッティングは、出走後のポーズメニューから変更できます。</p><p class="l-nohint">方向キーで移動、Enterで決定、Escで戻る。ゲームパッドは十字キー、Aで決定、Bで戻る。</p></div><div class="l-actions">'+button('settings','戻る','ghost')+'</div>'}
+function settings(){
+ const p=selectedPreferences(), opts=(k, label, pairs)=>'<label>'+label+'<select data-setting="'+k+'">'+pairs.map(([v,n])=>'<option value="'+v+'" '+(String(p[k])===String(v)?'selected':'')+'>'+n+'</option>').join('')+'</select></label>';
+ const scalars=(min,max,step,value)=>[...new Set([...Array.from({length:Math.round((max-min)/step)+1},(_,i)=>Number((min+i*step).toFixed(2))),value])].sort((a,b)=>a-b);
+ return panelHead('設定・操作','次の出走に使う設定。読み込みを中止しても、保存済みの設定は書き換えません。')+
+ '<div class="l-advanced">'+opts('quality','描画品質',[['','端末に合わせる'],['low','低'],['mid','中'],['high','高']])+
+ opts('volume','音量',scalars(0,1,.05,p.volume).map(v=>[v,Math.round(v*100)+'%']))+
+ opts('engineSynth','エンジン音の方式',[['auto','自動'],['mech','通常'],['lite','軽量'],['classic','従来版']])+
+ opts('auto','変速',[['true','AT'],['false','MT']])+
+ opts('steerSens','ステア感度',scalars(.6,1.5,.05,p.steerSens).map(v=>[v,v.toFixed(2)+'×']))+
+ '<p class="l-nohint">操作割り当てや車両の詳細設定は、出走後のポーズメニューから変更できます。</p><p class="l-nohint">方向キーで移動、Enterで決定、Escで戻る。ゲームパッドは十字キー、左右で項目の値を変更、Aで決定、Bで戻る。</p></div><div class="l-actions">'+button('settings','戻る','ghost')+'</div>'
+}
 function pending(){
  const label=stage==='canceling'?'読み込みを中止しています':stage==='initialize'?'走行環境を準備しています':stage==='ready'?'準備完了':'選んだコースと車両を読み込んでいます';
  return '<section class="l-loading" aria-labelledby="l-screen-title"><h2 id="l-screen-title" tabindex="-1">'+(error?'読み込みに失敗しました':'出走準備中')+'</h2><p role="status">'+(error?'選択内容はそのままです。再試行するか、条件を変更できます。':label)+'</p><p class="l-nohint">'+html(displays().join(' ／ '))+'</p>'+(error?'':'<div class="l-loadtrack" aria-hidden="true"><i style="width:'+(stage==='ready'?100:stage==='initialize'?78:26)+'%"></i></div>')+'<div class="l-actions">'+(error?button('start','再試行','cta'):'')+button('cancel',error?'選択に戻る':'中止','ghost',!error&&stage!=='fetch'?'disabled':'')+'</div></section>';
@@ -65,9 +78,9 @@ async function start(){
  const token=new AbortController();task=token;stage='fetch';error=false;render('heading');
  const runDraft={...draft};if(course()?.sprint)runDraft.rLaps=1;
  try{
-  const launchResult=await launchSession(runDraft,{launchContext,qualityOverride:draftQuality,signal:token.signal,onStage(next){if(task===token&&!token.signal.aborted){stage=next;render('',true)}}});
+  const launchResult=await launchSession(runDraft,{launchContext,preferenceOverrides:{...draftPreferences},signal:token.signal,onStage(next){if(task===token&&!token.signal.aborted){stage=next;render('',true)}}});
   if(token.signal.aborted){if(task===token){task=null;step=2;render('heading')}return}
-  last={...runDraft};if(!launchResult?.recordsVolatile)saveRecord(launchContext.lastSession,last);draftQuality=undefined;
+  last={...runDraft};if(!launchResult?.recordsVolatile)saveRecord(launchContext.lastSession,last);draftPreferences={};
   document.body.classList.remove('rr-shell','rr-home');task=null;
  }catch(e){
   if(token.signal.aborted){if(task===token){task=null;error=false;step=2;render('heading')}return}
@@ -98,16 +111,25 @@ function command(key){
 root.addEventListener('click',e=>{const el=e.target.closest('[data-launch]');if(el&&!el.disabled)command(el.dataset.launch)});
 root.addEventListener('change',e=>{
  const o=e.target.dataset.option;if(o){draft[o]=['rOpps','rLaps'].includes(o)?+e.target.value:e.target.value;return}
- if(e.target.dataset.setting==='quality'){if(r5v1){draftQuality=e.target.value;return;}const store=readRecord(launchContext.store)||{};store.settings={...store.settings};if(e.target.value)store.settings.quality=e.target.value;else delete store.settings.quality;saveRecord(launchContext.store,store)}
+ const key=e.target.dataset.setting;
+ if(['quality','volume','engineSynth','auto','steerSens'].includes(key)){
+  const v=e.target.value, value=key==='volume'||key==='steerSens'?Number(v):key==='auto'?(v==='true'?true:v==='false'?false:null):v;
+  Object.assign(draftPreferences,launchPreferences({[key]:value}));
+ }
 });
 function controls(key,gamepad=false){
  if(!document.body.classList.contains('rr-shell'))return false;
  if(key==='Escape'){
   if(task||error)command('cancel');else if(showSettings)command('settings');else if(step>0)command('step:'+(step-1));return true;
  }
- const buttons=[...root.querySelectorAll('button:not(:disabled)')].filter(b=>b.offsetParent);
- const curr=buttons.indexOf(document.activeElement);
- if(key==='Enter'&&gamepad){if(buttons[curr])buttons[curr].click();else buttons[0]?.focus();return true}
+ const buttons=[...root.querySelectorAll('button:not(:disabled),select:not(:disabled)')].filter(b=>b.offsetParent);
+ const curr=buttons.indexOf(document.activeElement),active=buttons[curr];
+ if(gamepad&&active?.matches('select')&&(key==='ArrowLeft'||key==='ArrowRight')){
+  const next=Math.max(0,Math.min(active.options.length-1,active.selectedIndex+(key==='ArrowRight'?1:-1)));
+  if(next!==active.selectedIndex){active.selectedIndex=next;active.dispatchEvent(new Event('change',{bubbles:true}));}
+  return true;
+ }
+ if(key==='Enter'&&gamepad){if(active?.matches('button'))active.click();else if(!active)buttons[0]?.focus();return true}
  if(!key.startsWith('Arrow'))return false;
  const selected=buttons[curr];
  if(selected){

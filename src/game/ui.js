@@ -85,7 +85,9 @@ export function createUI(ctx) {
     const b = ev.target.closest('.segc button'); if (!b) return;
     const key = b.parentElement.dataset.key; let v = b.dataset.v; if (/^\d+$/.test(v)) v = +v;
     settings[key] = v; ctx.applySettings();
-    for (const x of b.parentElement.children) x.classList.toggle('on', x === b);
+    for (const x of b.parentElement.children) {
+      x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b));
+    }
   });
   $('btnRaceGo').onclick = () => ctx.startRace();
   $('btnRaceAgain').onclick = () => ctx.startRace();
@@ -310,7 +312,17 @@ export function createUI(ctx) {
 
   // ---------- settings ----------
   let setTab = 'ctl';
-  const seg = (key, opts, onChange) => `<div class="segc" data-key="${key}">${opts.map(([v, l]) => `<button data-v="${v}" class="${String(key === 'rumble' ? rumbleLevel(settings[key]) : settings[key]) === String(v) ? 'on' : ''}">${l}</button>`).join('')}</div>`;
+  function effectiveSetting(key) {
+    if (key === 'quality') return ctx.effectiveQuality ?? settings.quality;
+    if (key === 'rumble') return rumbleLevel(settings[key]);
+    if (key === 'tele') return settings[key] !== false;
+    if (key === 'line' || key === 'wheelMode' || key === 'tilt') return !!settings[key];
+    return settings[key];
+  }
+  const seg = (key, opts) => `<div class="segc" data-key="${key}">${opts.map(([v, l]) => {
+    const selected = String(effectiveSetting(key)) === String(v);
+    return `<button data-v="${v}" class="${selected ? 'on' : ''}" aria-pressed="${selected}">${l}</button>`;
+  }).join('')}</div>`;
   const rng = (key, min, max, step, def, unit) => {
     const v = settings[key] ?? def;
     return `<span class="rngw"><input type="range" data-rk="${key}" min="${min}" max="${max}" step="${step}" value="${v}"><output class="n" data-ro="${key}">${(+v).toFixed(step < 0.1 ? 2 : step < 1 ? 1 : 0)}${unit}</output></span>`;
@@ -455,9 +467,17 @@ export function createUI(ctx) {
     ctx.applySettings();
     if (key === 'line') ctx.buildLineMesh();
     if (key === 'post') ctx.setupPost();
-    if (key === 'quality') { location.reload(); return; }
+    if (key === 'quality') {
+      // An explicit choice replaces a one-launch URL override without dropping other flags.
+      const url = new URL(location.href);
+      if (url.searchParams.has('q')) { url.searchParams.delete('q'); location.replace(url.href); }
+      else location.reload();
+      return;
+    }
     if (key === 'style' || key === 'wheelMode' || key === 'engineSynth') { renderSettings(); return; }
-    for (const s of b.parentElement.children) s.classList.toggle('on', s === b);
+    for (const s of b.parentElement.children) {
+      s.classList.toggle('on', s === b); s.setAttribute('aria-pressed', String(s === b));
+    }
   });
 
   // ---------- pause ----------
