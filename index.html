@@ -321,6 +321,8 @@ body.touch .keys { display: none; }
 #replayBar { display: none; position: fixed; left: 50%; bottom: calc(18px + var(--sb)); transform: translateX(-50%); z-index: 8; gap: 14px; align-items: center; padding: 8px 18px; background: var(--glass-2); clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 100%, 0 100%); font: 600 17px var(--num); }
 #replayBar .rec { color: var(--red); font-family: var(--jp); font-weight: 700; animation: blink 1s steps(2) infinite; }
 body.replay #replayBar { display: flex; }
+/* The live-only Pause control must not receive taps through the faded HUD. */
+body.replay #hbPause { visibility: hidden; }
 @keyframes blink { 50% { opacity: .2; } }
 /* mobile / short screens */
 @media (max-height: 520px), (max-width: 760px) {

@@ -385,6 +385,7 @@ export function createUI(ctx) {
       ],
       snd: [
         ['音量', '', `<input type="range" id="optVol" min="0" max="1" step="0.05" value="${settings.volume}">`],
+        ['エンジン音の方式', '自動は走行開始時に端末・車種で通常／軽量を選択。現在：' + ({mech:'通常', lite:'軽量', classic:'従来版'}[ctx.engineAudioMode?.()] ?? '未選択'), seg('engineSynth', [['auto', '自動'], ['mech', '通常'], ['lite', '軽量'], ['classic', '従来版']])],
         ['排気の響き', 'マフラーと周囲の響き（インパルス応答）。走行中に切り替えて聴き比べられます', seg('exhaustIR', [['A', 'A'], ['B', 'B'], ['C', 'C'], ['D', 'D'], ['E', 'E']])],
       ],
     };
@@ -427,7 +428,7 @@ export function createUI(ctx) {
     if (key === 'line') ctx.buildLineMesh();
     if (key === 'post') ctx.setupPost();
     if (key === 'quality') { location.reload(); return; }
-    if (key === 'style' || key === 'wheelMode') { renderSettings(); return; }
+    if (key === 'style' || key === 'wheelMode' || key === 'engineSynth') { renderSettings(); return; }
     for (const s of b.parentElement.children) s.classList.toggle('on', s === b);
   });
 

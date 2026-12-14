@@ -3,6 +3,13 @@ import { World, DT } from '../sim/world.js';
 import { Controls } from './input.js';
 import { setTractionMode } from '../sim/control/traction-mode.js';
 import { CarAudio } from './audio.js';
+import { resolveEngineAudioMode } from './enginesound/rate.js';
+import { barrierCameraPan } from './enginesound/barrier-camera.js';
+import { exteriorSourceGains, hasExteriorSources } from './enginesound/exterior.js';
+import { recordedSourceDelay } from './enginesound/tv-propagation.js';
+import { checkReplayBoost, recordedReplayBoost, readReplayBoost, replayBoostAt, checkReplayCuts, recordedReplayCuts, readReplayCuts, writeReplayStore, audioPeakTorque, engineAudioLoad, checkReplayLoad, recordedReplayLoad, readReplayLoad, replayLoadAt } from './enginesound/replay-source.js';
+import { captureCutTransition, captureReplayCutStep, engineCutFlags, engineAudioCut } from './enginesound/replay-cut.js';
+import { startReplayShaft, captureReplayShaftEdge, sampleReplayShaft, recordedReplayShaft, readReplayShaft, writeReplayShaft, checkReplayShaft, replayShaftAt } from './enginesound/replay-shaft.js';
 import { buildWorld, buildSkyAndLights, grassTime } from './scene.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -28,6 +35,9 @@ import { positionSun } from './camera/sun.js';
 import { updateAttractCamera } from './camera/attract.js';
 
 import { STORE, modelFor } from './launch-data.js';
+const inletRxP = new THREE.Vector3(), tailRxP = new THREE.Vector3();
+const listenerLocal = new THREE.Vector3(), receiverInvQ = new THREE.Quaternion();
+const audioHeading = new THREE.Vector3();
 
 export async function mountGame({ draft, layout: LAY, terrain, catalog, signal, onExit, registerCleanup, audioContext }) {
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
@@ -43,9 +53,13 @@ const b64 = {
   dec(str) { const s = atob(str); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); },
 };
 function loadStore() { try { return JSON.parse(localStorage.getItem(STORE)) || {}; } catch { return {}; } }
-function saveStore(o) { try { localStorage.setItem(STORE, JSON.stringify(o)); } catch (e) { console.warn(e); } }
+function saveStore(o, optionalBoostRecord) {
+  try {
+    writeReplayStore(localStorage, STORE, o, optionalBoostRecord);
+  } catch (e) { console.warn(e); }
+}
 const store = loadStore();
-const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, quality: qLevel, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, exhaustIR: 'D', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, draft.race, { course: draft.course, car: draft.car });
+const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, quality: qLevel, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, exhaustIR: 'D', engineSynth: 'auto', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, draft.race, { course: draft.course, car: draft.car });
 
 // ---------- renderer ----------
 const renderer = new THREE.WebGLRenderer({ antialias: quality.level !== 'high', powerPreference: 'high-performance' });
@@ -253,6 +267,12 @@ if (!settings.style) settings.style = Object.keys(STYLES).find((k) => Object.ent
 // R2: real off-track physics on every course; timing strictness remains course-specific.
 const strictTiming = () => LAY.theme !== 'highway' && LAY.theme !== 'touge';
 const tyreStart = () => (car.spec && car.spec.slick ? 85 : 45);
+let engineAudioChoice;
+const requestedEngineAudio = () => resolveEngineAudioMode(settings.engineSynth, car.spec?.sound, isTouch, navigator.hardwareConcurrency);
+function prepareEngineAudio() {
+  engineAudioChoice = settings.engineSynth;
+  audio.setSynth(requestedEngineAudio());
+}
 function applySettings() {
   if (STYLES[settings.style]) Object.assign(settings, STYLES[settings.style]);
   settings.steerAssist = settings.assistLevel !== 'off';
@@ -261,6 +281,9 @@ function applySettings() {
   car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
   setOffTrack('real'); world.timing.strict = strictTiming();
   audio.setVolume(settings.volume); audio.setIR(settings.exhaustIR || 'D');
+  // Automatic mode is latched while driving. Only an explicit menu choice
+  // can change it mid-session; graphics/camera updates cannot restart audio.
+  if (settings.engineSynth !== engineAudioChoice) prepareEngineAudio();
   if (launchReady) { store.settings = settings; saveStore(store); }
 }
 let launchReady = false;
@@ -275,13 +298,17 @@ let history = store.history || [];
 const coursePrefix = () => (settings.course && settings.course !== 'kirishima' ? settings.course + ':' : '');
 const curCode = () => coursePrefix() + layoutCode(settings.engine, settings.drive, settings.motor, settings.car);
 function loadBest() {
-  bestGhost = null; bestReplayX = null; world.timing.best = null;
+  bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; bestReplayShaft = null; world.timing.best = null;
   const b = store.bests[curCode()];
   if (!b) return;
   try {
     world.timing.best = { time: b.time, sectors: b.sectors, trace: b64.dec(b.trace) };
     bestGhost = b64.dec(b.ghost);
     bestReplayX = b.xr ? b64.dec(b.xr) : null;
+    if (car.spec.turbo) bestReplayBoost = readReplayBoost(b.xb1, curCode(), bestGhost, bestReplayX, b64.dec);
+    bestReplayCut = readReplayCuts(b.xc1, curCode(), bestGhost, bestReplayX, GHOST_HZ, b64.dec);
+    bestReplayLoad = readReplayLoad(b.xl1, curCode(), bestGhost, bestReplayX, b64.dec);
+    bestReplayShaft = readReplayShaft(b.xs1, curCode(), bestGhost, bestReplayX, GHOST_HZ, car.spec.gears.length);
   } catch (e) { console.warn('bad save', e); }
 }
 store.setups = store.setups || {};
@@ -312,7 +339,10 @@ function medalFor(t) { for (const [name, mt] of medalSet) if (t <= mt) return na
 function applyLayout() {
   if (raceMode) clearRace();
   if (!CARS[settings.car]) settings.car = DEFAULT_CAR;
+  const previousSound = car.spec?.sound;
   car.setSpec(buildSpec(settings.engine, settings.drive, store.setups[curCode()] || null, settings.motor, settings.car));
+  // Garage can change the engine while paused; resolve before resuming.
+  if (car.spec?.sound !== previousSound) prepareEngineAudio();
   car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
   buildViews();
   loadBest();
@@ -325,8 +355,8 @@ function applyLayout() {
 
 // ---------- ghost recording ----------
 const GHOST_HZ = 30;
-let rec = [], recX = [];
-let lastReplay = null, bestReplayX = null, replay = null;
+let rec = [], recX = [], recBoost = [], recCut = [], recLoad = [], recShaft = null;
+let lastReplay = null, bestReplayX = null, bestReplayBoost = null, bestReplayCut = null, bestReplayLoad = null, bestReplayShaft = null, replay = null;
 let recNext = 0;
 function ghostSample(t) {
   if (!bestGhost) return null;
@@ -365,12 +395,12 @@ function clearRace() {
   for (const e of raceMode.race.entrants) if (e.view) { scene.remove(e.view.root); if (e.view.blobRoot) scene.remove(e.view.blobRoot); e.view.dispose(); }
   world.clearOpps(); world.race = null; raceMode = null;
   document.body.classList.remove('racing');
-  hud.raceClear(); audio.oppsOff();
+  hud.raceClear(); audio.oppsOff(true);
   car.noReverse = false;
 }
 function startRace() {
   if (CITY) return;
-  audio.start();
+  prepareEngineAudio(); audio.start();
   clearRace();
   const lvl = AI_LEVELS[settings.rLevel] || AI_LEVELS.normal;
   const n = Math.max(1, Math.min(7, settings.rOpps | 0 || 5)), laps = track.sprint ? 1 : Math.max(1, settings.rLaps | 0 || 3);
@@ -407,7 +437,7 @@ function startRace() {
   world.race = race;
   raceMode = { race, level: lvl.name, laps, finished: false, resT: 0 };
   world.timing.reset();
-  skids.clear(); rec = []; recX = []; recNext = 0; hud.resetSectors(); camState.init = false;
+  skids.clear(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = null; recNext = 0; hud.resetSectors(); camState.init = false;
   ghostView.root.visible = false;
   document.body.classList.add('racing');
   started = true; ui.close(); paused = false;
@@ -431,12 +461,14 @@ function raceResult() {
   return { rows, playerPos: R.entrants.find((e) => e.player).finish != null ? me + 1 : 0, course: LAY.jp, laps: R.laps, level: raceMode.level };
 }
 let sprintBackT = 0;
-function resetRun() { skids.clear(); rec = []; recX = []; recNext = 0; hud.resetSectors(); camState.init = false; }
+function resetRun() { skids.clear(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = null; recNext = 0; hud.resetSectors(); camState.init = false; }
 function restart() {
   if (raceMode) clearRace();
   if (CITY) { respawnHome(); skids.clear(); camState.init = false; return; }
+  const beforeRpm = car.rpm;
   world.respawn(track.layout.spawnS);
-  skids.clear(); rec = []; recX = []; recNext = 0; hud.resetSectors();
+  audio.livePitRestart(beforeRpm, car.rpm);
+  skids.clear(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = null; recNext = 0; hud.resetSectors();
   camState.init = false;
   hud.message('アウトラップ ― スタートラインを越えると計測開始', '', 3);
 }
@@ -458,7 +490,8 @@ function onEvent(e) {
   }
   if (e.type === 'start') {
     hud.resetSectors();
-    rec = []; recX = []; recNext = 0;
+    rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = !raceMode ? startReplayShaft(car) : null; recNext = 0;
+    captureCutTransition(recCut, 0, engineAudioCut(car));
     if (tm.lapCount === 1) hud.message('計測開始', '', 1.2);
   } else if (e.type === 'sector') {
     hud.sector(e.k, e.time, tm.best, (store.splits || {})[curCode()]);
@@ -468,6 +501,10 @@ function onEvent(e) {
     const lap = e.lap;
     if (e.sprint) sprintBackT = 5;
     lastReplay = { g: new Float32Array(rec), x: new Float32Array(recX), time: lap.time };
+    if (car.spec.turbo) lastReplay.boost = recordedReplayBoost(recBoost, curCode(), lastReplay.g, lastReplay.x);
+    lastReplay.cut = recordedReplayCuts(recCut, curCode(), lastReplay.g, lastReplay.x, GHOST_HZ);
+    lastReplay.load = recordedReplayLoad(recLoad, curCode(), lastReplay.g, lastReplay.x);
+    lastReplay.shaft = recordedReplayShaft(recShaft, curCode(), lastReplay.g, lastReplay.x, GHOST_HZ, car.spec.gears.length);
     hud.sector(2, lap.time, lap.prevBest, (store.splits || {})[curCode()]);
     if (!lap.invalid) {
       // all-time best split per sector (purple)
@@ -487,8 +524,17 @@ function onEvent(e) {
     if (prev) hud.message('自己ベスト更新', 'best', 2.5);
     bestGhost = new Float32Array(rec);
     bestReplayX = new Float32Array(recX);
-    store.bests[curCode()] = { time: lap.time, sectors: lap.sectors, trace: b64.enc(lap.trace), ghost: b64.enc(bestGhost), xr: b64.enc(bestReplayX) };
-    saveStore(store);
+    const key = curCode();
+    bestReplayBoost = car.spec.turbo ? recordedReplayBoost(recBoost, key, bestGhost, bestReplayX) : null;
+    bestReplayCut = recordedReplayCuts(recCut, key, bestGhost, bestReplayX, GHOST_HZ);
+    bestReplayLoad = recordedReplayLoad(recLoad, key, bestGhost, bestReplayX);
+    bestReplayShaft = recordedReplayShaft(recShaft, key, bestGhost, bestReplayX, GHOST_HZ, car.spec.gears.length);
+    const saved = store.bests[key] = { time: lap.time, sectors: lap.sectors, trace: b64.enc(lap.trace), ghost: b64.enc(bestGhost), xr: b64.enc(bestReplayX) };
+    if (bestReplayBoost) saved.xb1 = { key, data: b64.enc(bestReplayBoost.samples), savedAt: Date.now() };
+    if (bestReplayCut) saved.xc1 = { key, data: b64.enc(bestReplayCut.events), savedAt: Date.now() };
+    if (bestReplayLoad) saved.xl1 = { key, data: b64.enc(bestReplayLoad.samples), savedAt: Date.now() };
+    if (bestReplayShaft) saved.xs1 = { key, data: writeReplayShaft(bestReplayShaft) };
+    saveStore(store, saved);
   } else if (e.type === 'invalid') {
     hud.message('トラックリミット違反 ― このラップは無効', 'bad', 2.5);
   }
@@ -511,24 +557,42 @@ const tvCams = CITY ? [] : (() => {
 const RCAM = ['TV', 'CHASE', 'ONBOARD'];
 const RCAM_JP = ['TVカメラ', '追従', '車載'];
 function startReplay(kind) {
-  const src = kind === 'best' ? (bestGhost ? { g: bestGhost, x: bestReplayX, time: world.timing.best.time } : null) : lastReplay;
+  const src = kind === 'best' ? (bestGhost ? { g: bestGhost, x: bestReplayX, boost: bestReplayBoost, cut: bestReplayCut, load: bestReplayLoad, shaft: bestReplayShaft, time: world.timing.best.time } : null) : lastReplay;
   if (!src || src.g.length < 16) { hud.message('リプレイできるラップがありません', 'bad', 1.5); return; }
-  replay = { ...src, t: 0, mode: 0, cam: -1, spin: 0, prevP: null, kind };
+  const boost = car.spec.turbo ? checkReplayBoost(src.boost, curCode(), src.g, src.x) : null;
+  const cut = checkReplayCuts(src.cut, curCode(), src.g, src.x, GHOST_HZ);
+  const load = checkReplayLoad(src.load, curCode(), src.g, src.x);
+  const shaft = checkReplayShaft(src.shaft, curCode(), src.g, src.x);
+  audio.resetCoastSource();
+  replay = { ...src, boost, load, shaft, cutPlayback: cut ? {events:cut.events,time:0,loop:0} : null, t: 0, mode: 0, cam: -1, spin: 0, prevP: null, resetAudio: true, firstCutFrame:!!cut, kind };
   ui.close(); paused = false;
   document.body.classList.remove('driving'); document.body.classList.add('replay');
   ghostView.root.visible = false;
   skids.clear();
 }
 function stopReplay() {
+  audio.stopReplayCut();
+  audio.resetCoastSource();
   replay = null; document.body.classList.remove('replay'); camState.init = false;
   respawnHome(); ui.show('pause');
 }
+const rpShaftFrame = { shaft: 0, gear: 0 };
 const rpProxy = { rpm: 1000, throttleEff: 0, engineT: 0, limiterCut: false, speed: 0, wheels: [] };
 function replayFrame(dt) {
   if (camera.view && camera.view.enabled) camera.clearViewOffset();
-  const r = replay; r.t += dt;
+  const r = replay;
+  // Start a cut-bearing replay at sample zero, not one picture frame later.
+  // This initializes the existing audio source and its clock together.
+  if (r.firstCutFrame) { dt = 0; r.firstCutFrame = false; }
+  r.t += dt;
   const n = r.g.length / 8;
-  if (r.t * GHOST_HZ >= n - 1) { r.t = 0; r.cam = -1; }
+  const wrapped = r.t * GHOST_HZ >= n - 1;
+  if (wrapped) {
+    r.t = 0; r.cam = -1;
+    if (r.cutPlayback) r.cutPlayback.loop++;
+    audio.resetCoastSource();
+  }
+  const oldCamera = r.cam;
   const f = r.t * GHOST_HZ, i = Math.floor(f), k = f - i, a = i * 8, b = (i + 1) * 8;
   const G = r.g, L = (o) => G[a + o] + (G[b + o] - G[a + o]) * k;
   const p = [L(0), L(1), L(2)];
@@ -540,7 +604,10 @@ function replayFrame(dt) {
   r.spin += speed / car.spec.wheelRadius * dt;
   carView.updateReplay(p, [qa.x, qa.y, qa.z, qa.w], L(7), r.spin, X ? LX(3) : 0);
   // audio
-  rpProxy.rpm = X ? LX(0) : 3000 + speed * 60; rpProxy.throttleEff = X ? LX(1) : 0.5; rpProxy.engineT = rpProxy.throttleEff * (audio.peakT || 400); rpProxy.speed = speed; rpProxy.boost = car.spec.turbo ? rpProxy.throttleEff : 0;
+  rpProxy.rpm = X ? LX(0) : 3000 + speed * 60; rpProxy.throttleEff = X ? LX(1) : 0.5; rpProxy.engineT = rpProxy.throttleEff * (audio.peakT || 400); rpProxy.speed = speed; rpProxy.boost = replayBoostAt(r.boost, i, k, car.spec.turbo, rpProxy.throttleEff);
+  rpProxy.replayLoad = replayLoadAt(r.load, i, k);
+  rpProxy.cutPlayback = r.cutPlayback;
+  if (r.cutPlayback) r.cutPlayback.time = r.t;
   // camera
   const P = new THREE.Vector3(...p);
   const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(qa);
@@ -579,9 +646,15 @@ function replayFrame(dt) {
       dop = 343 / (343 - vr);
     }
     r.dop = (r.dop || 1) + (dop - (r.dop || 1)) * Math.min(1, dt * 8);
-    audio.listen = { dist, doppler: r.dop };
+    const delay = r.mode === 0 && audio.mech
+      ? recordedSourceDelay(r.g,GHOST_HZ,r.t,camera.position) : null;
+    const tv = delay == null ? null : {delay, replayTime:r.t, cut:r.cam!==oldCamera, reset:wrapped || r.resetAudio};
+    audio.listen = { dist, doppler: r.dop, tv };
     audio.ext = r.mode === 2 ? 0.25 : 1;
+    // This layer goes straight to master, outside the TV distance/delay path.
+    rpProxy.replayShaft = replayShaftAt(r.shaft, r.t, GHOST_HZ, r.mode !== 0, rpShaftFrame);
     rpProxy.spec = car.spec; audio.update(rpProxy, false);
+    if (tv) r.resetAudio = false;
   }
   const rt = document.getElementById('rpTime');
   rt.textContent = `${r.kind === 'best' ? 'ベストラップ' : '直前のラップ'}  ${fmtTime(r.t)} / ${fmtTime(r.time)}  ${RCAM_JP[r.mode]}`;
@@ -596,7 +669,7 @@ const coursePreview = (id) => {
 };
 function startDriving(fromGarage) {
   if (raceMode) { clearRace(); fromGarage = true; }
-  audio.start();
+  prepareEngineAudio(); audio.start();
   if (!started || fromGarage) { started = true; restart(); }
   ui.close();
 }
@@ -607,12 +680,13 @@ const currentDraft = (course = settings.course) => ({
 const ui = createUI({
   settings, store, fmtTime, ENGINE_POS, DRIVE, SETUP_FIELDS, engines: ENGINE_LIB, cars: { CARS, CAR_ORDER }, isTouch, controls, car, world,
   saveStore: () => saveStore(store), applySettings, applyLayout, setupPost, buildLineMesh,
+  engineAudioMode: () => audio.sim && !audio.mech ? 'classic' : audio.synth,
   curCode, codeOf: (e, d, m = settings.motor, c = settings.car) => layoutCode(e, d, m, c), medalSet: () => medalSet, history: () => history,
   isStarted: () => started, startDriving,
   quick: () => { if (CITY) return restart(); world.quickStart(); resetRun(); },
   restart: () => { restart(); },
   startReplay, stopReplay, cycleReplayCam: () => { if (replay) { replay.mode = (replay.mode + 1) % RCAM.length; replay.cam = -1; } },
-  deleteRecords: () => { delete store.bests[curCode()]; if (store.splits) delete store.splits[curCode()]; history = history.filter((h) => (h.code || 'FR') !== curCode()); store.history = history; saveStore(store); bestGhost = null; bestReplayX = null; world.timing.best = null; },
+  deleteRecords: () => { delete store.bests[curCode()]; if (store.splits) delete store.splits[curCode()]; history = history.filter((h) => (h.code || 'FR') !== curCode()); store.history = history; saveStore(store); bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; bestReplayShaft = null; world.timing.best = null; },
   toTitle: () => onExit({ draft: currentDraft() }),
   startRace, quitRace: () => quitRace(), isRacing: () => !!raceMode, raceResult,
   course: () => ({ id: settings.course, name: LAY.name, jp: LAY.jp, length: track.raceLength, tag: catalog.find((c) => c.id === LAY.id)?.tag || '' }),
@@ -647,13 +721,16 @@ function frame(now) {
   let dt = Math.min(0.1, (now - last) / 1000); last = now;
   controls.poll();
   if (replay) {
-    for (const a of controls.take()) { if (a === 'pause') stopReplay(); if (a === 'camera') { replay.mode = (replay.mode + 1) % RCAM.length; replay.cam = -1; } }
+    for (const a of controls.take()) {
+      if (a === 'pause') { stopReplay(); break; }
+      if (a === 'camera') { replay.mode = (replay.mode + 1) % RCAM.length; replay.cam = -1; }
+    }
   }
   for (const a of replay ? [] : controls.take()) {
     if (a === 'pause') { if (!ui.isOpen() && started) { ui.show('pause'); continue; } }
     if (paused) continue;
-    if (a === 'shiftUp') { if (car.auto) { settings.auto = false; applySettings(); hud.message('マニュアル変速', '', 1); } car.shift(1); audio.shiftClick(); }
-    if (a === 'shiftDown') { if (car.auto) { settings.auto = false; applySettings(); hud.message('マニュアル変速', '', 1); } car.shift(-1); audio.shiftClick(); }
+    if (a === 'shiftUp') { if (car.auto) { settings.auto = false; applySettings(); hud.message('マニュアル変速', '', 1); } car.shift(1); }
+    if (a === 'shiftDown') { if (car.auto) { settings.auto = false; applySettings(); hud.message('マニュアル変速', '', 1); } car.shift(-1); }
     if (a === 'camera') { settings.camera = (settings.camera + 1) % camModes.length; applySettings(); hud.message(CAM_JP[settings.camera] + 'カメラ', '', 0.8); }
     if (a === 'reset' && CITY) { const sp = ground.findRoad(car.pos.x, car.pos.z, 80); if (sp) { ground.spawn = sp; world.respawn(0); } skids.last = [null, null, null, null]; camState.init = false; hud.message('道路に復帰', '', 1.2); continue; }
     if (a === 'reset') { world.recover(); skids.last = [null, null, null, null]; camState.init = false; hud.message('コースに復帰 ― このラップは無効', 'bad', 1.5); }
@@ -688,18 +765,36 @@ function frame(now) {
     if (n > 120) { n = 120; acc %= DT; }
     else acc -= n * DT;
     const gearBefore = car.gear;
+    const manualShiftTarget = !car.auto && car.shiftTimer > 0 ? car.shiftTarget : gearBefore;
+    const manualShiftEpoch = car.controlEpoch;
     for (let i = 0; i < n; i++) {
       controls.apply(car, DT);
+      const tm = world.timing, recordCut = !raceMode && tm.lapActive;
+      const from = tm.lapTime, lapStart = tm.lapStartT, cutEpoch = car.controlEpoch;
+      const beforeCut = recordCut ? engineCutFlags(car) : 0;
+      if (recordCut && recShaft && recShaft.epoch !== cutEpoch) captureReplayShaftEdge(recShaft, from, car);
       world.step();
-      const tm = world.timing;
+      // Capture a completed tick before lap/Best/start events can replace
+      // the current tape. The ordinary per-picture live audio is unchanged.
+      if (recordCut) {
+        const sameLap = tm.lapActive && tm.lapStartT === lapStart;
+        const to = sameLap ? tm.lapTime : world.t - lapStart;
+        captureReplayCutStep(recCut, from, to, beforeCut, engineCutFlags(car), car.controlEpoch === cutEpoch);
+        if (sameLap) captureReplayShaftEdge(recShaft, to, car);
+      }
       if (!raceMode && tm.lapActive && tm.lapTime >= recNext) {
         recNext += 1 / GHOST_HZ;
         rec.push(car.pos.x, car.pos.y, car.pos.z, car.q.x, car.q.y, car.q.z, car.q.w, car.wheels[0].steer);
         recX.push(car.rpm, car.throttleEff, car.speed, car.input.brake);
+        if (car.spec.turbo) recBoost.push(car.boost);
+        recLoad.push(engineAudioLoad(car.engineT,audioPeakTorque(car.spec)));
+        sampleReplayShaft(recShaft, car);
       }
       if (world.events.length) { for (const e of world.events) onEvent(e); world.events.length = 0; }
     }
-    if (car.gear !== gearBefore && car.auto) audio.shiftClick();
+    // A respawn can also pick the requested gear, but is not a shift.
+    if (car.gear !== gearBefore && (car.auto ||
+      (car.controlEpoch === manualShiftEpoch && car.gear === manualShiftTarget))) audio.shiftClick();
     // afterfire: the engine-sound sim decides when the exhaust lights (fuel x pipe heat, per engine) and reports
     // each bang via audio.onPop -> flames. This scripted fallback only runs without the worklet.
     if (!audio.sim) {
@@ -736,20 +831,19 @@ function frame(now) {
     }
   }
   if (!replay) carView.update();
+  const rivalSounds = raceMode && !paused && !replay ? [] : null;
   if (raceMode) {
-    const R = raceMode.race, others = [], snd = [];
+    const R = raceMode.race, others = [];
     for (const e of R.entrants) if (e.view) {
       e.view.update();
       const far = Math.hypot(e.car.pos.x - car.pos.x, e.car.pos.z - car.pos.z) > 70;
       if (e.view.farShadow !== far) { e.view.farShadow = far; e.view.root.traverse((m) => { if (m.isMesh) m.castShadow = !far; }); }
       others.push({ x: e.car.pos.x, z: e.car.pos.z, color: e.color });
-      snd.push({ pos: e.car.pos, rpm: e.car.rpm, thr: e.car.throttleEff, cyl: e.cyl });
+      if (rivalSounds) rivalSounds.push({ id:e.car, epoch:e.car.controlEpoch, pos:e.car.pos, rpm:e.car.rpm, thr:e.car.throttleEff, cyl:e.cyl });
     }
     hud.others = others;
     const me = R.entrants.find((q) => q.player);
     hud.raceUpdate(dt, R, me, (e) => e.car.speed);
-    if (paused) audio.oppsOff();
-    else { audio._oppDt = dt; const f = new THREE.Vector3(); camera.getWorldDirection(f); audio.opps(snd, camera.position, f, { x: -f.z, z: f.x }); }
     if (raceMode && raceMode.finished && !paused) { raceMode.resT -= dt; if (raceMode.resT <= 0) { raceMode.finished = false; ui.show('result'); } }
   }
   // ghost
@@ -763,8 +857,44 @@ function frame(now) {
     if (window.__camOverride) window.__camOverride(camera, car);
     else if (!started) attractCam(dt);
     else updateCamera(dt);
-    audio.ext = onboardCam() ? 0.25 : 1; audio.listen = null;
-    audio.update(car, paused);
+    const wallListener = !CITY && !paused ? audio.env : null;
+    const f = wallListener || (rivalSounds && !paused) ? camera.getWorldDirection(audioHeading) : null;
+    if (rivalSounds && !paused) {
+      audio.opps(rivalSounds,camera.position,{x:-f.z,z:f.x},now/1000,2*settings.camera+Number(lookBack),car.controlEpoch,car.pos);
+    } else if (raceMode) audio.oppsOff();
+    const nearBumper = camModes[settings.camera] === 'BUMPER';
+    audio.ext = onboardCam() ? 0.25 : 1; audio.listen = nearBumper ? { nearBumper } : null;
+    if ((!onboardCam() || nearBumper) && audio.receiver && hasExteriorSources(car.spec)) {
+      const pose = carView.root;
+      listenerLocal.copy(camera.position).sub(pose.position).applyQuaternion(receiverInvQ.copy(pose.quaternion).invert());
+      audio.listen = { nearBumper, exterior: exteriorSourceGains(car.spec, listenerLocal, CAMP.WIDE) };
+    } else if (car.spec.sound === 'I4_TURBO') {
+      // Nominal front snorkel and rear tail outlet points, not measured
+      // chassis mounts. Compute source distances at the current camera.
+      const len = car.spec.dims?.[0] ?? 4.44, h = car.spec.cgHeight;
+      const pose = carView.root;
+      inletRxP.set(0.22, 0.15 - h, 0.43 * len).applyQuaternion(pose.quaternion).add(pose.position);
+      tailRxP.set(0, 0.21 - h, -0.49 * len).applyQuaternion(pose.quaternion).add(pose.position);
+      audio.listen = { inletM: camera.position.distanceTo(inletRxP), tailM: camera.position.distanceTo(tailRxP),
+        nearBumper };
+    } else if (car.spec.sound === 'V8_FLAT_TT') {
+      // The 720S feeds through both rear-quarter inlets. Use an equivalent
+      // equal-power distance for the shared acoustic stem, not a second DSP.
+      // The positions are dimension-relative estimates, not measured mounts.
+      const [len, width] = car.spec.dims, h = car.spec.cgHeight;
+      const pose = carView.root;
+      inletRxP.set(0.42 * width, 0.72 - h, -0.20 * len).applyQuaternion(pose.quaternion).add(pose.position);
+      const left = Math.max(0.5, camera.position.distanceTo(inletRxP));
+      inletRxP.set(-0.42 * width, 0.72 - h, -0.20 * len).applyQuaternion(pose.quaternion).add(pose.position);
+      const right = Math.max(0.5, camera.position.distanceTo(inletRxP));
+      tailRxP.set(0, 0.68 - h, -0.48 * len).applyQuaternion(pose.quaternion).add(pose.position);
+      audio.listen = { inletM: Math.SQRT2 / Math.hypot(1 / left, 1 / right), tailM: camera.position.distanceTo(tailRxP), nearBumper };
+    }
+    if (wallListener) {
+      const i = world.proj.i | 0;
+      (audio.listen ||= {}).barrierPan = barrierCameraPan(wallListener.side, track.lx[i], track.lz[i], f.x, f.z);
+    }
+    audio.update(car, paused, !cityPending, DT);
   }
   updateProbe(false);
   hud.update(dt, world, gp, settings, controls);
