@@ -371,11 +371,12 @@ export function createUI(ctx) {
     if (status === 'pending') return [name, desc, '<button type="button" disabled>接続確認中…</button>'];
     if (status === 'off') return [name, desc + (gyroError ? (' '+({chooser:'機器を選べませんでした。ブラウザーの許可を確認してください。',descriptor:'対応する接続モードを確認できません。',open:'機器を開けません。診断ページを閉じてから再試行してください。',stream:'機器は開けましたが、センサー値が届きませんでした。診断ページを閉じ、パッドを再接続してください。',calibration:'USB の校正データを読めませんでした。'}[gyro.lastFailure()]||'接続できませんでした。')) : '') + (gyroError && gyro.diagnostic() ? ' '+gyro.diagnostic() : ''), wheel ? '' : '<button type="button" data-gyro="connect">接続してオン</button>'];
     const close = ' <button type="button" data-gyro="close">オフ</button>';
+    const restart = ' <button type="button" data-gyro="recenter">最初から調整</button>';
     if (status === 'neutralPrompt' || status === 'rightPrompt') {
       const center = status === 'neutralPrompt';
-      return [name, center ? 'ハンドルのようにコントローラーを立て、正面のまま静止してください。' : 'ハンドルを右に切るようにコントローラーを 20〜60° 回し、静止してから押してください。', '<button type="button" data-gyro="capture">'+(center?'中央を記録':'右を記録')+'</button>'+close];
+      return [name, center ? 'ハンドルのようにコントローラーを立て、正面のまま静止してください。' : 'ハンドルを右に切るようにコントローラーを 20〜60° 回し、静止してから押してください。', '<button type="button" data-gyro="capture">'+(center?'中央を記録':'右を記録')+'</button>'+(center?'':restart)+close];
     }
-    if (status === 'returnCenter') return [name, '中央に戻し、少し静止してください。', close];
+    if (status === 'returnCenter') return [name, 'ジャイロを再開するには、記録した中央に戻して少し静止。戻すまでは通常操作です。', restart+close];
     if (status === 'ready') return [name, gyro.ownsPad(ctx.controls.pads()) ? '準備完了。走行時にスティックかアクセルを一度操作してから使えます。' : 'センサー調整済みですが、操作用パッドを確認できません。別のパッドを外して対象パッドを操作してください。確認できるまでは通常操作です。', '<button type="button" data-gyro="recenter">再調整</button>'+close];
     return [name, desc + ' 中央を合わせてから走行してください。', '<button type="button" data-gyro="recenter">中央合わせ</button> <button type="button" data-gyro="close">オフ</button>'];
   }

@@ -97,7 +97,8 @@ export function switchProjection(core,now=()=>performance.now()){
   let neutral, right, axis, tangent, norm, last;
   let phase='neutralPrompt';
   function reset(){neutral=right=axis=tangent=norm=last=undefined;phase='neutralPrompt';core.reset();}
-  function suspend(){reset();core.suspend();}
+  // Drop the command, not a completed calibration. Re-arm only at a fresh neutral pose.
+  function suspend(){if(!axis){reset();return;}phase='returnCenter';core.reset();}
   function capture(){
     if(!last||now()<last.at||now()-last.at>100||last.n<10||last.at-last.since<120)return false;
     if(phase==='neutralPrompt'){neutral=last.g;norm=last.norm;right=axis=tangent=undefined;last=undefined;phase='rightPrompt';return true;}
@@ -121,8 +122,13 @@ export function switchProjection(core,now=()=>performance.now()){
     const x=dot(s.acc,tangent)/norm,y=dot(s.acc,neutral)/norm,z=dot(s.acc,axis)/norm;
     if(phase==='returnCenter'&&core.status()!=='ready'&&(Math.abs(Math.atan2(x,y))>.08||Math.abs(z)>.28))return;
     core.update({acc:[x,y,z],gyro:[0,0,-dot(s.gyro,axis)],tick:s.tick},t);
+    if(core.status()==='recenter')suspend();
   }
   // Right calibration is positive in sensor coordinates; +X in the car is left.
-  function sample(stick, now){const value=core.sample(stick,now);return value===null||value===0?value:-value;}
+  function sample(stick, now){
+    const value=core.sample(stick,now);
+    if(core.status()==='recenter')suspend();
+    return value===null||value===0?value:-value;
+  }
   return {reset,suspend,capture,update,sample,status:()=>phase==='returnCenter'?(core.status()==='neutral'?'returnCenter':core.status()):phase};
 }
