@@ -78,7 +78,9 @@ with sync_playwright() as p:
     page.keyboard.down("ArrowDown");page.keyboard.down("ArrowLeft")
     page.wait_for_function("""() => {
       const w=window.__game.car.wheels;
-      return w.reduce((f,t)=>f+t.fx,0)<-1200 && Math.max(...w.map(t=>Math.abs(t.fy)))>450;
+      const forces=w.map(t=>Math.hypot(t.Fz,t.fx,t.fy));
+      return w.reduce((f,t)=>f+t.fx,0)<-3500 && Math.max(...w.map(t=>Math.abs(t.fy)))>1450 &&
+            Math.max(...forces)-Math.min(...forces)>1000;
     }""", timeout=20000)
     page.keyboard.press("F8")
     expect(dialog).to_be_visible()

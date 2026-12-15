@@ -140,7 +140,11 @@ export function makeForceViewport(sceneCanvas, chart){
           });
           if(selected!==i)pills(tire.name,'',proj(tire.patch),INK,[7,8]);
         }else {
-          const p=arrow(tire.patch,mul(tire.force,mode==='reaction'?-1:1),scale,ink,tire===strongest?5:3.7,mode==='reaction'?[5,3]:[]);
+          const normal=tire.normal, xy=[-.12,.12], pad=tire.patch;
+          const contact=(f,l)=>proj(add(add(add(pad,normal,.004),tire.forward,f),tire.lateral,l));
+          stroke(contact(-.16,0),contact(.16,0),'#829a98',1.3);
+          stroke(contact(0,xy[0]),contact(0,xy[1]),'#829a98',1.3);
+          const p=arrow(pad,mul(tire.force,mode==='reaction'?-1:1),scale,ink,tire===strongest?5:3.7,mode==='reaction'?[5,3]:[]);
           pills(tire.name+(tire===strongest?' · 最大':''),N(m)+' N',p,ink,[8,-46]);
         }
       }
