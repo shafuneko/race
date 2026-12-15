@@ -1,0 +1,96 @@
+name: Physics inspector browser validation (draft only)
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  browser-smoke:
+    if: >-
+      github.event.pull_request.draft &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
+      github.event.pull_request.head.ref == 'dot/physics-inspector'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          lfs: true
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+      - name: Build the exact draft head
+        shell: bash
+        env:
+          EXPECTED_INSPECTOR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_INSPECTOR_HEAD"
+          git lfs version
+          python3 - <<'PY'
+          from pathlib import Path
+          import os
+          import subprocess
+          required = ["assets/launch-backdrop.jpg", "assets/gt86.json", "src/data/courses/sugo.json"]
+          for name in required:
+              source = Path(name)
+              assert source.is_file() and source.stat().st_size, name
+          output = subprocess.check_output(["git", "ls-files", "-z", "--", "assets", "src/data/courses"])
+          pointers = []
+          for raw in filter(None, output.split(b"\0")):
+              source = Path(os.fsdecode(raw))
+              with source.open("rb") as f:
+                  if f.readline(128).rstrip(b"\r\n") == b"version https://git-lfs.github.com/spec/v1":
+                      pointers.append(str(source))
+          assert not pointers, "Unexpected unmaterialized Git LFS pointers: " + ", ".join(pointers)
+          PY
+          npm ci
+          node test/physics-debug.mjs
+          sh ./build.sh
+          test -s dist/index.html
+      - name: Provision the pinned driver (no browser install)
+        shell: bash
+        run: |
+          set -euo pipefail
+          command -v google-chrome
+          google-chrome --version
+          python3 -m venv "$RUNNER_TEMP/physics-inspector-browser-venv"
+          "$RUNNER_TEMP/physics-inspector-browser-venv/bin/python" -m pip install --disable-pip-version-check 'playwright==1.65.1'
+      - name: Start localhost server and sandboxed Chrome inside one private network
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > "$RUNNER_TEMP/physics-inspector-private-run.sh" <<'SH'
+          #!/usr/bin/env bash
+          set -euo pipefail
+          python="$1"
+          test "$(id -u)" -ne 0
+          test "$(readlink /proc/self/ns/net)" != "$2"
+          ip -j link | "$python" -c 'import json,sys; a=json.load(sys.stdin); assert [i["ifname"] for i in a] == ["lo"], a'
+          "$python" -m http.server 8765 --bind 127.0.0.1 --directory dist > "$HOME/physics-inspector-server.log" 2>&1 &
+          trap 'kill "$!" 2>/dev/null || true' EXIT
+          for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:8765/ -o /dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:8765/ -o /dev/null
+          RR_PHYSICS_DEBUG_OUT="$HOME/screen" "$python" test/physics_debug_browser.py
+          SH
+          provisioned_netns="$(readlink /proc/self/ns/net)"
+          mkdir -m 700 "$RUNNER_TEMP/physics-inspector-browser-home"
+          sudo systemd-run --pipe --wait --collect \
+            --property=PrivateNetwork=yes \
+            --uid="$(id -u)" --gid="$(id -g)" \
+            --working-directory="$GITHUB_WORKSPACE" \
+            --setenv="HOME=$RUNNER_TEMP/physics-inspector-browser-home" \
+            /bin/bash "$RUNNER_TEMP/physics-inspector-private-run.sh" "$RUNNER_TEMP/physics-inspector-browser-venv/bin/python" "$provisioned_netns"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: real-racing-physics-inspector
+          path: ${{ runner.temp }}/physics-inspector-browser-home/screen/*.png
+          if-no-files-found: warn
+          retention-days: 7

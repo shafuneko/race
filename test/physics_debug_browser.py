@@ -1,0 +1,81 @@
+import json
+import os
+from pathlib import Path
+from playwright.sync_api import sync_playwright, expect
+
+def count_pixels(page):
+    return page.locator(".rr-pdbg canvas").evaluate("""canvas => {
+      const c=canvas.getContext('2d'), raw=c.getImageData(0,0,canvas.width,canvas.height).data;
+      let hot=0,blue=0;
+      for(let i=0;i<raw.length;i+=4) {
+        const [r,g,b]=[raw[i],raw[i+1],raw[i+2]];
+        if(r>170 && g>70 && b<170) hot++;
+        if(g>125 && b>170 && b>r*1.2) blue++;
+      }
+      return [hot,blue];
+    }""")
+
+out = Path(os.environ.get("RR_PHYSICS_DEBUG_OUT", "."))
+out.mkdir(parents=True, exist_ok=True)
+with sync_playwright() as p:
+    browser=p.chromium.launch(executable_path="/usr/bin/google-chrome",headless=True,chromium_sandbox=True,args=["--use-gl=angle","--use-angle=swiftshader"])
+    page=browser.new_page(viewport={"width":1280,"height":800},device_scale_factor=1)
+    errors=[]
+    page.on("pageerror",lambda ex: errors.append(str(ex)))
+    page.goto("http://127.0.0.1:8765/?q=low&car=none",wait_until="domcontentloaded")
+    for act in ["mode:timeattack","step:1","course:kirishima","step:2","car:TOY_86","start"]:
+        target=page.locator('[data-act="'+act+'"]:visible:enabled').first
+        if act in ("step:1","step:2") and target.get_attribute("aria-current")=="step": continue
+        target.click(timeout=60000)
+    page.wait_for_function("window.__game && window.__game.world.t>.05", timeout=90000)
+    dialog=page.get_by_role("dialog",name="物理デバッグ（一時停止）")
+    page.keyboard.press("F8")
+    expect(dialog).to_be_visible()
+    expect(dialog.locator("tbody tr")).to_have_count(4)
+    assert all(int(r.replace(',',''))>100 for r in dialog.locator('tbody tr td:nth-child(2)').all_text_contents())
+    t=page.evaluate("window.__game.world.t")
+    page.wait_for_timeout(250)
+    assert page.evaluate("window.__game.world.t")==t, "simulation advanced behind debug screen"
+    assert max(count_pixels(page))>100, count_pixels(page)
+    page.screenshot(path=str(out/"stationary.png"),animations="disabled")
+    page.keyboard.press("Escape")
+    expect(dialog).to_have_count(0) # closed dialogs are excluded by get_by_role
+    page.wait_for_function("(t)=>window.__game.world.t>t",arg=t)
+    page.keyboard.press("Escape")
+    expect(page.locator("#scrPause")).to_be_visible()
+    page.keyboard.press("F8")
+    expect(dialog).to_be_visible()
+    t=page.evaluate("window.__game.world.t")
+    page.get_by_role("button",name="終了 · F8 / Esc").click()
+    expect(page.locator("#scrPause")).to_be_visible()
+    page.wait_for_timeout(150)
+    assert page.evaluate("window.__game.world.t")==t
+    page.locator("#scrPause [data-act=resume]:visible").click()
+    # Seed moving state through the public quick-start key, then brake and steer through normal input.
+    page.keyboard.press("KeyT")
+    page.wait_for_function("window.__game.car.speed>10", timeout=25000)
+    page.keyboard.down("ArrowDown");page.keyboard.down("ArrowLeft")
+    page.wait_for_function("""() => {
+      const w=window.__game.car.wheels;
+      return w.reduce((f,t)=>f+t.fx,0)<-1200 && Math.max(...w.map(t=>Math.abs(t.fy)))>450;
+    }""", timeout=20000)
+    page.keyboard.press("F8")
+    expect(dialog).to_be_visible()
+    page.keyboard.up("ArrowDown");page.keyboard.up("ArrowLeft")
+    rows=dialog.locator("tbody tr").all_text_contents()
+    assert len(rows)==4
+    page.screenshot(path=str(out/"braking-cornering.png"),animations="disabled")
+    dialog.get_by_role("button",name="3方向に分解").click()
+    expect(dialog.get_by_text("実線：路面法線")).to_be_visible()
+    page.screenshot(path=str(out/"components.png"),animations="disabled")
+    dialog.get_by_role("button",name="タイヤ → 路面").click()
+    expect(dialog.get_by_text("破線：タイヤが路面を押す力")).to_be_visible()
+    dialog.get_by_role("button",name="別の角度").click()
+    h,w=count_pixels(page)
+    assert max(h,w)>100, (h,w)
+    page.keyboard.press("F8")
+    expect(dialog).to_have_count(0)
+    page.wait_for_function("window.__game.world.t>"+str(t))
+    assert not errors, errors
+    print("PASS real launcher, F8 in run/pause, world clock freeze/resume, aligned 4-row loads, force modes and rendered force colors",json.dumps(rows,ensure_ascii=False))
+    browser.close()

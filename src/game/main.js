@@ -20,6 +20,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { CarView, setCarTextureQuality, resetCarViews } from './carview.js';
 import { SkidMarks, Smoke, Sparks } from './fx.js';
 import { HUD, fmtTime } from './hud.js';
+import { makePhysicsDebug } from './physics-debug.js';
 import { createUI } from './ui.js';
 import { buildSpec, layoutCode, ENGINE_POS, DRIVE, SETUP_FIELDS } from '../sim/carspec.js';
 import * as ENGINE_LIB from '../sim/engines.js';
@@ -720,6 +721,32 @@ const ui = createUI({
 });
 applyLayout();
 
+let inspector = null;
+const clearInspectInput = () => { controls.keys.clear(); controls.take(); };
+addEventListener('keydown', (e) => {
+  if (inspector?.open) {
+    if (e.code !== 'F8' && e.code !== 'Escape') return; // buttons keep keyboard accessibility
+    e.preventDefault(); e.stopImmediatePropagation();
+    if (!e.repeat) inspector.hide();
+    return;
+  }
+  if (e.code !== 'F8' || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey || e.repeat
+      || !launchReady || !started || replay || cityPending || signal.aborted || controls.capture
+      || e.target?.closest?.('input,select,textarea,[contenteditable]')) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (!inspector) {
+    inspector = makePhysicsDebug({ onClose: () => {
+      clearInspectInput();
+      controls.menuOpen = ui.isOpen();
+      sceneNeedsFrame = true;
+    } });
+    disposers.push(() => inspector.destroy());
+  }
+  clearInspectInput(); controls.menuOpen = true;
+  audio.oppsOff(true); audio.update(car, true);
+  inspector.show(world);
+}, { capture: true, signal });
+
 // ---------- main loop ----------
 let last = performance.now(), acc = 0;
 let popQueue = 0, popTimer = 0, lastThr = 0, rumbleT = 0, lowSec = 0, highSec = 0, needResize = false;
@@ -738,6 +765,9 @@ function applyResolution() {
 }
 function frame(now) {
   frameId = requestAnimationFrame(frame);
+  // The inspector is an opaque, frozen canvas. Never step the world, update camera/FX,
+  // or render the normal (textured) scene while it is open. Do not change the pause menu.
+  if (inspector?.open) { last = now; return; }
   applyResolution();
   let dt = Math.min(0.1, (now - last) / 1000); last = now;
   controls.poll();

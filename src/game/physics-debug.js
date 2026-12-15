@@ -1,0 +1,222 @@
+import { carBox } from '../sim/collide.js';
+import { V3 } from '../sim/dmath.js';
+
+const vec = (v) => Object.freeze([v.x, v.y, v.z]);
+const mag = (a) => Math.hypot(...a);
+const dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+const add = (a, b, k=1) => [a[0]+k*b[0], a[1]+k*b[1], a[2]+k*b[2]];
+const mul = (a, k) => a.map(x => x*k);
+const cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]];
+const unit = (a) => mul(a, 1/(mag(a) || 1));
+const vertical = [0,1,0];
+const wheelNames = ['左前','右前','左後','右後'];
+
+export function capturePhysicsDebug(world) {
+  const {car, track} = world;
+  const total = [0,0,0], center = vec(car.pos);
+  const wheels = car.wheels.map(w => {
+    const normal=vec(w.n), forward=vec(w.fwd), lateral=vec(w.lat);
+    // These are the applied contact.js scalars, *after* surface drag; not normalized grip meters.
+    const loaded = !!w.contact && w.Fz > 0;
+    const fx=loaded?w.fx:0, fy=loaded?w.fy:0, fz=loaded?w.Fz:0;
+    const force = Object.freeze(add(add(mul(normal,fz), forward,fx),lateral,fy));
+    for(let i=0;i<3;i++)total[i]+=force[i];
+    return Object.freeze({name:wheelNames[w.i],loaded,fx,fy,fz,force,normal,forward,lateral,
+      patch:vec(w.cp),hub:vec(w.wc),mount:vec(car.q.rotate(w.hp,new V3()).add(car.pos)),radius:w.R,
+      // The solver uses a point contact; only the drawn cylinder width is illustrative.
+      drawingWidth:.19});
+  });
+  const box=Object.freeze(carBox(car,{})), strips=[];
+  if(track.poseAt && track.hw && Number.isFinite(world.s)) {
+    const lines = [[],[],[],[],[]];
+    for(let ds=-14;ds<=14;ds+=1) {
+      const s=world.s+ds, i=track.poseAt(s).i;
+      if(track.sprint&&(s<0 || s>=track.length || track.isHidden?.(s))) { for(const line of lines)line.push(null); continue; }
+      for(const [n,d] of [0,track.hw[i],-track.hw[i],track.wallL?.[i],-track.wallR?.[i]].entries()) {
+        if(!Number.isFinite(d)||Math.abs(d)>14){lines[n].push(null);continue;}
+        lines[n].push(vec(track.poseAt(s,d)));
+      }
+    }
+    for(let i=0;i<lines.length;i++)strips.push(Object.freeze({points:Object.freeze(lines[i]),center:i===0,barrier:i>2}));
+  }
+  return Object.freeze({t:world.t, speed:car.speed, center, box, wheels:Object.freeze(wheels),
+    sum:Object.freeze(total), chassis:vec(car.force), strips:Object.freeze(strips), model:car.previewTire==='r5'?'R5':'MF'});
+}
+
+export function forceHue(n) {
+  // Absolute force scale: cyan at 0 N, yellow at 4 kN, red at 8 kN and above.
+  const q=Math.min(1,Math.max(0,n/8000));
+  return q<=.5 ? 188-(188-48)*q*2 : 48-(48-4)*(q-.5)*2;
+}
+const color = (n) => `hsl(${forceHue(n)}, 96%, 66%)`;
+const N = (n) => `${Math.round(n).toLocaleString('ja-JP')} N`;
+
+function draw(c, snap, w, h, mode, view) {
+  const {box,center}=snap, f=[box.fx,0,box.fz], l=[box.lx,0,box.lz];
+  const eye=unit(add(add(mul(f,view ? .15 : -.90),l,view ? 0 : -.84),vertical,view?1:.78));
+  const right=unit(cross(vertical,eye)), up=unit(cross(eye,right));
+  const cx=w*(w<850?.5:.46), cy=h*(w<850?.40:.54), scale=Math.min(w/(w<850?8.3:12.2),h/(w<850?8:8.7));
+  const proj=(v)=>{
+    const p=add(v,center,-1);
+    return [cx+scale*dot(p,right),cy-scale*dot(p,up)];
+  };
+  function line(a,b,ink,width=1,dash=[]) {
+    const p=proj(a), q=proj(b);
+    c.beginPath(); c.setLineDash(dash); c.strokeStyle=ink; c.lineWidth=width;
+    c.moveTo(...p); c.lineTo(...q); c.stroke(); c.setLineDash([]);
+  }
+  function path(v,ink,width=1,dash=[]) {
+    for(let i=1;i<v.length;i++)if(v[i-1]&&v[i])line(v[i-1],v[i],ink,width,dash);
+  }
+  function dotMark(p,ink,r=3) {
+    c.beginPath();c.fillStyle=ink;c.arc(...proj(p),r,0,2*Math.PI);c.fill();
+  }
+  function badge(text, x,y,ink) {
+    c.font="700 12px ui-monospace, monospace";c.textBaseline='middle';
+    const tw=c.measureText(text).width;
+    if(x+tw+14>w)x=w-tw-14;
+    x=Math.max(5,x); y=Math.max(14,Math.min(h-14,y));
+    c.fillStyle='#081827';c.fillRect(x-5,y-9,tw+10,18);
+    c.fillStyle=ink;c.fillText(text,x,y);
+  }
+  function arrow(base,v,newtonsPerMeter,ink,width,label='',offset=0,dash=[]) {
+    const m=mag(v);
+    if(m<1)return;
+    const tip=add(base,v,1/newtonsPerMeter), a=proj(base), b=proj(tip);
+    const dx=b[0]-a[0],dy=b[1]-a[1],p=Math.hypot(dx,dy);
+    if(p<3){dotMark(base,ink,3);return;}
+    const ux=dx/p,uy=dy/p,head=Math.max(4,Math.min(11,p*.37));
+    if(width>=3)line(base,tip,'#081522',width+3);
+    line(base,tip,ink,width,dash);
+    c.beginPath();c.fillStyle=ink;c.moveTo(...b);
+    c.lineTo(b[0]-head*ux+head*.48*uy,b[1]-head*uy-head*.48*ux);
+    c.lineTo(b[0]-head*ux-head*.48*uy,b[1]-head*uy+head*.48*ux);c.closePath();c.fill();
+    if(label)badge(label,b[0]+9,b[1]+offset,ink);
+  }
+  c.fillStyle='#08121f';c.fillRect(0,0,w,h);
+  const g=c.createRadialGradient(cx,cy,10,cx,cy,Math.max(w,h)*.72);
+  g.addColorStop(0,'#142c43');g.addColorStop(1,'#08121f');c.fillStyle=g;c.fillRect(0,0,w,h);
+  for(const strip of snap.strips)path(strip.points,strip.barrier?'#885560':strip.center?'#446078':'#527b95',1,strip.center?[4,8]:[]);
+  // Outline is actual projected car-v-car collision box. No rendered car meshes or textures.
+  const base=[box.cx,center[1],box.cz];
+  const corners=[[1,1],[1,-1],[-1,-1],[-1,1],[1,1]].map(([x,z])=>add(add(base,l,x*box.hx),f,z*box.hz));
+  path(corners,'#86a8c8',1.5,[6,4]);
+  line(add(base,f,-box.hz),add(base,f,box.hz),'#5b7692',1,[3,6]);
+  for(const a of [1,-1])line(add(add(base,f,a*box.hz*.57),l,-box.hx),add(add(base,f,a*box.hz*.57),l,box.hx),'#507190',1,[3,6]);
+  arrow(add(base,f,box.hz*.70),mul(f,1.1),1,'#d3e4ef',1,'前');
+  for(const tire of [...snap.wheels].sort((a,b)=>dot(add(a.hub,center,-1),eye)-dot(add(b.hub,center,-1),eye))) {
+    const {hub, patch, normal, forward, lateral, radius, drawingWidth}=tire;
+    const rings=[-1,1].map(side=>Array.from({length:21},(_,i)=>{
+      const a=i*Math.PI/10;return add(add(add(hub,lateral,side*drawingWidth*.5),normal,radius*Math.cos(a)),forward,radius*Math.sin(a));
+    }));
+    for(const ring of rings)path(ring,'#9db8cc',1);
+    for(let i=0;i<20;i+=5)line(rings[0][i],rings[1][i],'#748da9');
+    line(tire.mount,hub,'#719dbb',1,[3,3]);
+    line(hub,patch,'#719dbb',1,[2,5]);dotMark(hub,'#bad8e8',2.4);
+    dotMark(patch,tire.loaded?'#e4f6ff':'#7288a0',tire.loaded?3:2);
+    const p=proj(patch);badge(tire.name,p[0]+(p[0]<cx?-34:6),p[1]+15,'#afcfe5');
+  }
+  for(const tire of snap.wheels) {
+    if(!tire.loaded)continue;
+    const {patch,force,normal,forward,lateral,fx,fy,fz}=tire;
+    if(mode==='components') {
+      arrow(patch,mul(forward,fx),3500,color(Math.abs(fx)),2.3,'',0,[4,2]);
+      arrow(patch,mul(lateral,fy),3500,color(Math.abs(fy)),2,'',0,[1,3]);
+      arrow(patch,mul(normal,fz),3500,color(fz),2.2);
+    } else {
+      const v=mode==='reaction'?mul(force,-1):force, m=mag(v);
+      arrow(patch,v,3500,color(m),2.6,N(m),0,mode==='reaction'?[5,3]:[]);
+    }
+  }
+  dotMark(center,'#edf4ff',5);dotMark(center,'#182c42',2);
+  const pt=proj(center);badge('重心',pt[0]+8,pt[1]+13,'#dbe8ff');
+  // Distinct from tire resultant: spring/aero/gravity etc., before discrete collision impulses.
+  arrow(center,snap.chassis,3500,'#ffdb9d',4,'車体 '+N(mag(snap.chassis)),-13);
+}
+
+const options = [
+  ['resultant','路面 → タイヤ'],
+  ['components','3方向に分解'],
+  ['reaction','タイヤ → 路面'],
+];
+const css=`
+.rr-pdbg{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;padding:0;border:0;background:#08121f;color:#e5f3ff;overflow:hidden;font-family:system-ui,sans-serif;box-sizing:border-box;user-select:none}
+.rr-pdbg::backdrop{background:#08121f}
+.rr-pdbg canvas{position:absolute;inset:0;width:100%;height:100%}
+.rr-pdbg__head,.rr-pdbg__data{position:absolute;background:#0a1725ed;border:1px solid #314b62;border-radius:10px;padding:15px 18px;box-shadow:0 12px 44px #0005}
+.rr-pdbg__head{top:18px;left:18px;max-width:min(440px,calc(100% - 36px));box-sizing:border-box}
+.rr-pdbg__data{right:18px;bottom:18px;max-width:min(400px,calc(100% - 36px));box-sizing:border-box}
+.rr-pdbg__eyebrow{font:700 11px ui-monospace,monospace;letter-spacing:.19em;color:#72cfe4;margin:0 0 5px}
+.rr-pdbg h2{font-size:24px;line-height:1.15;letter-spacing:.04em;margin:0 0 8px}
+.rr-pdbg p{margin:5px 0;font-size:12px;color:#afc6db;line-height:1.5}
+.rr-pdbg__switch{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
+.rr-pdbg button{padding:6px 9px;border:1px solid #3d556a;border-radius:5px;background:#172b3e;color:#e5f3ff;font:600 12px system-ui;cursor:pointer}
+.rr-pdbg button[aria-pressed=true]{background:#224b60;border-color:#79d6e5}
+.rr-pdbg button:focus-visible{outline:2px solid #ffd23f;outline-offset:2px}
+.rr-pdbg table{border-collapse:collapse;font:12px ui-monospace,monospace;width:100%;font-variant-numeric:tabular-nums;text-align:right}
+.rr-pdbg th,.rr-pdbg td{padding:4px;border-bottom:1px solid #21374c;white-space:nowrap}
+.rr-pdbg th:first-child,.rr-pdbg td:first-child{text-align:left;color:#dceaf8}
+.rr-pdbg__band{height:5px;margin-top:10px;border-radius:5px;background:linear-gradient(90deg,#58daef,#ffd55d,#fc6159)}
+.rr-pdbg__scale{display:flex;justify-content:space-between;color:#c2d2e2;font:11px ui-monospace,monospace;margin:4px 0}
+.rr-pdbg [data-summary]{font-weight:650;color:#ffdb9d}
+@media(max-width:850px){.rr-pdbg__head{top:8px;left:8px}.rr-pdbg__data{bottom:8px;right:8px}.rr-pdbg__head,.rr-pdbg__data{padding:7px 10px}.rr-pdbg h2{font-size:18px}.rr-pdbg p{font-size:11px}.rr-pdbg th,.rr-pdbg td{padding:2px}}
+@media(max-height:570px){.rr-pdbg__data{max-width:280px}.rr-pdbg p{font-size:10px}.rr-pdbg th,.rr-pdbg td{padding:2px}}
+`;
+
+export function makePhysicsDebug({onClose}) {
+  const box=document.createElement('dialog'), style=document.createElement('style');
+  box.className='rr-pdbg';box.setAttribute('aria-label','物理デバッグ（一時停止）');
+  style.textContent=css;
+  box.innerHTML=`<canvas aria-hidden="true"></canvas>
+    <section class="rr-pdbg__head">
+      <div class="rr-pdbg__eyebrow">REAL RACING / PHYSICS INSPECTOR</div>
+      <h2>物理デバッグ</h2><p data-meta></p>
+      <div class="rr-pdbg__switch">
+        ${options.map(([key,label])=>`<button type="button" data-force-view="${key}">${label}</button>`).join('')}
+      </div>
+      <div class="rr-pdbg__switch"><button type="button" data-angle>別の角度</button>
+      <button type="button" data-exit autofocus>終了 · F8 / Esc</button></div>
+      <p data-legend></p>
+    </section>
+    <section class="rr-pdbg__data" aria-label="タイヤ接地力">
+      <p data-summary></p>
+      <table><thead><tr><th>接地力 [N]</th><th>垂直</th><th>前後</th><th>横</th><th>合力</th></tr></thead><tbody></tbody></table>
+      <div class="rr-pdbg__band"></div><div class="rr-pdbg__scale"><span>0 N</span><span>4,000 N</span><span>8,000 N+</span></div>
+      <p>各輪と車体の矢印は 3,500 N = 1 m。タイヤ幅は描画用。</p>
+    </section>`;
+  const canvas=box.querySelector('canvas'), ctx=canvas.getContext('2d');
+  let snap=null, mode='resultant', view=0;
+  const render=()=>{
+    if(!snap||!box.open)return;
+    const w=box.clientWidth,h=box.clientHeight;
+    if(!(w&&h))return;
+    const dpr=Math.min(2,window.devicePixelRatio||1);
+    canvas.width=Math.round(w*dpr);canvas.height=Math.round(h*dpr);
+    ctx.setTransform(dpr,0,0,dpr,0,0);draw(ctx,snap,w,h,mode,view);
+    for(const p of box.querySelectorAll('[data-force-view]'))p.setAttribute('aria-pressed',String(p.dataset.forceView===mode));
+    box.querySelector('[data-legend]').textContent=mode==='components'?'実線：路面法線　破線：前後　点線：横'
+      :mode==='reaction'?'破線：タイヤが路面を押す力（接地力と逆向き）':'色の矢印：路面からタイヤが受ける力';
+  };
+  const hide=()=>{if(!box.open)return;box.close();snap=null;window.removeEventListener('resize',render);onClose();};
+  box.addEventListener('cancel',(e)=>{e.preventDefault();hide();});
+  box.addEventListener('click',(e)=>{
+    if(e.target.closest('[data-exit]')){hide();return;}
+    if(e.target.closest('[data-angle]')){view=1-view;render();return;}
+    const opt=e.target.closest('[data-force-view]');if(opt){mode=opt.dataset.forceView;render();}
+  });
+  document.head.append(style);document.body.append(box);
+  return {
+    get open(){return box.open;},
+    show(world) {
+      snap=capturePhysicsDebug(world);
+      box.querySelector('[data-meta]').textContent=`一時停止 · ${snap.model} · ${snap.t.toFixed(3)} s · ${(snap.speed*3.6).toFixed(1)} km/h`;
+      box.querySelector('[data-summary]').textContent=`車体 ${N(mag(snap.chassis))}（衝突の瞬間的な力を除く） / 4輪合力 ${N(mag(snap.sum))}`;
+      const fmt=(n)=>Math.round(n).toLocaleString('ja-JP');
+      box.querySelector('tbody').innerHTML=snap.wheels.map(({name,loaded,fx,fy,fz,force})=>
+        `<tr><th scope="row">${name}</th><td>${loaded?fmt(fz):'非接地'}</td><td>${fmt(fx)}</td><td>${fmt(fy)}</td><td>${fmt(mag(force))}</td></tr>`).join('');
+      box.showModal();window.addEventListener('resize',render);render();
+    },
+    hide,
+    destroy(){if(box.open)box.close();window.removeEventListener('resize',render);box.remove();style.remove();snap=null;},
+  };
+}
