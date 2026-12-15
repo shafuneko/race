@@ -119,7 +119,7 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
     const r=receipt,d=r.descriptor;
     const reports=Object.entries(r.reports).map(([id,n])=>id+'×'+n).join(', ')||'なし';
     return 'NS 診断（この画面のみ）: 受信 '+reports+' / 有効 '+r.valid+' / ゼロ '+r.zero+' / 長さ '+r.shape+' / 加速度 '+r.accel+' / 角速度 '+r.gyro+' / 重複 '+r.duplicate+' / descriptor 30:'+ (d?.input30.join(',')||'なし')+' bit, 01:'+(d?.output01.join(',')||'なし')+' bit / 40:'+(r.commands[64]||'未送信')+' / 03:'+(r.commands[3]||'未送信');
-  },onChange:fn=>{change=fn;},recenter:()=>{active?.state.reset();change();}, capture:()=>{const ok=active?.state.capture?.()||false;change();return ok;},
+  },onChange:fn=>{change=fn;},recenter:()=>{active?.state.reset();change();}, capture:()=>{const ok=active?.state.capture?.()||false;if(ok)change();return ok;},
     ownsPad:pads=>!!active&&ownsPad(pads,active.ns?switchFilter:filter),
     isSwitch:()=>!!active?.ns,
     preview:(pads,sensitivity)=>{
