@@ -69,9 +69,17 @@ with sync_playwright() as playwright:
             page.wait_for_function("window.__game.controls.device==='gamepad'")
             page.evaluate("qa.pad.axes[0]=0")
             page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
-            for angle, expr in [(45,">.8"),(-45,"<-.8")]:
+            # Observe the car command from a real right stick route, not a guessed sign.
+            page.evaluate("qa.pad.axes[0]=.65")
+            page.wait_for_function("window.__game.controls.steeringDebug?.mode!=='gyro' && Math.abs(window.__game.car.input.steer)>.05")
+            right_stick = page.evaluate("window.__game.car.input.steer")
+            page.evaluate("qa.pad.axes[0]=0")
+            page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
+            for angle, expr in [(45,"<-.8"),(-45,">.8")]:
                 page.evaluate("(a)=>qa.setAngle(a)",angle)
                 page.wait_for_function("(()=>{const a=window.__game;return a.controls.steeringDebug?.mode==='gyro' && a.controls.steeringDebug.base===0 && a.car.input.steer"+expr+"})()")
+                tilt_steer = page.evaluate("window.__game.car.input.steer")
+                assert (tilt_steer * right_stick > 0) == (angle > 0), (angle, tilt_steer, right_stick)
             page.evaluate("qa.pad.id='QA unrelated pad'")
             page.wait_for_function("window.__game.controls.steeringDebug?.mode!=='gyro'")
             page.evaluate("qa.pad.id='QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)'")
