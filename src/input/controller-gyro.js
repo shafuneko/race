@@ -1,4 +1,4 @@
-import {switchFilter,matches,switchSample,openSwitchStream,switchProjection} from './controller-gyro-switch.js';
+import {switchFilter,matches,paddedSwitchInput,switchSample,openSwitchStream,switchProjection} from './controller-gyro-switch.js';
 // Experimental DS4 USB adapter. USB report layout: Linux hid-playstation.c @ 2b414a95.
 export const filter = Object.freeze({ vendorId: 0x054c, productId: 0x09cc });
 export function ownsPad(pads,f=filter) {
@@ -64,7 +64,7 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
   const blur=()=>{active?.state.suspend();change();};
   const input=e=>{
     if (e.device!==active?.device || doc?.hidden || !doc?.hasFocus?.()) return;
-    const s=active.ns?switchSample(e):parseInput(e,active.cal);
+    const s=active.ns?switchSample(e,active.padded):parseInput(e,active.cal);
     if(s){ const before=active.state.status();active.state.update(s,e.timeStamp);if(active.ns&&before!==active.state.status())change(); }
   };
   function disconnect(e) { if (e.device===active?.device) void close(); }
@@ -99,7 +99,7 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
         cal=parseFactory(await device.receiveFeatureReport(2));
         if(!cal||token!==epoch)return false;
       }
-      state.reset(); active={device,cal,ns,state:ns?switchProjection(state):state};
+      state.reset(); active={device,cal,ns,padded:ns&&paddedSwitchInput(device),state:ns?switchProjection(state):state};
       device.addEventListener('inputreport',input); hid.addEventListener('disconnect',disconnect);
       win.addEventListener('blur',blur); doc.addEventListener('visibilitychange',blur);
       return true;

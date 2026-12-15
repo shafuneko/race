@@ -11,17 +11,23 @@ export function descriptorSummary(d){
 export function switchDescriptor(d){
   const s=descriptorSummary(d);return s.input30.includes(384)&&s.output01.includes(376);
 }
-export function switchSample(e){
+// Windows may expose the 48-byte Nintendo payload followed by collection padding.
+export function paddedSwitchInput(d){
+  if(!matches(d,switchFilter))return false;
+  const {input30,output01}=descriptorSummary(d);
+  return input30.length===1&&input30[0]===2888&&output01.length===1&&output01[0]===384;
+}
+export function switchSample(e,padded=false){
   const d=e.data;
-  if(e.reportId!==0x30||!(d instanceof DataView)||d.byteLength!==48)return null;
+  if(e.reportId!==0x30||!(d instanceof DataView)||(d.byteLength!==48&&!(padded&&d.byteLength===361)))return null;
   return {acc:[36,38,40].map(i=>d.getInt16(i,true)),gyro:[42,44,46].map(i=>d.getInt16(i,true)*(Math.PI/180)/16.384),tick:d.getUint8(0)};
 }
 export async function enableSwitch(d, options={}){
   if (!matches(d,switchFilter))return false;
-  let seq=0;
+  let seq=0, outputLength=47;
   const observe=typeof options.observe==='function'?options.observe:async()=>false;
   function command(id,value){
-    const payload=new Uint8Array(47);payload.set([seq++,0,1,0x40,0x40,0,1,0x40,0x40,id,value]);
+    const payload=new Uint8Array(outputLength);payload.set([seq++,0,1,0x40,0x40,0,1,0x40,0x40,id,value]);
     return new Promise(resolve=>{
       let done=false;
       function end(ok,outcome){if(done)return;done=true;clearTimeout(timer);d.removeEventListener('inputreport',reply);options.outcome?.(id,outcome);resolve(ok);}
@@ -34,7 +40,9 @@ export async function enableSwitch(d, options={}){
   options.phase?.('passive');
   if(options.passiveFirst && await observe(450)) return true;
   // A proven passive stream needs no output-report permission or layout.
-  if (!d.opened || !switchDescriptor(d)) return false;
+  if (!d.opened) return false;
+  if (options.sawPadded?.() && paddedSwitchInput(d)) outputLength=48;
+  else if (!switchDescriptor(d)) return false;
   options.phase?.('40');
   const imu=await command(0x40,1);
   if (options.passiveFirst && await observe(120)) return true;
@@ -45,12 +53,14 @@ export async function enableSwitch(d, options={}){
 }
 // Existing report modes and ACK availability can differ between successive WebHID opens.
 export async function openSwitchStream(d,receipt,prepare){
-  let recent=[], notify=()=>{}, phase='open';
+  const padded=paddedSwitchInput(d);
+  let recent=[], notify=()=>{}, phase='open', sawPadded=false;
   function input(e){
     if(e.device!==d)return;
     if(receipt){const key=phase+':0x'+e.reportId.toString(16)+'/'+e.data.byteLength;const r=receipt.reports;if(key in r||Object.keys(r).length<16)r[key]=(r[key]||0)+1;}
     const reject=key=>{if(receipt)receipt[key]++;};
-    const s=switchSample(e);
+    if(padded&&e.reportId===0x30&&e.data instanceof DataView&&e.data.byteLength===361)sawPadded=true;
+    const s=switchSample(e,padded);
     if(!s){if(e.reportId===0x30)reject('shape');return;}
     const m=Math.hypot(...s.acc);
     if(!m&&!Math.hypot(...s.gyro)){reject('zero');return;}
@@ -76,7 +86,7 @@ export async function openSwitchStream(d,receipt,prepare){
   try{
     if(receipt)receipt.descriptor=descriptorSummary(d);
     if(prepare&&!await prepare())return false;
-    return await enableSwitch(d,{passiveFirst:true,observe,phase:value=>{phase=value;},outcome:(id,value)=>{if(receipt)receipt.commands[id]=value;}});
+    return await enableSwitch(d,{passiveFirst:true,observe,sawPadded:()=>sawPadded,phase:value=>{phase=value;},outcome:(id,value)=>{if(receipt)receipt.commands[id]=value;}});
   }
   finally{d.removeEventListener('inputreport',input);}
 }
