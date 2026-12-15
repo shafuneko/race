@@ -64,22 +64,37 @@ with sync_playwright() as playwright:
             recenter = page.locator('#setBody [data-gyro=center]')
             expect(recenter).to_have_text("中央に合わせる")
             preview=page.locator('[data-gyro-preview]')
-            expect(preview.locator('[data-gyro-meter]')).to_have_text("中央 0%")
+            expect(preview.locator('[data-gyro-meter]')).to_contain_text("ハンドル 0°")
             recenter.focus()
+            readiness=page.locator('[data-gyro-ready]')
+            expect(readiness).to_contain_text("準備完了")
+            page.evaluate("qa.savedReady=document.querySelector('[data-gyro-ready]'); qa.pad.connected=false")
+            expect(readiness).to_contain_text("操作用パッドを確認できません")
+            expect(preview).to_have_attribute("data-live","off")
+            page.evaluate("qa.pad.connected=true; qa.pad.id='QA unrelated pad'")
+            expect(readiness).to_contain_text("操作用パッドを確認できません")
+            expect(preview).to_have_attribute("data-live","off")
+            page.evaluate("qa.pad.id='QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)'")
+            expect(readiness).to_contain_text("準備完了")
+            expect(preview).to_have_attribute("data-live","on")
+            expect(recenter).to_be_focused()
+            assert readiness.evaluate("e=>e===qa.savedReady")
+            print("PASS live gyro readiness on pad loss, unrelated pad and reconnect, without a settings rebuild")
             page.evaluate("qa.setAngle(34);qa.setPitch(35)")
             expect(preview.locator('[data-gyro-meter]')).to_contain_text("右")
             assert page.locator("[data-gyro-wheel]").evaluate("e=>parseFloat(e.style.transform.slice(7))")>0
             expect(recenter).to_be_focused()
             if PADDED == "passive":
-                slider=page.locator("#setBody [data-rk=nsGyroSensitivity]")
+                slider=page.locator("#setBody [data-rk=nsGyroWheelRatio]")
+                assert abs(float(slider.input_value())-1)<1e-8
                 slider.focus()
                 page.keyboard.press("Home")
-                page.wait_for_function("Number(document.querySelector('[data-gyro-meter]').textContent.match(/\\d+/)?.[0])<16 && document.querySelector('[data-gyro-meter]').textContent.startsWith('右')")
+                page.wait_for_function("Number(document.querySelector('[data-gyro-meter]').textContent.match(/ハンドル ([0-9]+)/)?.[1])===5 || Number(document.querySelector('[data-gyro-meter]').textContent.match(/ハンドル ([0-9]+)/)?.[1])===6")
                 page.keyboard.press("End")
-                page.wait_for_function("Number(document.querySelector('[data-gyro-meter]').textContent.match(/\\d+/)?.[0])>38")
-                for _ in range(7):
-                    page.keyboard.press("ArrowLeft")
-                assert abs(float(slider.input_value())-0.65)<1e-8
+                page.wait_for_function("Number(document.querySelector('[data-gyro-meter]').textContent.match(/ハンドル ([0-9]+)/)?.[1])>=84")
+                page.keyboard.press("Home")
+                for _ in range(15): page.keyboard.press("ArrowRight")
+                assert abs(float(slider.input_value())-1)<1e-8
             page.evaluate("qa.setAngle(-10);qa.setPitch(25)")
             expect(preview.locator('[data-gyro-meter]')).to_contain_text("左")
             assert page.locator("[data-gyro-wheel]").evaluate("e=>parseFloat(e.style.transform.slice(7))")<0
@@ -92,7 +107,7 @@ with sync_playwright() as playwright:
             page.evaluate("qa.setAngle(0);qa.setPitch(0)")
             page.wait_for_timeout(400)
             recenter.click()
-            expect(preview.locator('[data-gyro-meter]')).to_have_text("中央 0%")
+            expect(preview.locator('[data-gyro-meter]')).to_contain_text("ハンドル 0°")
             print("PASS separate wheel tab, near-flat rejection, chosen reclined center, signed live preview and focus")
             page.keyboard.press("Escape")
             page.locator("#scrPause [data-act=resume]:visible").click()
@@ -107,11 +122,25 @@ with sync_playwright() as playwright:
             right_stick = page.evaluate("window.__game.car.input.steer")
             page.evaluate("qa.pad.axes[0]=0")
             page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
-            for angle, expr in [(45,"<-.8"),(-45,">.8")]:
-                page.evaluate("(a)=>qa.setAngle(a)",angle)
-                page.wait_for_function("(()=>{const a=window.__game;return a.controls.steeringDebug?.mode==='gyro' && a.controls.steeringDebug.base===0 && a.car.input.steer"+expr+"})()")
-                tilt_steer = page.evaluate("window.__game.car.input.steer")
-                assert (tilt_steer * right_stick > 0) == (angle > 0), (angle, tilt_steer, right_stick)
+            def expected_steer(angle,gain=1):
+                return page.evaluate("([angle,gain])=>{const s=window.__game.car.spec;return Math.max(-1,Math.min(1,-angle*gain/(s.maxSteer*(s.steerRatio||11)*180/Math.PI)));}",[angle,gain])
+            def hold(angle,gain=1):
+                expected=expected_steer(angle,gain)
+                for attempt in range(3):
+                    gaps=page.evaluate("qa.gaps()")
+                    page.evaluate("(a)=>qa.setAngle(a)",angle)
+                    try:
+                        page.wait_for_function("([target,tol])=>{const g=window.__game;return g.controls.steeringDebug?.mode==='gyro'&&g.controls.steeringDebug.base===0&&Math.abs(g.car.input.steer-target)<tol;}",arg=[expected,min(.035,max(.008,abs(expected)*.25))],timeout=4000)
+                        return page.evaluate("window.__game.car.input.steer")
+                    except Exception:
+                        receipt=page.evaluate("({status:window.__game.controls.controllerGyro.status(),gaps:qa.gaps(),value:window.__game.car.input.steer})")
+                        print("Unsettled wheel point:",angle,gain,expected,receipt)
+                        if abs(angle)>=180 or attempt==2 or receipt["status"]!="returnCenter" or receipt["gaps"]<=gaps: raise
+                        page.evaluate("qa.setAngle(0)")
+                        page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
+            for angle in (45,-45):
+                tilt_steer=hold(angle)
+                assert (tilt_steer*right_stick>0)==(angle>0),(angle,tilt_steer,right_stick)
             page.evaluate("qa.pad.id='QA unrelated pad'")
             page.wait_for_function("window.__game.controls.steeringDebug?.mode!=='gyro'")
             page.evaluate("qa.pad.id='QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)'")
@@ -123,55 +152,35 @@ with sync_playwright() as playwright:
             assert page.evaluate("window.__game.controls.steeringDebug?.mode!=='gyro'")
             page.evaluate("qa.setAngle(0)")
             page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
-            page.evaluate("qa.setAngle(45)")
-            page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && window.__game.car.input.steer<-.8")
+            hold(45)
             print("PASS recovery ignores held tilt after packet pause, then recovers at center without re-pairing")
             if PADDED == "passive":
-                def set_gain(expected, key=None):
-                    page.evaluate("qa.setAngle(0)")
-                    page.keyboard.press("Escape")
-                    page.locator("#scrPause [data-go=settings]:visible").click()
-                    page.locator("#setTabs [data-tab=gyro]").click()
-                    slider=page.locator("#setBody [data-rk=nsGyroSensitivity]")
-                    if key:
-                        slider.focus()
-                        page.keyboard.press(key)
-                        assert abs(float(slider.input_value())-expected)<1e-8
-                    else:
-                        assert abs(float(slider.input_value())-expected)<1e-8
-                    if key:
-                        assert page.evaluate("(v)=>Math.abs(window.__game.settings.nsGyroSensitivity-v)<1e-8",expected)
-                        assert page.evaluate("(v)=>Object.keys(localStorage).some(k=>{try{return Math.abs(JSON.parse(localStorage.getItem(k))?.settings?.nsGyroSensitivity-v)<1e-8;}catch{return false;}})",expected)
-                    page.keyboard.press("Escape")
-                    page.locator("#scrPause [data-act=resume]:visible").click()
-                    page.evaluate("qa.pad.axes[0]=.20")
-                    page.wait_for_function("window.__game.controls.device==='gamepad'")
-                    page.evaluate("qa.pad.axes[0]=0")
-                    page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
-                for gain,key in [(0.65,None),(0.4,"Home"),(1,"End"),(1,None)]:
-                    set_gain(gain,key)
-                    for a in ([5,10,20,45,-5,-10,-20,-45] if key or gain==0.65 else [20,-20]):
-                        expected=(-1 if a>0 else 1)*(max(0,(abs(a)-3)/42)**(1/gain))
-                        tolerance=min(.035,abs(expected)*.55)
-                        for attempt in range(3):
-                            gaps_before=page.evaluate("qa.gaps()")
-                            page.evaluate("(a)=>qa.setAngle(a)",a)
-                            try:
-                                page.wait_for_function(
-                                    "([expected,tol])=>{const g=window.__game;const d=g.controls.steeringDebug;return d.mode==='gyro' && d.base===0 && Math.abs(g.car.input.steer-expected)<tol;}",
-                                    arg=[expected,tolerance],timeout=4000)
-                                settled=page.evaluate("window.__game.car.input.steer")
-                                print("Sensitivity settled:",gain,a,round(settled,4),round(expected,4))
-                                break
-                            except Exception:
-                                receipt=page.evaluate("(()=>{const g=window.__game;return {gaps:qa.gaps(),value:g.car.input.steer,mode:g.controls.steeringDebug?.mode,status:g.controls.controllerGyro.status()};})()")
-                                print("Angle failed to settle:",gain,a,expected,receipt)
-                                if attempt==2 or receipt["status"]!="returnCenter" or receipt["gaps"]<=gaps_before:
-                                    raise
-                                # A genuine mocked transport gap must disable gyro. Resume only at its center.
-                                page.evaluate("qa.setAngle(0)")
-                                page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03",timeout=5000)
-                print("PASS NS gyro sensitivity settings, persistence, reopen and signed angle map")
+                page.evaluate("qa.setAngle(0)")
+                page.keyboard.press("Escape")
+                page.locator("#scrPause [data-go=settings]:visible").click()
+                page.locator("#setTabs [data-tab=gyro]").click()
+                slider=page.locator("#setBody [data-rk=nsGyroWheelRatio]")
+                assert abs(float(slider.input_value())-1)<1e-8
+                wheel=page.locator('[data-gyro-wheel]')
+                for sign in (1,-1):
+                    for angle in (60,120,178,195,250,320,380,440,380,320,250,195,145,100,45,0):
+                        page.evaluate("(v)=>qa.setAngle(v)",angle*sign)
+                        page.wait_for_function("([target,tol])=>{const w=document.querySelector('[data-gyro-wheel]');return w&&Math.abs(parseFloat(w.style.transform.slice(7))-target)<tol;}",arg=[angle*sign,4],timeout=3500)
+                print("PASS actual preview tracks >360°, both signs, through seam and unwind")
+                slider.focus()
+                page.keyboard.press("Home")
+                assert abs(float(slider.input_value())-.25)<1e-8
+                page.keyboard.press("End")
+                assert abs(float(slider.input_value())-4)<1e-8
+                assert page.evaluate("Object.keys(localStorage).some(k=>{try{return JSON.parse(localStorage.getItem(k))?.settings?.nsGyroWheelRatio===4;}catch{return false;}})")
+                page.keyboard.press("Escape")
+                page.locator("#scrPause [data-act=resume]:visible").click()
+                page.evaluate("qa.pad.axes[0]=.20")
+                page.wait_for_function("window.__game.controls.device==='gamepad'")
+                page.evaluate("qa.pad.axes[0]=0")
+                page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
+                for angle in (10,25,-10,-25): hold(angle,4)
+                print("PASS linear wheel multiplier drives actual road-wheel input and persists")
             assert page.evaluate("qa.writes()") == (0 if PASSIVE or PADDED == "passive" else 2)
             assert not errors, errors
             print("NS attempt mode=" + (PADDED or "legacy") + "; HID writes=" + str(page.evaluate("qa.writes()")))

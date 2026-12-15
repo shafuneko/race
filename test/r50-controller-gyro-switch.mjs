@@ -7,7 +7,7 @@ assert.equal(switchSample({reportId:48,data:frame}).acc[0],-123);
 assert.equal(switchSample({reportId:63,data:frame}),null);
 assert.equal(switchSample({reportId:48,data:new DataView(new ArrayBuffer(47))}),null);
 let n=0;
-const core=steering(0), p=switchProjection(core,()=>n);
+const core=steering(0,true), p=switchProjection(core,()=>n);
 const rad=Math.PI/180;
 const feed=(a,k=25,pitch=0)=>{for(let j=0;j<k;j++){n+=10;p.update({acc:[4096*Math.cos(a*rad)*Math.cos(pitch*rad),4096*Math.sin(a*rad)*Math.cos(pitch*rad),4096*Math.sin(pitch*rad)],gyro:[0,0,0],tick:n},n)}};
 feed(0,20,80);assert.equal(p.capture(),false);
