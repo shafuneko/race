@@ -22,8 +22,47 @@ export function parseInput(e, c) {
   return {gyro:c.g.map((s,j) => s*i(13+2*j)), acc:c.a.map(([p,n],j) => (2*i(19+2*j)-p-n)/(p-n)), tick:d.getUint16(9,true)};
 }
 export function steering(fixedNeutral, continuousRoll=false) {
-  let last, tick, good, streak, neutral, angle, base, bias, override, suspended;
-  function reset() { last=-Infinity; tick=undefined; good=-Infinity; streak=0; neutral=undefined; angle=0; base=0; bias=[0,0,0]; override=false; suspended=false; }
+  let last, tick, good, streak, neutral, angle, base, bias, override, suspended, attitude, gravityGood, flatSince;
+  // NS reports may retain useful angular velocity while hand acceleration
+  // distorts gravity. Predict gravity in controller coordinates, then only
+  // correct it from trustworthy accelerometer measurements.
+  function integrateNS(w, x, y, z, mag, dt, now) {
+    const speed=Math.hypot(...w), theta=speed*dt;
+    let p=attitude, predicted=angle;
+    if(speed>1e-9){
+      // Substep larger packet intervals so a wrapped phase difference cannot
+      // lose the winding count and a near-flat crossing can't go undetected.
+      const count=Math.ceil(theta/.20), [i,j,k]=w.map(v=>v/speed);
+      const co=Math.cos(theta/count), si=Math.sin(theta/count);
+      for(let step=0;step<count;step++){
+        const [a,b,c]=p, parallel=(i*a+j*b+k*c)*(1-co);
+        p=[a*co+(b*k-c*j)*si+i*parallel,b*co+(c*i-a*k)*si+j*parallel,c*co+(a*j-b*i)*si+k*parallel];
+        if(p[0]*p[0]+p[1]*p[1]<=.30){suspend();return;}
+        predicted+=wrap(Math.atan2(p[0],p[1])-Math.atan2(a,b));
+      }
+    }
+    const xy=x*x+y*y;
+    const nominal=mag>=.82&&mag<=1.18;
+    if(nominal&&xy<=.30&&speed<2){
+      flatSince??=now;
+      if(now-flatSince>100){suspend();return;}
+    }else flatSince=undefined;
+    const direction=mag>0?(p[0]*x+p[1]*y+p[2]*z)/mag:-1;
+    // At speed, weak or direction-inconsistent gravity must not steer the
+    // wheel. At rest gravity is the absolute reference again.
+    const fast=Math.min(1,Math.max(0,(speed-1)/2));
+    const confidence=nominal&&xy>.30 ? 1-fast+fast*Math.min(1,Math.max(0,(direction-.96)/.04)) : 0;
+    if(confidence>.2)gravityGood=now;
+    if(now-gravityGood>500){suspend();return;}
+    const gain=confidence*(1-Math.exp(-dt/.16));
+    const vector=p.map((v,j)=>v+gain*([x,y,z][j]/(mag||1)-v));
+    const length=Math.hypot(...vector);
+    attitude=vector.map(v=>v/length);
+    angle=predicted+wrap(Math.atan2(attitude[0],attitude[1])-Math.atan2(p[0],p[1]));
+    if(!Number.isFinite(angle))suspend();
+    else good=now;
+  }
+  function reset() { last=-Infinity; tick=undefined; good=-Infinity; streak=0; neutral=undefined; angle=0; base=0; bias=[0,0,0]; override=false; suspended=false; attitude=undefined; gravityGood=-Infinity; flatSince=undefined; }
   function suspend() { reset(); suspended=true; }
   reset();
   function update({gyro:w,acc:[x,y,z],tick:t}, now) {
@@ -38,9 +77,10 @@ export function steering(fixedNeutral, continuousRoll=false) {
       if (!grav || Math.hypot(...w)>10*D || (streak && Math.abs(wrap(rel-base))>2*D)) { streak=0; bias=[0,0,0]; return; }
       if (!streak) { base=rel; good=now; }
       for (let j=0;j<3;j++) bias[j]+=w[j];
-      if (++streak>=12 && now-good>=120) { bias=bias.map(v=>v/streak); neutral=fixedNeutral ?? rel; angle=wrap(rel-neutral); good=now; }
+      if (++streak>=12 && now-good>=120) { bias=bias.map(v=>v/streak); neutral=fixedNeutral ?? rel; angle=wrap(rel-neutral); good=now; if(continuousRoll){attitude=[x/mag,y/mag,z/mag];gravityGood=now;} }
       return;
     }
+    if(continuousRoll){integrateNS(w.map((v,j)=>v-bias[j]),x,y,z,mag,dt,now);return;}
     if (!grav) return;
     good=now;
     const [wx,wy,wz]=w.map((v,j)=>v-bias[j]);

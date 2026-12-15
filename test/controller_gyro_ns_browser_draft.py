@@ -3,7 +3,7 @@
 import os, json
 from playwright.sync_api import sync_playwright, expect
 
-INIT = "(() => {\n const pad={id:'QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)',connected:true,index:0,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},()=>({value:0,pressed:false,touched:false}))};\n let angle=0, pitch=0, streaming=false, enabled=false, tick=0, requests=0, last=0, gaps=0;\n const sizes=(reportId,reportCount)=>[{reportId,items:[{reportSize:8,reportCount}]}];\n const d=Object.assign(new EventTarget(),{vendorId:0x057e,productId:0x2009,opened:false,collections:[{inputReports:sizes(0x30,48),outputReports:sizes(1,47),children:[]}],async open(){this.opened=true;},async close(){this.opened=false;}});\n function emit(reportId,data){d.dispatchEvent(Object.assign(new Event('inputreport'),{device:d,reportId,data}));}\n d.sendReport=async (id,p)=>{\n  if(id!==1||p.length!==47||!([64,3].includes(p[9])))throw Error('unexpected HID output');\n  if(p[9]===64&&p[10]===1)enabled=true;\n  if(p[9]===3&&p[10]===48&&enabled)streaming=true;\n  const a=new DataView(new ArrayBuffer(14)); a.setUint8(12,128);a.setUint8(13,p[9]);emit(0x21,a);\n };\n const hid=new EventTarget();\n hid.requestDevice=async ({filters})=>{requests++;if(!navigator.userActivation.isActive||!filters.some(f=>f.vendorId===0x057e&&f.productId===0x2009))throw Error('unexpected activation/filter');return [d];};\n Object.defineProperty(navigator,'hid',{value:hid,configurable:true});\n Object.defineProperty(navigator,'getGamepads',{value:()=>[pad,null,null,null],configurable:true});\n setInterval(()=>{\n  if(!streaming||!d.opened){last=0;return;}\n  const now=performance.now();if(last&&now-last>100)gaps++;last=now;\n  const a=new DataView(new ArrayBuffer(48));a.setUint8(0,tick++&255);\n  const t=angle*Math.PI/180;\n  a.setInt16(36,Math.round(Math.cos(t)*Math.cos(pitch*Math.PI/180)*4096),true);a.setInt16(38,Math.round(Math.sin(t)*Math.cos(pitch*Math.PI/180)*4096),true);a.setInt16(40,Math.round(Math.sin(pitch*Math.PI/180)*4096),true);\n  emit(0x30,a);\n },16);\n window.qa={pad,setAngle:a=>{angle=a},setPitch:a=>{pitch=a},stop:()=>{streaming=false},resume:()=>{streaming=true},gaps:()=>gaps,requests:()=>requests};\n})();"
+INIT = "(() => {\n const pad={id:'QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)',connected:true,index:0,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},()=>({value:0,pressed:false,touched:false}))};\n let angle=0, pitch=0, streaming=false, enabled=false, tick=0, requests=0, last=0, gaps=0, motion=null;\n const sizes=(reportId,reportCount)=>[{reportId,items:[{reportSize:8,reportCount}]}];\n const d=Object.assign(new EventTarget(),{vendorId:0x057e,productId:0x2009,opened:false,collections:[{inputReports:sizes(0x30,48),outputReports:sizes(1,47),children:[]}],async open(){this.opened=true;},async close(){this.opened=false;}});\n function emit(reportId,data){d.dispatchEvent(Object.assign(new Event('inputreport'),{device:d,reportId,data}));}\n d.sendReport=async (id,p)=>{\n  if(id!==1||p.length!==47||!([64,3].includes(p[9])))throw Error('unexpected HID output');\n  if(p[9]===64&&p[10]===1)enabled=true;\n  if(p[9]===3&&p[10]===48&&enabled)streaming=true;\n  const a=new DataView(new ArrayBuffer(14)); a.setUint8(12,128);a.setUint8(13,p[9]);emit(0x21,a);\n };\n const hid=new EventTarget();\n hid.requestDevice=async ({filters})=>{requests++;if(!navigator.userActivation.isActive||!filters.some(f=>f.vendorId===0x057e&&f.productId===0x2009))throw Error('unexpected activation/filter');return [d];};\n Object.defineProperty(navigator,'hid',{value:hid,configurable:true});\n Object.defineProperty(navigator,'getGamepads',{value:()=>[pad,null,null,null],configurable:true});\n setInterval(()=>{\n  if(!streaming||!d.opened){last=0;return;}\n  const now=performance.now();if(last&&now-last>100)gaps++;const dt=last?(now-last)/1000:0;last=now;\n  let rate=0,scale=1;\n  if(motion){ const delta=motion.to-angle,step=Math.sign(delta)*Math.min(Math.abs(delta),600*dt);angle+=step;rate=dt>0?step/dt:0;scale=1.34;if(Math.abs(delta)<=Math.abs(step))motion.arrived??=now;if(now-motion.arrived>=70){const done=motion;motion=null;done.resolve();} }\n  const a=new DataView(new ArrayBuffer(48));a.setUint8(0,tick++&255);\n  const t=angle*Math.PI/180;\n  a.setInt16(36,Math.round(Math.cos(t)*Math.cos(pitch*Math.PI/180)*4096*scale),true);a.setInt16(38,Math.round(Math.sin(t)*Math.cos(pitch*Math.PI/180)*4096*scale),true);a.setInt16(40,Math.round(Math.sin(pitch*Math.PI/180)*4096*scale),true);\n  a.setInt16(46,Math.round(-rate*16.384),true);emit(0x30,a);\n },16);\n window.qa={pad,fastRoll:to=>new Promise(resolve=>{motion={to,resolve}}),setAngle:a=>{angle=a},setPitch:a=>{pitch=a},stop:()=>{streaming=false},resume:()=>{streaming=true},gaps:()=>gaps,requests:()=>requests};\n})();"
 
 
 PADDED = os.environ.get("CONTROLLER_QA_PADDED", "")
@@ -14,13 +14,13 @@ if PASSIVE:
 if PADDED:
     INIT = INIT.replace("streaming=false", "streaming=true", 1).replace("sizes(0x30,48)", "sizes(0x30,361)").replace("sizes(1,47)", "sizes(1,48)").replace("p.length!==47", "p.length!==48||p[47]!==0").replace("new ArrayBuffer(48)", "new ArrayBuffer(361)")
     if PADDED == "cold":
-        INIT = INIT.replace("Math.round(Math.cos(t)*Math.cos(pitch*Math.PI/180)*4096)", "enabled?Math.round(Math.cos(t)*Math.cos(pitch*Math.PI/180)*4096):0").replace("Math.round(Math.sin(t)*Math.cos(pitch*Math.PI/180)*4096)", "enabled?Math.round(Math.sin(t)*Math.cos(pitch*Math.PI/180)*4096):0")
+        INIT = INIT.replace("Math.round(Math.cos(t)*Math.cos(pitch*Math.PI/180)*4096*scale)", "enabled?Math.round(Math.cos(t)*Math.cos(pitch*Math.PI/180)*4096*scale):0").replace("Math.round(Math.sin(t)*Math.cos(pitch*Math.PI/180)*4096*scale)", "enabled?Math.round(Math.sin(t)*Math.cos(pitch*Math.PI/180)*4096*scale):0")
         # Turn on usable motion at 0x03, after 0x40 alone was acknowledged.
         INIT = INIT.replace("let writes=0, angle=0", "let writes=0, full=false, angle=0").replace("&&enabled)streaming=true;", "&&enabled){streaming=true;full=true;}").replace("enabled?Math.round", "full?Math.round")
 
 ZERO = os.environ.get("CONTROLLER_QA_ZERO") == "1"
 if ZERO:
-    INIT = INIT.replace("Math.round(Math.cos(t)*Math.cos(pitch*Math.PI/180)*4096)", "0").replace("Math.round(Math.sin(t)*Math.cos(pitch*Math.PI/180)*4096)", "0")
+    INIT = INIT.replace("Math.round(Math.cos(t)*Math.cos(pitch*Math.PI/180)*4096*scale)", "0").replace("Math.round(Math.sin(t)*Math.cos(pitch*Math.PI/180)*4096*scale)", "0")
 
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path="/usr/bin/google-chrome", chromium_sandbox=True, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
@@ -138,6 +138,33 @@ with sync_playwright() as playwright:
                         if abs(angle)>=180 or attempt==2 or receipt["status"]!="returnCenter" or receipt["gaps"]<=gaps: raise
                         page.evaluate("qa.setAngle(0)")
                         page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
+            if PADDED == "passive":
+                for target in (90,0,-90,0):
+                    expected=expected_steer(target)
+                    for attempt in range(3):
+                        result=page.evaluate("""async target=>{
+                            const g=window.__game, trace=[];let active=true;
+                            const gaps=qa.gaps();
+                            function frame(){
+                                if(!active)return;
+                                trace.push([g.controls.steeringDebug?.mode,g.car.input.steer,g.controls.steeringDebug?.base]);
+                                requestAnimationFrame(frame);
+                            }
+                            requestAnimationFrame(frame);
+                            await qa.fastRoll(target);
+                            active=false;
+                            return {trace,gaps:qa.gaps()-gaps};
+                        }""",target)
+                        try:
+                            trace=result["trace"]
+                            assert len(trace)>=3 and all(row[0]=="gyro" and row[2]==0 for row in trace),result
+                            assert abs(trace[-1][1]-expected)<.075,(target,expected,result)
+                            break
+                        except AssertionError:
+                            if not result["gaps"] or attempt==2: raise
+                            page.evaluate("qa.setAngle(0)")
+                            page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
+                    print("PASS fast live ±600°/s with 1.34 g and no automatic counter:",target)
             for angle in (45,-45):
                 tilt_steer=hold(angle)
                 assert (tilt_steer*right_stick>0)==(angle>0),(angle,tilt_steer,right_stick)
