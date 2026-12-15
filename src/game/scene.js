@@ -5,6 +5,7 @@ import { packSugoAggregate, sugoCoverGLSL } from './sugo-ground.js';
 // World rendering: sky, lights, terrain, track surface meshes, barriers, props, trees.
 import * as THREE from 'three';
 import { gridOf, sinkUnderBand, fitPaddock } from './ground.js';
+import { pitApron, pitFacade } from './sugo-pit.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { SURF } from '../sim/track-core.js';
 import { idealLap } from '../sim/laptime.js';
@@ -897,11 +898,22 @@ export function buildWorld(scene, track, quality, terrain) {
     // pit building
     const pitMat = new THREE.MeshStandardMaterial({ color: 0xdfe3e8, roughness: 0.6 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x223344, roughness: 0.1, metalness: 0.8 });
+    let sugoSample = null;
     for (let s = real ? paddock.a + 17 : 40; s < (real ? paddock.b - 17 : 460); s += 35) {
       const i = ((Math.round(s / ds) % N) + N) % N;
       const d = paddock.pitSide * ((paddock.pitSide > 0 ? track.wallL[i] : track.wallR[i]) + 14);
       const p = poseFrame(s, d);
       if (real && !clearOfRoad(p.x, p.z, p.yaw + Math.PI / 2, 17, -8, 8)) continue;
+      if (!sugoSample && groundGrid && track.layout.id === 'sugo' && s >= paddock.a + 50) {
+        const yaw = p.yaw + Math.PI / 2;
+        const pad = { x: p.x, y: p.y, z: p.z, yaw, width: 34.2, depth: 16.2 };
+        if (clearOfRoad(p.x, p.z, yaw, 17, 7.8, 11.9)) {
+          sugoSample = pad;
+          pads.push(pad);
+          props.add(pitFacade(pad));
+          continue;
+        }
+      }
       const b = new THREE.Mesh(new THREE.BoxGeometry(34, 7, 16), pitMat);
       b.position.set(p.x, p.y + 3.5, p.z); b.rotation.y = p.yaw + Math.PI / 2; b.castShadow = true; b.receiveShadow = true;
       props.add(b);
@@ -922,6 +934,13 @@ export function buildWorld(scene, track, quality, terrain) {
       props.add(bases);
       groundGeo.getAttribute('position').needsUpdate = true;
       groundGeo.computeVertexNormals();
+    }
+    if (sugoSample) {
+      const apron = pitApron(sugoSample, groundAt, (x, z) => {
+        const q = nearest(x, z);
+        return Math.abs(q.d) >= (q.d >= 0 ? track.wallL[q.i] : track.wallR[q.i]) + 1;
+      });
+      if (apron) props.add(apron);
     }
   }
   // distance boards before heavy braking zones
