@@ -18,15 +18,18 @@ def count_pixels(page):
 out = Path(os.environ.get("RR_PHYSICS_DEBUG_OUT", "."))
 out.mkdir(parents=True, exist_ok=True)
 with sync_playwright() as p:
-    browser=p.chromium.launch(executable_path="/usr/bin/google-chrome",headless=True,chromium_sandbox=True,args=["--use-gl=angle","--use-angle=swiftshader"])
+    browser=p.chromium.launch(executable_path="/usr/bin/google-chrome",headless=True,chromium_sandbox=True,args=["--use-angle=swiftshader","--enable-unsafe-swiftshader"])
     page=browser.new_page(viewport={"width":1280,"height":800},device_scale_factor=1)
     errors=[]
     page.on("pageerror",lambda ex: errors.append(str(ex)))
     page.goto("http://127.0.0.1:8765/?q=low&car=none",wait_until="domcontentloaded")
     for act in ["mode:timeattack","step:1","course:kirishima","step:2","car:TOY_86","start"]:
-        target=page.locator('[data-act="'+act+'"]:visible:enabled').first
-        if act in ("step:1","step:2") and target.get_attribute("aria-current")=="step": continue
-        target.click(timeout=60000)
+        if act.startswith("step:") and page.locator('button[data-launch="'+act+'"][aria-current="step"]').count(): continue
+        target=page.locator('button[data-launch="'+act+'"]:visible:enabled').first
+        target.click(timeout=30000)
+    page.wait_for_function("window.__game?.car && window.__game?.ui", timeout=120000)
+    if page.locator('#scrTitle [data-go=drive]:visible').count():
+        page.locator('#scrTitle [data-go=drive]:visible').first.click()
     page.wait_for_function("window.__game && window.__game.world.t>.05", timeout=90000)
     dialog=page.get_by_role("dialog",name="物理デバッグ（一時停止）")
     page.keyboard.press("F8")
