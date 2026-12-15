@@ -1,4 +1,5 @@
 import {switchFilter,matches,paddedSwitchInput,switchSample,openSwitchStream,switchProjection} from './controller-gyro-switch.js';
+import {shapeNsGyro} from './gyro-sensitivity.js';
 // Experimental DS4 USB adapter. USB report layout: Linux hid-playstation.c @ 2b414a95.
 export const filter = Object.freeze({ vendorId: 0x054c, productId: 0x09cc });
 export function ownsPad(pads,f=filter) {
@@ -116,5 +117,10 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
     return 'NS 診断（この画面のみ）: 受信 '+reports+' / 有効 '+r.valid+' / ゼロ '+r.zero+' / 長さ '+r.shape+' / 加速度 '+r.accel+' / 角速度 '+r.gyro+' / 重複 '+r.duplicate+' / descriptor 30:'+ (d?.input30.join(',')||'なし')+' bit, 01:'+(d?.output01.join(',')||'なし')+' bit / 40:'+(r.commands[64]||'未送信')+' / 03:'+(r.commands[3]||'未送信');
   },onChange:fn=>{change=fn;},recenter:()=>{active?.state.reset();change();}, capture:()=>{const ok=active?.state.capture?.()||false;change();return ok;},
     ownsPad:pads=>!!active&&ownsPad(pads,active.ns?switchFilter:filter),
-    sample:s=>active?.device.opened && !doc?.hidden && doc?.hasFocus?.() ? active.state.sample(s,clock.now()) : null};
+    isSwitch:()=>!!active?.ns,
+    sample:(s,sensitivity)=>{
+      if(!active?.device.opened||doc?.hidden||!doc?.hasFocus?.())return null;
+      const value=active.state.sample(s,clock.now());
+      return active.ns?shapeNsGyro(value,sensitivity):value;
+    }};
 }
