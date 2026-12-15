@@ -9,10 +9,9 @@ assert.equal(switchSample({reportId:48,data:new DataView(new ArrayBuffer(47))}),
 let n=0;
 const core=steering(0), p=switchProjection(core,()=>n);
 const rad=Math.PI/180;
-const feed=(a,k=25)=>{for(let j=0;j<k;j++){n+=10;p.update({acc:[0,4096*Math.cos(a*rad),4096*Math.sin(a*rad)],gyro:[0,0,0],tick:n},n)}};
-feed(0,13);assert(p.capture());
-feed(0,20);assert.equal(p.capture(),false);
-feed(40,20);assert(p.capture());assert.equal(p.status(),'returnCenter');
+const feed=(a,k=25,pitch=0)=>{for(let j=0;j<k;j++){n+=10;p.update({acc:[4096*Math.cos(a*rad)*Math.cos(pitch*rad),4096*Math.sin(a*rad)*Math.cos(pitch*rad),4096*Math.sin(pitch*rad)],gyro:[0,0,0],tick:n},n)}};
+feed(0,20,80);assert.equal(p.capture(),false);
+feed(0,20);assert(p.capture());assert.equal(p.status(),'returnCenter');
 feed(40,25);assert.equal(p.sample(0,n),null);
 feed(4,25);assert.equal(p.status(),'ready');assert(p.sample(0,n)<-.015); // a near-center re-arm never re-zeroes the physical center
 feed(0,125);assert.equal(Math.abs(p.sample(0,n)),0);
@@ -27,6 +26,9 @@ feed(45,125);assert(p.sample(0,n)<-.99);
 p.suspend();assert.equal(p.sample(0,n),null);feed(45,25);assert.equal(p.sample(0,n),null);
 feed(0,25);assert.equal(p.status(),'ready');
 p.reset();assert.equal(p.status(),'neutralPrompt');assert.equal(p.sample(0,n),null);
+feed(12,25,30);assert(p.capture());feed(12,25,30);assert.equal(p.peek(n),0);
+feed(32,125,45);assert(p.sample(0,n)<-.38);feed(-8,125,20);assert(p.sample(0,n)>.38);
+assert.equal(p.peek(n+101),null);assert.equal(p.status(),'ready');
 class Bus extends EventTarget {}
 const packetSizes=(id,count)=>[{reportId:id,items:[{reportSize:8,reportCount:count}]}];
 const b=Object.assign(new Bus(),switchFilter,{opened:true,collections:[{inputReports:packetSizes(48,48),outputReports:packetSizes(1,47),children:[]}]});

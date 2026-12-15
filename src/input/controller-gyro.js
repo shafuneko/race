@@ -55,7 +55,11 @@ export function steering(fixedNeutral) {
     if (override) { if (Math.abs(stick)<=.08 && Math.abs(angle)<=3*D) override=false; return null; }
     return Math.sign(angle)*Math.min(1,Math.max(0,(Math.abs(angle)/D-3)/42));
   }
-  return {update,sample,reset,suspend,status:()=>suspended?'recenter':neutral===undefined?'neutral':'ready'};
+  function peek(now) {
+    if(suspended||neutral===undefined||!Number.isFinite(now)||now<last||now-last>100||now-good>100)return null;
+    return Math.sign(angle)*Math.min(1,Math.max(0,(Math.abs(angle)/D-3)/42));
+  }
+  return {update,sample,peek,reset,suspend,status:()=>suspended?'recenter':neutral===undefined?'neutral':'ready'};
 }
 export function createControllerGyro({nav=globalThis.navigator,win=globalThis.window,doc=globalThis.document,clock=globalThis.performance}={}) {
   const hid=nav?.hid, state=steering();
@@ -118,6 +122,11 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
   },onChange:fn=>{change=fn;},recenter:()=>{active?.state.reset();change();}, capture:()=>{const ok=active?.state.capture?.()||false;change();return ok;},
     ownsPad:pads=>!!active&&ownsPad(pads,active.ns?switchFilter:filter),
     isSwitch:()=>!!active?.ns,
+    preview:(pads,sensitivity)=>{
+      if(!active?.device.opened||doc?.hidden||!doc?.hasFocus?.()||!ownsPad(pads,active.ns?switchFilter:filter))return null;
+      const value=active.state.peek(clock.now());
+      return active.ns?shapeNsGyro(value,sensitivity):value;
+    },
     sample:(s,sensitivity)=>{
       if(!active?.device.opened||doc?.hidden||!doc?.hasFocus?.())return null;
       const value=active.state.sample(s,clock.now());

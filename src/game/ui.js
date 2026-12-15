@@ -360,7 +360,7 @@ export function createUI(ctx) {
   let gyroError = false;
   const gyro = ctx.controls.controllerGyro;
   function rerenderGyro() {
-    if (!ctx.signal?.aborted && current === 'settings' && setTab === 'ctl') renderSettings();
+    if (!ctx.signal?.aborted && current === 'settings' && setTab === 'gyro') renderSettings();
   }
   gyro.onChange(rerenderGyro);
   function gyroRow(wheel) {
@@ -372,10 +372,7 @@ export function createUI(ctx) {
     if (status === 'off') return [name, desc + (gyroError ? (' '+({chooser:'機器を選べませんでした。ブラウザーの許可を確認してください。',descriptor:'対応する接続モードを確認できません。',open:'機器を開けません。診断ページを閉じてから再試行してください。',stream:'機器は開けましたが、センサー値が届きませんでした。診断ページを閉じ、パッドを再接続してください。',calibration:'USB の校正データを読めませんでした。'}[gyro.lastFailure()]||'接続できませんでした。')) : '') + (gyroError && gyro.diagnostic() ? ' '+gyro.diagnostic() : ''), wheel ? '' : '<button type="button" data-gyro="connect">接続してオン</button>'];
     const close = ' <button type="button" data-gyro="close">オフ</button>';
     const restart = ' <button type="button" data-gyro="recenter">最初から調整</button>';
-    if (status === 'neutralPrompt' || status === 'rightPrompt') {
-      const center = status === 'neutralPrompt';
-      return [name, center ? 'ハンドルのようにコントローラーを立て、正面のまま静止してください。' : 'ハンドルを右に切るようにコントローラーを 20〜60° 回し、静止してから押してください。', '<button type="button" data-gyro="capture">'+(center?'中央を記録':'右を記録')+'</button>'+(center?'':restart)+close];
-    }
+    if (status === 'neutralPrompt') return [name, 'ボタン面を自分に向け、トリガーを上にしてハンドルのように持ち、中央にしたい姿勢で静止してください。', '<button type="button" data-gyro="capture">中央に合わせる</button>'+close];
     if (status === 'returnCenter') return [name, 'ジャイロを再開するには、記録した中央に戻して少し静止。戻すまでは通常操作です。', restart+close];
     if (status === 'ready') return [name, gyro.ownsPad(ctx.controls.pads()) ? '準備完了。走行時にスティックかアクセルを一度操作してから使えます。' : 'センサー調整済みですが、操作用パッドを確認できません。別のパッドを外して対象パッドを操作してください。確認できるまでは通常操作です。', '<button type="button" data-gyro="recenter">再調整</button>'+close];
     return [name, desc + ' 中央を合わせてから走行してください。', '<button type="button" data-gyro="recenter">中央合わせ</button> <button type="button" data-gyro="close">オフ</button>'];
@@ -409,10 +406,13 @@ export function createUI(ctx) {
           ['変速', 'キーボードは E/Q（操作すると MT）／パッドは RB でアップ・LB でダウン（AT のまま操作可）', seg('auto', [[true, 'AT'], [false, 'MT']])],
           [`<span style="opacity:.7">使用中の機器：${devJP}</span>`, '最後に操作した機器の設定だけを表示しています', ''],
           ...devRows,
-          gyroRow(wheel),
-          ...(gyro.isSwitch() ? [['ジャイロ感度', '中央付近の曲がりやすさ。傾け切ったときの最大舵角は変わりません。', rng('nsGyroSensitivity', 0.4, 1, 0.05, 0.65, '×')]] : []),
         ];
       })(),
+      gyro: [gyroRow(!!settings.wheelMode),
+        ['操作プレビュー','傾きによる操舵量（最大舵角に対する割合）。実際のハンドル角ではありません。',
+          '<div data-gyro-preview style="text-align:center;min-width:105px"><svg width="90" height="90" viewBox="0 0 90 90" aria-hidden="true" style="display:block;margin:auto"><g data-gyro-wheel style="transform-origin:45px 45px" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="45" cy="45" r="35" stroke-width="8"/><path d="M14 37 L45 47 L76 37 M45 47 L45 77" stroke-width="7"/><circle cx="45" cy="47" r="8" fill="currentColor"/><path d="M45 10 L45 16" stroke="#ffd23f" stroke-width="4"/></g></svg><output data-gyro-meter>入力待ち</output></div>'],
+          ...(gyro.isSwitch() ? [['ジャイロ感度', '中央付近の曲がりやすさ。傾け切ったときの最大舵角は変わりません。', rng('nsGyroSensitivity', 0.4, 1, 0.05, 0.65, '×')]] : []),
+      ],
       view: [
         ['カメラ', 'Cキーでも切り替え。ワイド＝広角で外側が流れる／固定＝車の向きと完全に連動', seg('camera', [[0, 'ワイド'], [1, '追従'], [2, '近接'], [3, '固定'], [4, 'ボンネット'], [5, 'バンパー']])],
         ['ゴースト', '自己ベストの走りを半透明で表示', seg('ghost', [[true, 'ON'], [false, 'OFF']])],
@@ -457,7 +457,7 @@ export function createUI(ctx) {
       const action = gyroButton.dataset.gyro;
       if (action === 'connect' && ev.isTrusted && !settings.wheelMode && gyro.status() === 'off') {
         gyroError = !(await gyro.connect());
-      } else if (action === 'capture' && !settings.wheelMode) { if (!gyro.capture()) { gyroButton.textContent = '少し静止して再試行'; return; } }
+      } else if (action === 'capture' && !settings.wheelMode) { if (!gyro.capture()) { gyroButton.textContent = '寝かせず、静止して再試行'; return; } }
       else if (action === 'recenter' && !settings.wheelMode) gyro.recenter();
       else if (action === 'close') await gyro.close();
       else return;
@@ -557,6 +557,20 @@ export function createUI(ctx) {
   function pollPad() {
     if (!isOpen()) return;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    if(current==='settings'&&setTab==='gyro'){
+      const preview=$('setBody').querySelector('[data-gyro-preview]');
+      if(preview){
+        const connected=Array.from(pads).filter(p=>p?.connected);
+        const v=settings.wheelMode||ctx.controls.capture||gyro.status()!=='ready'?null:gyro.preview(connected,settings.nsGyroSensitivity);
+        const wheel=preview.querySelector('[data-gyro-wheel]'), meter=preview.querySelector('[data-gyro-meter]');
+        const pct=v===null?0:Math.round(Math.abs(v)*100);
+        const label=v===null?'入力待ち':pct===0?'中央 0%':(v<0?'右 ':'左 ')+pct+'%';
+        const rotation='rotate('+ (v===null?0:-v*135).toFixed(1) +'deg)';
+        if(wheel.style.transform!==rotation)wheel.style.transform=rotation;
+        if(meter.textContent!==label)meter.textContent=label;
+        preview.dataset.live=v===null?'off':'on';
+      }
+    }
     if (ctx.controls.capture) { for (const p of pads) if (p) padPrev[p.index] = Object.assign(p.buttons.map((b) => b.pressed), { st: {} }); return; }
     for (const p of pads) {
       if (!p) continue;
