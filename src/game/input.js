@@ -2,7 +2,7 @@
 // filtering + steering assist are applied per physics step in `Controls.apply()`.
 import { defaultBindings, migratePadBindings } from '../input/bindings.js';
 import { bindDevices, requestTilt, pads, padVal, pollDevices } from '../input/devices.js';
-import { createControllerGyro, ownsPad } from '../input/controller-gyro.js';
+import { createControllerGyro } from '../input/controller-gyro.js';
 import { filterInput } from '../input/filter.js';
 import { applySteering } from '../assist/steering.js';
 export { ACTIONS, defaultBindings, keyLabel, padLabel } from '../input/bindings.js';
@@ -35,7 +35,7 @@ export class Controls {
   apply(car, dt) {
     filterInput.call(this, car, dt);
     const gyro = this.device === 'gamepad' && !this.menuOpen && !this.capture && !this.settings.wheelMode
-      && this.controllerGyro.status() === 'ready' && ownsPad(this.pads())
+      && this.controllerGyro.status() === 'ready' && this.controllerGyro.ownsPad(this.pads())
       ? this.controllerGyro.sample(this.raw.steer) : null;
     applySteering.call(this, car, dt, gyro);
   }

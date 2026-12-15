@@ -367,9 +367,16 @@ export function createUI(ctx) {
     const name = 'コントローラージャイロ（試験）';
     if (!gyro.supported) return [name, 'このブラウザーでは利用できません。', ''];
     const status = gyro.status();
-    const desc = '純正 DualShock 4（CUH-ZCT2）の USB 接続のみ。初期設定はオフ。使用中は自動カウンターなし。';
+    const desc = '純正 DualShock 4（CUH-ZCT2）の USB、または T4 Cyclone Pro の NS Bluetooth（057e:2009）。初期設定はオフ。接続すると NS モードのセンサー入力を開始します。操舵中は自動カウンターなし。';
     if (status === 'pending') return [name, desc, '<button type="button" disabled>接続確認中…</button>'];
-    if (status === 'off') return [name, desc + (gyroError ? ' 接続できませんでした。USB とブラウザーの許可を確認してください。' : ''), wheel ? '' : '<button type="button" data-gyro="connect">接続してオン</button>'];
+    if (status === 'off') return [name, desc + (gyroError ? ' 接続できませんでした。接続モードとブラウザーの許可を確認してください。' : ''), wheel ? '' : '<button type="button" data-gyro="connect">接続してオン</button>'];
+    const close = ' <button type="button" data-gyro="close">オフ</button>';
+    if (status === 'neutralPrompt' || status === 'rightPrompt') {
+      const center = status === 'neutralPrompt';
+      return [name, center ? 'ハンドルのようにコントローラーを立て、正面のまま静止してください。' : 'ハンドルを右に切るようにコントローラーを 20〜60° 回し、静止してから押してください。', '<button type="button" data-gyro="capture">'+(center?'中央を記録':'右を記録')+'</button>'+close];
+    }
+    if (status === 'returnCenter') return [name, '中央に戻し、少し静止してください。', close];
+    if (status === 'ready') return [name, gyro.ownsPad(ctx.controls.pads()) ? '準備完了。走行時にスティックかアクセルを一度操作してから使えます。' : 'センサー調整済みですが、操作用パッドを確認できません。別のパッドを外して対象パッドを操作してください。確認できるまでは通常操作です。', '<button type="button" data-gyro="recenter">再調整</button>'+close];
     return [name, desc + ' 中央を合わせてから走行してください。', '<button type="button" data-gyro="recenter">中央合わせ</button> <button type="button" data-gyro="close">オフ</button>'];
   }
   function renderSettings() {
@@ -448,7 +455,8 @@ export function createUI(ctx) {
       const action = gyroButton.dataset.gyro;
       if (action === 'connect' && ev.isTrusted && !settings.wheelMode && gyro.status() === 'off') {
         gyroError = !(await gyro.connect());
-      } else if (action === 'recenter' && !settings.wheelMode) gyro.recenter();
+      } else if (action === 'capture' && !settings.wheelMode) { if (!gyro.capture()) { gyroButton.textContent = '少し静止して再試行'; return; } }
+      else if (action === 'recenter' && !settings.wheelMode) gyro.recenter();
       else if (action === 'close') await gyro.close();
       else return;
       rerenderGyro();

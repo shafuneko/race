@@ -25,7 +25,7 @@ assert.equal(q.sample(0,n+101),null);assert.equal(q.status(),'recenter');
 class Bus extends EventTarget {}
 const hid=new Bus(),win=new Bus(),doc=new Bus(),dev=Object.assign(new Bus(),filter,{opened:false,async open(){this.opened=true},async close(){this.opened=false},async receiveFeatureReport(i){assert.equal(i,2);return f}});
 win.isSecureContext=true;doc.hasFocus=()=>true;
-let requests=0;hid.requestDevice=async x=>{requests++;assert.deepEqual(x.filters,[filter]);return [dev];};
+let requests=0;hid.requestDevice=async x=>{requests++;assert.deepEqual(x.filters,[filter,{vendorId:0x057e,productId:0x2009}]);return [dev];};
 const p=createControllerGyro({nav:{hid},win,doc,clock:{now:()=>n}});
 assert.equal(p.status(),'off');assert.equal(requests,0);assert.equal(p.sample(0),null);
 assert.equal(await p.connect(),true);assert.equal(p.status(),'neutral');assert.equal(p.sample(0),null);
