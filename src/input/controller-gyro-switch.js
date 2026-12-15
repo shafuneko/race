@@ -113,9 +113,10 @@ export function switchProjection(core,now=()=>performance.now()){
   }
   function update(s,t){
     const m=mag(s.acc);
-    if (!m)return;
-    const g=s.acc.map(v=>v/m);
-    if(mag(s.gyro)>Math.PI/18)last=undefined;
+    const speed=mag(s.gyro);
+    if(!Number.isFinite(m)||!Number.isFinite(speed)||m>40000||speed>60||s.gyro.some(v=>Math.abs(v)>=32767*(Math.PI/180)/16.384)||(!m&&!speed))return;
+    const g=m?s.acc.map(v=>v/m):null;
+    if(!g||speed>Math.PI/18)last=undefined;
     else {
       const stable=last&&t>last.at&&t-last.at<100&&dot(last.g,g)>.9995&&Math.abs(last.norm/m-1)<.05;
       last={g,norm:m,at:t,since:stable?last.since:t,n:stable?last.n+1:1};
