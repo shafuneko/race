@@ -98,14 +98,24 @@ export function updatePowertrain(dt, throttle, brake) {
       // drive + rolling resistance, then the tyre's torque - which may pull the wheel to the speed of the ground
       // but never past it in one step (explicit tyre torque overshoots when Fz spikes, e.g. a kerb strike or a
       // wall hit, and the oscillation can run away), then Coulomb brakes
-      let om = w.omega + (w.driveT - rollT(w)) / w.inertia * dt;
+      const rolling=rollT(w);
+      let om = w.omega + (w.driveT - rolling) / w.inertia * dt;
+      const beforeTire=om;
       if (w.contact) {
         const og = (w.Vx || 0) / w.Rl, o2 = om - w.fx * w.Rl / w.inertia * dt;
         om = (om - og) * (o2 - og) < 0 ? og : o2;
       } else om *= 1 - min(1, dt * 0.4);                          // airborne: bearing / brake drag
       const bImp = w.brakeT / w.inertia * dt;
+      const beforeBrake=om;
       if (abs(om) <= bImp) om = 0;
       else om -= sign(om) * bImp;
+      const trace=this.forceTrace;
+      if(trace){
+        trace.record('torque','駆動',w.i,w.wc,w.lat,w.driveT,'N·m');
+        trace.record('torque','転がり抵抗',w.i,w.wc,w.lat,-rolling,'N·m');
+        trace.record('torque',w.contact?'接地反力':'空転抵抗',w.i,w.wc,w.lat,(beforeBrake-beforeTire)*w.inertia/dt,'N·m');
+        trace.record('torque','ブレーキ',w.i,w.wc,w.lat,(om-beforeBrake)*w.inertia/dt,'N·m');
+      }
       // safety net: tread speed within ground speed + 70 m/s
       const lim = (abs(w.Vx || 0) + 70) / w.Rl;
       w.omega = !(om === om) ? 0 : clamp(om, -lim, lim);
