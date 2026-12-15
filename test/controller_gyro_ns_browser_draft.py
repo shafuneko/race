@@ -3,7 +3,7 @@
 import os, json
 from playwright.sync_api import sync_playwright, expect
 
-INIT = "(() => {\n const pad={id:'QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)',connected:true,index:0,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},()=>({value:0,pressed:false,touched:false}))};\n let angle=0, streaming=false, enabled=false, tick=0, requests=0;\n const sizes=(reportId,reportCount)=>[{reportId,items:[{reportSize:8,reportCount}]}];\n const d=Object.assign(new EventTarget(),{vendorId:0x057e,productId:0x2009,opened:false,collections:[{inputReports:sizes(0x30,48),outputReports:sizes(1,47),children:[]}],async open(){this.opened=true;},async close(){this.opened=false;}});\n function emit(reportId,data){d.dispatchEvent(Object.assign(new Event('inputreport'),{device:d,reportId,data}));}\n d.sendReport=async (id,p)=>{\n  if(id!==1||p.length!==47||!([64,3].includes(p[9])))throw Error('unexpected HID output');\n  if(p[9]===64&&p[10]===1)enabled=true;\n  if(p[9]===3&&p[10]===48&&enabled)streaming=true;\n  const a=new DataView(new ArrayBuffer(14)); a.setUint8(12,128);a.setUint8(13,p[9]);emit(0x21,a);\n };\n const hid=new EventTarget();\n hid.requestDevice=async ({filters})=>{requests++;if(!navigator.userActivation.isActive||!filters.some(f=>f.vendorId===0x057e&&f.productId===0x2009))throw Error('unexpected activation/filter');return [d];};\n Object.defineProperty(navigator,'hid',{value:hid,configurable:true});\n Object.defineProperty(navigator,'getGamepads',{value:()=>[pad,null,null,null],configurable:true});\n setInterval(()=>{\n  if(!streaming||!d.opened)return;\n  const a=new DataView(new ArrayBuffer(48));a.setUint8(0,tick++&255);\n  const t=angle*Math.PI/180;\n  a.setInt16(38,Math.round(Math.cos(t)*4096),true);a.setInt16(40,Math.round(Math.sin(t)*4096),true);\n  emit(0x30,a);\n },16);\n window.qa={pad,setAngle:a=>{angle=a},stop:()=>{streaming=false},requests:()=>requests};\n})();"
+INIT = "(() => {\n const pad={id:'QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)',connected:true,index:0,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},()=>({value:0,pressed:false,touched:false}))};\n let angle=0, streaming=false, enabled=false, tick=0, requests=0;\n const sizes=(reportId,reportCount)=>[{reportId,items:[{reportSize:8,reportCount}]}];\n const d=Object.assign(new EventTarget(),{vendorId:0x057e,productId:0x2009,opened:false,collections:[{inputReports:sizes(0x30,48),outputReports:sizes(1,47),children:[]}],async open(){this.opened=true;},async close(){this.opened=false;}});\n function emit(reportId,data){d.dispatchEvent(Object.assign(new Event('inputreport'),{device:d,reportId,data}));}\n d.sendReport=async (id,p)=>{\n  if(id!==1||p.length!==47||!([64,3].includes(p[9])))throw Error('unexpected HID output');\n  if(p[9]===64&&p[10]===1)enabled=true;\n  if(p[9]===3&&p[10]===48&&enabled)streaming=true;\n  const a=new DataView(new ArrayBuffer(14)); a.setUint8(12,128);a.setUint8(13,p[9]);emit(0x21,a);\n };\n const hid=new EventTarget();\n hid.requestDevice=async ({filters})=>{requests++;if(!navigator.userActivation.isActive||!filters.some(f=>f.vendorId===0x057e&&f.productId===0x2009))throw Error('unexpected activation/filter');return [d];};\n Object.defineProperty(navigator,'hid',{value:hid,configurable:true});\n Object.defineProperty(navigator,'getGamepads',{value:()=>[pad,null,null,null],configurable:true});\n setInterval(()=>{\n  if(!streaming||!d.opened)return;\n  const a=new DataView(new ArrayBuffer(48));a.setUint8(0,tick++&255);\n  const t=angle*Math.PI/180;\n  a.setInt16(38,Math.round(Math.cos(t)*4096),true);a.setInt16(40,Math.round(Math.sin(t)*4096),true);\n  emit(0x30,a);\n },16);\n window.qa={pad,setAngle:a=>{angle=a},stop:()=>{streaming=false},resume:()=>{streaming=true},requests:()=>requests};\n})();"
 
 
 PADDED = os.environ.get("CONTROLLER_QA_PADDED", "")
@@ -62,6 +62,22 @@ with sync_playwright() as playwright:
             cap.click()
             page.evaluate("qa.setAngle(0)")
             expect(page.locator('#setBody [data-gyro=recenter]')).to_have_text("再調整")
+            # Reset once while ready, then restart once midway through calibration.
+            page.locator('#setBody [data-gyro=recenter]').click()
+            expect(cap).to_have_text("中央を記録")
+            page.wait_for_timeout(350)
+            cap.click()
+            expect(cap).to_have_text("右を記録")
+            page.locator('#setBody [data-gyro=recenter]').click()
+            expect(cap).to_have_text("中央を記録")
+            page.wait_for_timeout(350)
+            cap.click()
+            expect(cap).to_have_text("右を記録")
+            page.evaluate("qa.setAngle(40)")
+            page.wait_for_timeout(350)
+            cap.click()
+            page.evaluate("qa.setAngle(0)")
+            expect(page.locator('#setBody [data-gyro=recenter]')).to_have_text("再調整")
             page.keyboard.press("Escape")
             page.locator("#scrPause [data-act=resume]:visible").click()
             # A deliberate stick pulse activates the Gamepad but then returns to zero.
@@ -85,7 +101,15 @@ with sync_playwright() as playwright:
             page.evaluate("qa.pad.id='QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)'")
             page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro'")
             page.evaluate("qa.stop()")
-            page.wait_for_function("window.__game.controls.steeringDebug?.mode!=='gyro' && window.__game.controls.controllerGyro.status()==='recenter'")
+            page.wait_for_function("window.__game.controls.steeringDebug?.mode!=='gyro' && window.__game.controls.controllerGyro.status()==='returnCenter'")
+            page.evaluate("qa.resume()")
+            page.wait_for_timeout(300)
+            assert page.evaluate("window.__game.controls.steeringDebug?.mode!=='gyro'")
+            page.evaluate("qa.setAngle(0)")
+            page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
+            page.evaluate("qa.setAngle(45)")
+            page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && window.__game.car.input.steer<-.8")
+            print("PASS recovery ignores held tilt after packet pause, then recovers at center without re-pairing")
             assert page.evaluate("qa.writes()") == (0 if PASSIVE or PADDED == "passive" else 2)
             assert not errors, errors
             print("NS attempt mode=" + (PADDED or "legacy") + "; HID writes=" + str(page.evaluate("qa.writes()")))

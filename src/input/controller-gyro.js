@@ -20,7 +20,7 @@ export function parseInput(e, c) {
   const i = k => d.getInt16(k, true);
   return {gyro:c.g.map((s,j) => s*i(13+2*j)), acc:c.a.map(([p,n],j) => (2*i(19+2*j)-p-n)/(p-n)), tick:d.getUint16(9,true)};
 }
-export function steering() {
+export function steering(fixedNeutral) {
   let last, tick, good, streak, neutral, angle, base, bias, override, suspended;
   function reset() { last=-Infinity; tick=undefined; good=-Infinity; streak=0; neutral=undefined; angle=0; base=0; bias=[0,0,0]; override=false; suspended=false; }
   function suspend() { reset(); suspended=true; }
@@ -37,7 +37,7 @@ export function steering() {
       if (!grav || Math.hypot(...w)>10*D || (streak && Math.abs(wrap(rel-base))>2*D)) { streak=0; bias=[0,0,0]; return; }
       if (!streak) { base=rel; good=now; }
       for (let j=0;j<3;j++) bias[j]+=w[j];
-      if (++streak>=12 && now-good>=120) { bias=bias.map(v=>v/streak); neutral=rel; good=now; }
+      if (++streak>=12 && now-good>=120) { bias=bias.map(v=>v/streak); neutral=fixedNeutral ?? rel; angle=wrap(rel-neutral); good=now; }
       return;
     }
     if (!grav) return;
@@ -99,7 +99,7 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
         cal=parseFactory(await device.receiveFeatureReport(2));
         if(!cal||token!==epoch)return false;
       }
-      state.reset(); active={device,cal,ns,padded:ns&&paddedSwitchInput(device),state:ns?switchProjection(state):state};
+      state.reset(); active={device,cal,ns,padded:ns&&paddedSwitchInput(device),state:ns?switchProjection(steering(0)):state};
       device.addEventListener('inputreport',input); hid.addEventListener('disconnect',disconnect);
       win.addEventListener('blur',blur); doc.addEventListener('visibilitychange',blur);
       return true;
