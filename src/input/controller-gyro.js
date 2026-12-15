@@ -59,7 +59,7 @@ export function steering() {
 export function createControllerGyro({nav=globalThis.navigator,win=globalThis.window,doc=globalThis.document,clock=globalThis.performance}={}) {
   const hid=nav?.hid, state=steering();
   const supported=!!win?.isSecureContext && typeof hid?.requestDevice==='function';
-  let active, pending=false, epoch=0, change=()=>{}, failure='';
+  let active, pending=false, epoch=0, change=()=>{}, failure='', receipt;
   const status=()=>pending?'pending':active?active.state.status():'off';
   const blur=()=>{active?.state.suspend();change();};
   const input=e=>{
@@ -77,7 +77,7 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
   }
   async function connect() {
     if (!supported || active || pending) return false;
-    pending=true; failure='chooser'; const token=++epoch; let device, opened=false;
+    pending=true; failure='chooser'; receipt=undefined; const token=++epoch; let device, opened=false;
     try {
       const request=hid.requestDevice({filters:[filter,switchFilter]}); change();
       const devices=await request;
@@ -88,10 +88,17 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
       if (!ns&&!matches(device,filter)) return false;
       failure='open';
       if (device.opened) return false;
-      await device.open(); opened=true;
-      failure=ns?'stream':'calibration';
-      const cal=ns?null:parseFactory(await device.receiveFeatureReport(2));
-      if (token!==epoch || (ns ? !await openSwitchStream(device) : !cal) || token!==epoch) return false;
+      let cal=null;
+      if(ns){
+        receipt={reports:{},commands:{},valid:0,shape:0,zero:0,accel:0,gyro:0,duplicate:0};
+        if(!await openSwitchStream(device,receipt,async()=>{
+          await device.open(); opened=true; failure='stream'; return token===epoch;
+        })||token!==epoch)return false;
+      }else{
+        await device.open();opened=true;failure='calibration';
+        cal=parseFactory(await device.receiveFeatureReport(2));
+        if(!cal||token!==epoch)return false;
+      }
       state.reset(); active={device,cal,ns,state:ns?switchProjection(state):state};
       device.addEventListener('inputreport',input); hid.addEventListener('disconnect',disconnect);
       win.addEventListener('blur',blur); doc.addEventListener('visibilitychange',blur);
@@ -102,7 +109,12 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
       pending=false; change();
     }
   }
-  return {supported,status,connect,close,lastFailure:()=>failure,onChange:fn=>{change=fn;},recenter:()=>{active?.state.reset();change();}, capture:()=>{const ok=active?.state.capture?.()||false;change();return ok;},
+  return {supported,status,connect,close,lastFailure:()=>failure, diagnostic:()=>{
+    if(!receipt)return '';
+    const r=receipt,d=r.descriptor;
+    const reports=Object.entries(r.reports).map(([id,n])=>id+'×'+n).join(', ')||'なし';
+    return 'NS 診断（この画面のみ）: 受信 '+reports+' / 有効 '+r.valid+' / ゼロ '+r.zero+' / 長さ '+r.shape+' / 加速度 '+r.accel+' / 角速度 '+r.gyro+' / 重複 '+r.duplicate+' / descriptor 30:'+ (d?.input30.join(',')||'なし')+' bit, 01:'+(d?.output01.join(',')||'なし')+' bit / 40:'+(r.commands[64]||'未送信')+' / 03:'+(r.commands[3]||'未送信');
+  },onChange:fn=>{change=fn;},recenter:()=>{active?.state.reset();change();}, capture:()=>{const ok=active?.state.capture?.()||false;change();return ok;},
     ownsPad:pads=>!!active&&ownsPad(pads,active.ns?switchFilter:filter),
     sample:s=>active?.device.opened && !doc?.hidden && doc?.hasFocus?.() ? active.state.sample(s,clock.now()) : null};
 }

@@ -11,6 +11,10 @@ INIT = INIT.replace("let angle=0", "let writes=0, angle=0").replace("d.sendRepor
 if PASSIVE:
     INIT = INIT.replace("streaming=false", "streaming=true", 1).replace("outputReports:sizes(1,47)", "outputReports:[]")
 
+ZERO = os.environ.get("CONTROLLER_QA_ZERO") == "1"
+if ZERO:
+    INIT = INIT.replace("Math.round(Math.cos(t)*4096)", "0").replace("Math.round(Math.sin(t)*4096)", "0")
+
 with sync_playwright() as playwright:
     browser = playwright.chromium.launch(executable_path="/usr/bin/google-chrome", chromium_sandbox=True, args=["--use-angle=swiftshader", "--enable-unsafe-swiftshader"])
     ctx = browser.new_context(viewport={"width": 1280, "height": 800})
@@ -34,36 +38,43 @@ with sync_playwright() as playwright:
         page.locator("#setTabs [data-tab=ctl]").click()
         page.locator('#setBody [data-gyro=connect]').click()
         assert page.evaluate("qa.requests()") == 1
-        cap=page.locator('#setBody [data-gyro=capture]')
-        expect(cap).to_have_text("中央を記録")
-        page.wait_for_timeout(400)
-        cap.click()
-        expect(cap).to_have_text("右を記録")
-        page.evaluate("qa.setAngle(40)")
-        page.wait_for_timeout(400)
-        cap.click()
-        page.evaluate("qa.setAngle(0)")
-        expect(page.locator('#setBody [data-gyro=recenter]')).to_have_text("再調整")
-        page.keyboard.press("Escape")
-        page.locator("#scrPause [data-act=resume]:visible").click()
-        # A deliberate stick pulse activates the Gamepad but then returns to zero.
-        page.evaluate("qa.pad.axes[0]=.20")
-        page.wait_for_function("window.__game.controls.device==='gamepad'")
-        page.evaluate("qa.pad.axes[0]=0")
-        page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
-        for angle, expr in [(45,">.8"),(-45,"<-.8")]:
-            page.evaluate("(a)=>qa.setAngle(a)",angle)
-            page.wait_for_function("(()=>{const a=window.__game;return a.controls.steeringDebug?.mode==='gyro' && a.controls.steeringDebug.base===0 && a.car.input.steer"+expr+"})()")
-        page.evaluate("qa.pad.id='QA unrelated pad'")
-        page.wait_for_function("window.__game.controls.steeringDebug?.mode!=='gyro'")
-        page.evaluate("qa.pad.id='QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)'")
-        page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro'")
-        page.evaluate("qa.stop()")
-        page.wait_for_function("window.__game.controls.steeringDebug?.mode!=='gyro' && window.__game.controls.controllerGyro.status()==='recenter'")
-        assert page.evaluate("qa.writes()") == (0 if PASSIVE else 2)
-        assert not errors, errors
-        print("passive stream without output descriptor: zero HID writes" if PASSIVE else "cold stream: two documented HID writes")
-        print("PASS real Settings clicks; synthetic NS permission, ACK, calibration, ±hold with zero auto counter, nonmatch and stale")
+        if ZERO:
+            expect(page.locator('#setBody')).to_contain_text("センサー値が届きませんでした", timeout=10000)
+            receipt=page.locator('#setBody').inner_text()
+            assert "NS 診断" in receipt and "03:0x30/48" in receipt and "40:ACK" in receipt and "03:ACK" in receipt and "有効 0" in receipt
+            assert not errors, errors
+            print("PASS local NS diagnostic receipt distinguishes all-zero frames from no reports")
+        else:
+            cap=page.locator('#setBody [data-gyro=capture]')
+            expect(cap).to_have_text("中央を記録")
+            page.wait_for_timeout(400)
+            cap.click()
+            expect(cap).to_have_text("右を記録")
+            page.evaluate("qa.setAngle(40)")
+            page.wait_for_timeout(400)
+            cap.click()
+            page.evaluate("qa.setAngle(0)")
+            expect(page.locator('#setBody [data-gyro=recenter]')).to_have_text("再調整")
+            page.keyboard.press("Escape")
+            page.locator("#scrPause [data-act=resume]:visible").click()
+            # A deliberate stick pulse activates the Gamepad but then returns to zero.
+            page.evaluate("qa.pad.axes[0]=.20")
+            page.wait_for_function("window.__game.controls.device==='gamepad'")
+            page.evaluate("qa.pad.axes[0]=0")
+            page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
+            for angle, expr in [(45,">.8"),(-45,"<-.8")]:
+                page.evaluate("(a)=>qa.setAngle(a)",angle)
+                page.wait_for_function("(()=>{const a=window.__game;return a.controls.steeringDebug?.mode==='gyro' && a.controls.steeringDebug.base===0 && a.car.input.steer"+expr+"})()")
+            page.evaluate("qa.pad.id='QA unrelated pad'")
+            page.wait_for_function("window.__game.controls.steeringDebug?.mode!=='gyro'")
+            page.evaluate("qa.pad.id='QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)'")
+            page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro'")
+            page.evaluate("qa.stop()")
+            page.wait_for_function("window.__game.controls.steeringDebug?.mode!=='gyro' && window.__game.controls.controllerGyro.status()==='recenter'")
+            assert page.evaluate("qa.writes()") == (0 if PASSIVE else 2)
+            assert not errors, errors
+            print("passive stream without output descriptor: zero HID writes" if PASSIVE else "cold stream: two documented HID writes")
+            print("PASS real Settings clicks; synthetic NS permission, ACK, calibration, ±hold with zero auto counter, nonmatch and stale")
     except BaseException:
         page.screenshot(path="controller-browser-failure.png", full_page=True)
         print(json.dumps({"errors": errors, "url": page.url, "text": page.locator("body").inner_text()[:2400]}, ensure_ascii=False))
