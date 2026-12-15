@@ -10,6 +10,7 @@ import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { SURF } from '../sim/track-core.js';
 import { idealLap } from '../sim/laptime.js';
 import { buildSpec } from '../sim/carspec.js';
+import { buildStandSteps } from './paddock-geometry.js';
 import { naturalDaySky } from './day-sky.js';
 
 function canvasTex(w, h, draw, repeat = true) {
@@ -21,7 +22,7 @@ function canvasTex(w, h, draw, repeat = true) {
   t.anisotropy = 8;
   return t;
 }
-function rand(seed) { let a = seed >>> 0; return () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; }
+function rand(seed) { let a = seed >>> 0; const next = () => { a = (a + 0x6d2b79f5) >>> 0; let t = a; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }; next.skip = (n) => { a = (a + Math.imul(0x6d2b79f5, n)) >>> 0; }; return next; }
 
 
 // ---------- shared shader pieces: world-space value-noise fbm (breaks tiling, adds natural variation) ----------
@@ -85,12 +86,8 @@ function makeTextures(venue = 'KIRISHIMA RING', sugo = false, printed = false) {
     for (let k = 0; k < 3; k++) { g.beginPath(); let x = R() * w; g.moveTo(x, 0); for (let y = 0; y <= h; y += 16) { x += (R() - 0.5) * 3; g.lineTo(x, y); } g.stroke(); }
   });
   asphalt.repeat.set(1, 1);
-  const noiseGray = canvasTex(256, 256, (g, w, h) => {
-    const id = g.createImageData(w, h); const d = id.data;
-    for (let i = 0; i < d.length; i += 4) { const n = 200 + (R() - 0.5) * 90; d[i] = d[i + 1] = d[i + 2] = n; d[i + 3] = 255; }
-    g.putImageData(id, 0, 0);
-    for (let k = 0; k < 400; k++) { g.fillStyle = `rgba(255,255,255,${R() * 0.15})`; g.fillRect(R() * w, R() * h, 2 + R() * 6, 1 + R() * 3); }
-  });
+  // Preserve the shared seed: one draw per removed pixel and five per speckle.
+  R.skip(256 * 256 + 400 * 5);
   const curb = canvasTex(64, 256, (g, w, h) => {
     // Painted concrete: dedicate a seed so the other atlases remain unchanged.
     const R = rand(212), image = g.createImageData(w, h), data = image.data;
@@ -210,7 +207,7 @@ function makeTextures(venue = 'KIRISHIMA RING', sugo = false, printed = false) {
   const meanOf = (t) => { const c = t.image, d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let a = 0; for (let i = 0; i < d.length; i += 4) a += d[i]; return a / (d.length / 4) / 255; };
   grassDet.userData.mean = meanOf(grassDet);
   asphalt.userData.meanLin = Math.pow(meanOf(asphalt), 2.2);
-  return { asphalt, noiseGray, curb, barrier, barrierRight, checker, asphaltN, asphaltR, blades, grassDet };
+  return { asphalt, curb, barrier, barrierRight, checker, asphaltN, asphaltR, blades, grassDet };
 }
 
 export const grassTime = { value: 0 };
@@ -873,20 +870,25 @@ export function buildWorld(scene, track, quality, terrain) {
     const crowdMat = new THREE.MeshStandardMaterial({ map: crowd, roughness: 0.9 });
     const pads = [];
     const real = !!track.layout.real, stSide = -paddock.pitSide;
+    const stepMats = [crowdMat, standMat];
+    let tiers;
     for (let s = real ? paddock.a + 30 : 60; s < (real ? paddock.b - 28 : 420); s += 60) {
       const i = ((Math.round(s / ds) % N) + N) % N;
       const d = stSide * ((stSide > 0 ? track.wallL[i] : track.wallR[i]) + 6);
       const p = poseFrame(s, d);
       if (real && !clearOfRoad(p.x, p.z, p.yaw - stSide * Math.PI / 2, 29, -14, 2)) continue;
       const grp = new THREE.Group();
-      for (let k = 0; k < 8; k++) {
-        const step = new THREE.Mesh(new THREE.BoxGeometry(56, 0.9, 1.6), [crowdMat, crowdMat, standMat, standMat, crowdMat, crowdMat]);
-        step.position.set(0, 0.45 + k * 0.9, -k * 1.6);
-        step.castShadow = k === 7; step.receiveShadow = true;
-        grp.add(step);
-      }
-      const back = new THREE.Mesh(new THREE.BoxGeometry(56, 10, 1), standMat); back.position.set(0, 5, -13.5); grp.add(back);
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(58, 0.4, 16), new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.4, metalness: 0.3 }));
+      // Batch per stand, keeping the upper tier and roof as independent shadow casters.
+      tiers ??= {
+        lower: buildStandSteps(0, 7), top: buildStandSteps(7, 1),
+        back: new THREE.BoxGeometry(56, 10, 1), roof: new THREE.BoxGeometry(58, 0.4, 16),
+        roofMat: new THREE.MeshStandardMaterial({ color: 0xeeeeee, roughness: 0.4, metalness: 0.3 }),
+      };
+      const lower = new THREE.Mesh(tiers.lower, stepMats), top = new THREE.Mesh(tiers.top, stepMats);
+      lower.receiveShadow = top.receiveShadow = top.castShadow = true;
+      grp.add(lower, top);
+      const back = new THREE.Mesh(tiers.back, standMat); back.position.set(0, 5, -13.5); grp.add(back);
+      const roof = new THREE.Mesh(tiers.roof, tiers.roofMat);
       roof.position.set(0, 11, -6); roof.rotation.x = -0.08; roof.castShadow = true; grp.add(roof);
       grp.position.set(p.x, p.y, p.z);
       grp.rotation.y = p.yaw - stSide * Math.PI / 2; // local +Z faces the track
