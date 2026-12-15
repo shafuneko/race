@@ -7,7 +7,7 @@ assert.equal(switchSample({reportId:48,data:frame}).acc[0],-123);
 assert.equal(switchSample({reportId:63,data:frame}),null);
 assert.equal(switchSample({reportId:48,data:new DataView(new ArrayBuffer(47))}),null);
 let n=0;
-const core=steering(0), p=switchProjection(core,()=>n);
+const core=steering(0,true), p=switchProjection(core,()=>n);
 const rad=Math.PI/180;
 const feed=(a,k=25,pitch=0)=>{for(let j=0;j<k;j++){n+=10;p.update({acc:[4096*Math.cos(a*rad)*Math.cos(pitch*rad),4096*Math.sin(a*rad)*Math.cos(pitch*rad),4096*Math.sin(pitch*rad)],gyro:[0,0,0],tick:n},n)}};
 feed(0,20,80);assert.equal(p.capture(),false);
@@ -31,6 +31,27 @@ feed(24,25,30);assert(p.capture());feed(24,25,30);assert.equal(p.peek(n),0);
 feed(12,25,30);assert(p.capture());feed(12,25,30);assert.equal(p.peek(n),0);
 feed(32,125,45);assert(p.sample(0,n)<-.38);feed(-8,125,20);assert(p.sample(0,n)>.38);
 assert.equal(p.peek(n+101),null);assert.equal(p.status(),'ready');
+p.reset();feed(0,25,30);assert(p.capture());feed(0,25,30);
+for(const direction of [1,-1]){
+ for(const a of [45,60,75,90,105,150,179,185,170,120,60]){
+   feed(direction*a,125,42);
+   assert(p.sample(0,n)*direction<-.98);
+   assert(p.peek(n)*direction<-.98);
+ }
+ feed(0,125,30);assert.equal(p.sample(0,n),0);
+ feed(direction*112,125,30);assert(p.sample(0,n)*direction<-.98);
+ feed(0,125,30);assert.equal(p.sample(0,n),0);
+}
+// Beyond one revolution, re-arm instead of guessing a wrap direction.
+for(const a of [60,120,180,240,300,350,375])feed(a,125,30);
+assert.equal(p.sample(0,n),null);feed(0,25,30);assert.equal(p.sample(0,n),0);
+// Invalid near-flat pose still falls back; returning to neutral re-arms.
+feed(75,125,82);assert.equal(p.sample(0,n),null);
+feed(0,25,30);assert.equal(p.sample(0,n),0);
+const ds=steering();let tick=0;
+for(let j=0;j<25;j++){tick+=10;ds.update({gyro:[0,0,0],acc:[0,1,0],tick},tick);}
+for(let j=0;j<125;j++){tick+=10;ds.update({gyro:[0,0,0],acc:[Math.sin(112*rad),Math.cos(112*rad),0],tick},tick);}
+assert.equal(ds.status(),'recenter');assert.equal(ds.sample(0,tick),null);
 class Bus extends EventTarget {}
 const packetSizes=(id,count)=>[{reportId:id,items:[{reportSize:8,reportCount:count}]}];
 const b=Object.assign(new Bus(),switchFilter,{opened:true,collections:[{inputReports:packetSizes(48,48),outputReports:packetSizes(1,47),children:[]}]});

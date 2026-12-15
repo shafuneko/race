@@ -94,6 +94,21 @@ with sync_playwright() as playwright:
             recenter.click()
             expect(preview.locator('[data-gyro-meter]')).to_have_text("中央 0%")
             print("PASS separate wheel tab, near-flat rejection, chosen reclined center, signed live preview and focus")
+            if PADDED == "passive":
+                meter=preview.locator('[data-gyro-meter]')
+                page.evaluate("qa.setAngle(75);qa.setPitch(35)")
+                expect(meter).to_have_text("右 100%")
+                page.evaluate("qa.setAngle(108)")
+                expect(meter).to_have_text("右 100%")
+                page.evaluate("qa.setAngle(150)")
+                expect(meter).to_have_text("右 100%")
+                page.evaluate("qa.setAngle(183)")
+                expect(meter).to_have_text("右 100%")
+                page.evaluate("qa.setAngle(100)")
+                expect(meter).to_have_text("右 100%")
+                page.evaluate("qa.setAngle(0);qa.setPitch(0)")
+                expect(meter).to_have_text("中央 0%")
+                print("PASS settings preview full lock survives large hold and returns to center")
             page.keyboard.press("Escape")
             page.locator("#scrPause [data-act=resume]:visible").click()
             # A deliberate stick pulse activates the Gamepad but then returns to zero.
@@ -127,6 +142,16 @@ with sync_playwright() as playwright:
             page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && window.__game.car.input.steer<-.8")
             print("PASS recovery ignores held tilt after packet pause, then recovers at center without re-pairing")
             if PADDED == "passive":
+                # Advance through the ±180° representation seam without clipping the physical hold.
+                for sign in (1,-1):
+                    page.evaluate("qa.setAngle(0);qa.setPitch(0)")
+                    page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
+                    for angle in (60,90,110,165,185,150,75):
+                        page.evaluate("([a,p])=>{qa.setAngle(a);qa.setPitch(p)}",[angle*sign,38])
+                        page.wait_for_function("(sign)=>{const g=window.__game;return g.controls.steeringDebug?.mode==='gyro' && g.controls.steeringDebug.base===0 && g.car.input.steer*sign<-.97;}",arg=sign)
+                page.evaluate("qa.setAngle(0);qa.setPitch(0)")
+                page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
+                print("PASS held right/left full lock through 60–185 degrees and back to center")
                 def set_gain(expected, key=None):
                     page.evaluate("qa.setAngle(0)")
                     page.keyboard.press("Escape")

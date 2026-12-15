@@ -21,7 +21,7 @@ export function parseInput(e, c) {
   const i = k => d.getInt16(k, true);
   return {gyro:c.g.map((s,j) => s*i(13+2*j)), acc:c.a.map(([p,n],j) => (2*i(19+2*j)-p-n)/(p-n)), tick:d.getUint16(9,true)};
 }
-export function steering(fixedNeutral) {
+export function steering(fixedNeutral, continuousRoll=false) {
   let last, tick, good, streak, neutral, angle, base, bias, override, suspended;
   function reset() { last=-Infinity; tick=undefined; good=-Infinity; streak=0; neutral=undefined; angle=0; base=0; bias=[0,0,0]; override=false; suspended=false; }
   function suspend() { reset(); suspended=true; }
@@ -45,8 +45,12 @@ export function steering(fixedNeutral) {
     good=now;
     const [wx,wy,wz]=w.map((v,j)=>v-bias[j]);
     const pred=angle+(wz-z*(wx*x+wy*y)/xy)*Math.min(.025,dt);
-    angle=wrap(pred+(1-Math.exp(-dt/.16))*wrap(rel-neutral-pred));
-    if (Math.abs(angle)>100*D) suspend();
+    const next=pred+(1-Math.exp(-dt/.16))*wrap(rel-neutral-pred);
+    // Nintendo wheel mode tracks a continuous roll; wrapping the command would
+    // flip the steering at the ±180° seam. The published command still clamps at full lock.
+    angle=continuousRoll?next:wrap(next);
+    // Refuse more than one full revolution rather than choosing a wrapped side.
+    if (!Number.isFinite(angle)||Math.abs(angle)>(continuousRoll?2*Math.PI:100*D)) suspend();
   }
   function sample(stick, now) {
     if (suspended || neutral === undefined) return null;
@@ -104,7 +108,7 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
         cal=parseFactory(await device.receiveFeatureReport(2));
         if(!cal||token!==epoch)return false;
       }
-      state.reset(); active={device,cal,ns,padded:ns&&paddedSwitchInput(device),state:ns?switchProjection(steering(0)):state};
+      state.reset(); active={device,cal,ns,padded:ns&&paddedSwitchInput(device),state:ns?switchProjection(steering(0,true)):state};
       device.addEventListener('inputreport',input); hid.addEventListener('disconnect',disconnect);
       win.addEventListener('blur',blur); doc.addEventListener('visibilitychange',blur);
       return true;
