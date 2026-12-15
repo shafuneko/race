@@ -1,4 +1,4 @@
-import {switchFilter,matches,switchDescriptor,switchSample,enableSwitch,switchProjection} from './controller-gyro-switch.js';
+import {switchFilter,matches,switchSample,openSwitchStream,switchProjection} from './controller-gyro-switch.js';
 // Experimental DS4 USB adapter. USB report layout: Linux hid-playstation.c @ 2b414a95.
 export const filter = Object.freeze({ vendorId: 0x054c, productId: 0x09cc });
 export function ownsPad(pads,f=filter) {
@@ -59,7 +59,7 @@ export function steering() {
 export function createControllerGyro({nav=globalThis.navigator,win=globalThis.window,doc=globalThis.document,clock=globalThis.performance}={}) {
   const hid=nav?.hid, state=steering();
   const supported=!!win?.isSecureContext && typeof hid?.requestDevice==='function';
-  let active, pending=false, epoch=0, change=()=>{};
+  let active, pending=false, epoch=0, change=()=>{}, failure='';
   const status=()=>pending?'pending':active?active.state.status():'off';
   const blur=()=>{active?.state.suspend();change();};
   const input=e=>{
@@ -77,17 +77,21 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
   }
   async function connect() {
     if (!supported || active || pending) return false;
-    pending=true; const token=++epoch; let device, opened=false;
+    pending=true; failure='chooser'; const token=++epoch; let device, opened=false;
     try {
       const request=hid.requestDevice({filters:[filter,switchFilter]}); change();
       const devices=await request;
       if (devices.length!==1 || token!==epoch) return false;
       [device]=devices;
       const ns=matches(device,switchFilter);
-      if ((!ns&&!matches(device,filter)) || device.opened || (ns&&!switchDescriptor(device))) return false;
+      failure='descriptor';
+      if (!ns&&!matches(device,filter)) return false;
+      failure='open';
+      if (device.opened) return false;
       await device.open(); opened=true;
+      failure=ns?'stream':'calibration';
       const cal=ns?null:parseFactory(await device.receiveFeatureReport(2));
-      if (token!==epoch || (ns ? !await enableSwitch(device) : !cal) || token!==epoch) return false;
+      if (token!==epoch || (ns ? !await openSwitchStream(device) : !cal) || token!==epoch) return false;
       state.reset(); active={device,cal,ns,state:ns?switchProjection(state):state};
       device.addEventListener('inputreport',input); hid.addEventListener('disconnect',disconnect);
       win.addEventListener('blur',blur); doc.addEventListener('visibilitychange',blur);
@@ -98,7 +102,7 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
       pending=false; change();
     }
   }
-  return {supported,status,connect,close,onChange:fn=>{change=fn;},recenter:()=>{active?.state.reset();change();}, capture:()=>{const ok=active?.state.capture?.()||false;change();return ok;},
+  return {supported,status,connect,close,lastFailure:()=>failure,onChange:fn=>{change=fn;},recenter:()=>{active?.state.reset();change();}, capture:()=>{const ok=active?.state.capture?.()||false;change();return ok;},
     ownsPad:pads=>!!active&&ownsPad(pads,active.ns?switchFilter:filter),
     sample:s=>active?.device.opened && !doc?.hidden && doc?.hasFocus?.() ? active.state.sample(s,clock.now()) : null};
 }

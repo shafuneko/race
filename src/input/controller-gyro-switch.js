@@ -13,9 +13,10 @@ export function switchSample(e){
   if(e.reportId!==0x30||!(d instanceof DataView)||d.byteLength!==48)return null;
   return {acc:[36,38,40].map(i=>d.getInt16(i,true)),gyro:[42,44,46].map(i=>d.getInt16(i,true)*(Math.PI/180)/16.384),tick:d.getUint8(0)};
 }
-export async function enableSwitch(d){
-  if (!matches(d,switchFilter)||!switchDescriptor(d))return false;
+export async function enableSwitch(d, options={}){
+  if (!matches(d,switchFilter))return false;
   let seq=0;
+  const observe=typeof options.observe==='function'?options.observe:async()=>false;
   function command(id,value){
     const payload=new Uint8Array(47);payload.set([seq++,0,1,0x40,0x40,0,1,0x40,0x40,id,value]);
     return new Promise(resolve=>{
@@ -26,7 +27,41 @@ export async function enableSwitch(d){
       try{d.sendReport(1,payload).catch(()=>end(false));}catch{end(false);}
     });
   }
-  return await command(0x40,1)&&d.opened&&await command(0x03,0x30);
+  if(options.passiveFirst && await observe(450)) return true;
+  // A proven passive stream needs no output-report permission or layout.
+  if (!d.opened || !switchDescriptor(d)) return false;
+  const imu=await command(0x40,1);
+  if (options.passiveFirst && await observe(120)) return true;
+  if (!imu || !d.opened) return false;
+  const full=await command(0x03,0x30);
+  return options.passiveFirst ? await observe(650) : full;
+}
+// Existing report modes and ACK availability can differ between successive WebHID opens.
+export async function openSwitchStream(d){
+  let recent=[], notify=()=>{};
+  function input(e){
+    if(e.device!==d)return;
+    const s=switchSample(e);
+    if(!s)return;
+    const m=Math.hypot(...s.acc);
+    if(m<128||m>40000||Math.hypot(...s.gyro)>60||recent.at(-1)?.tick===s.tick)return;
+    const now=performance.now();
+    recent=recent.filter(x=>now-x.now<300);
+    if (recent.some(x=>x.tick===s.tick)) return;
+    recent.push({now,tick:s.tick});
+    if(recent.length>=3)notify();
+  }
+  function observe(ms){
+    const live=()=>recent.filter(x=>performance.now()-x.now<300).length>=3;
+    if(live())return Promise.resolve(true);
+    return new Promise(resolve=>{
+      const timer=setTimeout(()=>{notify=()=>{};resolve(live());},ms);
+      notify=()=>{if(live()){clearTimeout(timer);notify=()=>{};resolve(true);}};
+    });
+  }
+  d.addEventListener('inputreport',input);
+  try{return await enableSwitch(d,{passiveFirst:true,observe});}
+  finally{d.removeEventListener('inputreport',input);}
 }
 const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
 const mag=a=>Math.hypot(...a);
