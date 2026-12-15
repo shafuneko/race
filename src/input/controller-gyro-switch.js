@@ -122,5 +122,7 @@ export function switchProjection(core,now=()=>performance.now()){
     if(phase==='returnCenter'&&core.status()!=='ready'&&(Math.abs(Math.atan2(x,y))>.08||Math.abs(z)>.28))return;
     core.update({acc:[x,y,z],gyro:[0,0,-dot(s.gyro,axis)],tick:s.tick},t);
   }
-  return {reset,suspend,capture,update,sample:core.sample,status:()=>phase==='returnCenter'?(core.status()==='neutral'?'returnCenter':core.status()):phase};
+  // Right calibration is positive in sensor coordinates; +X in the car is left.
+  function sample(stick, now){const value=core.sample(stick,now);return value===null||value===0?value:-value;}
+  return {reset,suspend,capture,update,sample,status:()=>phase==='returnCenter'?(core.status()==='neutral'?'returnCenter':core.status()):phase};
 }
