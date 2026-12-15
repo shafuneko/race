@@ -363,6 +363,16 @@ export function createUI(ctx) {
     if (!ctx.signal?.aborted && current === 'settings' && setTab === 'ctl') renderSettings();
   }
   gyro.onChange(rerenderGyro);
+  const gyroPadMessage = matched => matched
+    ? '準備完了。走行時にスティックかアクセルを一度操作してから使えます。'
+    : 'センサー調整済みですが、操作用パッドを確認できません。別のパッドを外して対象パッドを操作してください。確認できるまでは通常操作です。';
+  function refreshGyroPadStatus(pads) {
+    if (current !== 'settings' || setTab !== 'ctl' || gyro.status() !== 'ready') return;
+    const status = $('setBody').querySelector('[data-gyro-pad-status]');
+    if (!status) return;
+    const next = gyroPadMessage(gyro.ownsPad(Array.from(pads).filter(p => p?.connected)));
+    if (status.textContent !== next) status.textContent = next;
+  }
   function gyroRow(wheel) {
     const name = 'コントローラージャイロ（試験）';
     if (!gyro.supported) return [name, 'このブラウザーでは利用できません。', ''];
@@ -376,7 +386,7 @@ export function createUI(ctx) {
       return [name, center ? 'ハンドルのようにコントローラーを立て、正面のまま静止してください。' : 'ハンドルを右に切るようにコントローラーを 20〜60° 回し、静止してから押してください。', '<button type="button" data-gyro="capture">'+(center?'中央を記録':'右を記録')+'</button>'+close];
     }
     if (status === 'returnCenter') return [name, '中央に戻し、少し静止してください。', close];
-    if (status === 'ready') return [name, gyro.ownsPad(ctx.controls.pads()) ? '準備完了。走行時にスティックかアクセルを一度操作してから使えます。' : 'センサー調整済みですが、操作用パッドを確認できません。別のパッドを外して対象パッドを操作してください。確認できるまでは通常操作です。', '<button type="button" data-gyro="recenter">再調整</button>'+close];
+    if (status === 'ready') return [name, '<span data-gyro-pad-status>'+gyroPadMessage(gyro.ownsPad(ctx.controls.pads()))+'</span>', '<button type="button" data-gyro="recenter">再調整</button>'+close];
     return [name, desc + ' 中央を合わせてから走行してください。', '<button type="button" data-gyro="recenter">中央合わせ</button> <button type="button" data-gyro="close">オフ</button>'];
   }
   function renderSettings() {
@@ -555,6 +565,7 @@ export function createUI(ctx) {
   function pollPad() {
     if (!isOpen()) return;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    refreshGyroPadStatus(pads);
     if (ctx.controls.capture) { for (const p of pads) if (p) padPrev[p.index] = Object.assign(p.buttons.map((b) => b.pressed), { st: {} }); return; }
     for (const p of pads) {
       if (!p) continue;

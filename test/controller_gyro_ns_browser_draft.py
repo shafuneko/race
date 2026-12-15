@@ -3,7 +3,7 @@
 import os, json
 from playwright.sync_api import sync_playwright, expect
 
-INIT = "(() => {\n const pad={id:'QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)',connected:true,index:0,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},()=>({value:0,pressed:false,touched:false}))};\n let angle=0, streaming=false, enabled=false, tick=0, requests=0;\n const sizes=(reportId,reportCount)=>[{reportId,items:[{reportSize:8,reportCount}]}];\n const d=Object.assign(new EventTarget(),{vendorId:0x057e,productId:0x2009,opened:false,collections:[{inputReports:sizes(0x30,48),outputReports:sizes(1,47),children:[]}],async open(){this.opened=true;},async close(){this.opened=false;}});\n function emit(reportId,data){d.dispatchEvent(Object.assign(new Event('inputreport'),{device:d,reportId,data}));}\n d.sendReport=async (id,p)=>{\n  if(id!==1||p.length!==47||!([64,3].includes(p[9])))throw Error('unexpected HID output');\n  if(p[9]===64&&p[10]===1)enabled=true;\n  if(p[9]===3&&p[10]===48&&enabled)streaming=true;\n  const a=new DataView(new ArrayBuffer(14)); a.setUint8(12,128);a.setUint8(13,p[9]);emit(0x21,a);\n };\n const hid=new EventTarget();\n hid.requestDevice=async ({filters})=>{requests++;if(!navigator.userActivation.isActive||!filters.some(f=>f.vendorId===0x057e&&f.productId===0x2009))throw Error('unexpected activation/filter');return [d];};\n Object.defineProperty(navigator,'hid',{value:hid,configurable:true});\n Object.defineProperty(navigator,'getGamepads',{value:()=>[pad,null,null,null],configurable:true});\n setInterval(()=>{\n  if(!streaming||!d.opened)return;\n  const a=new DataView(new ArrayBuffer(48));a.setUint8(0,tick++&255);\n  const t=angle*Math.PI/180;\n  a.setInt16(38,Math.round(Math.cos(t)*4096),true);a.setInt16(40,Math.round(Math.sin(t)*4096),true);\n  emit(0x30,a);\n },16);\n window.qa={pad,setAngle:a=>{angle=a},stop:()=>{streaming=false},requests:()=>requests};\n})();"
+INIT = "(() => {\n const pad={id:'QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)',connected:true,index:0,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},()=>({value:0,pressed:false,touched:false}))};\n let angle=0, streaming=false, enabled=false, tick=0, requests=0;\n const sizes=(reportId,reportCount)=>[{reportId,items:[{reportSize:8,reportCount}]}];\n const d=Object.assign(new EventTarget(),{vendorId:0x057e,productId:0x2009,opened:false,collections:[{inputReports:sizes(0x30,48),outputReports:sizes(1,47),children:[]}],async open(){this.opened=true;},async close(){this.opened=false;}});\n function emit(reportId,data){d.dispatchEvent(Object.assign(new Event('inputreport'),{device:d,reportId,data}));}\n d.sendReport=async (id,p)=>{\n  if(id!==1||p.length!==47||!([64,3].includes(p[9])))throw Error('unexpected HID output');\n  if(p[9]===64&&p[10]===1)enabled=true;\n  if(p[9]===3&&p[10]===48&&enabled)streaming=true;\n  const a=new DataView(new ArrayBuffer(14)); a.setUint8(12,128);a.setUint8(13,p[9]);emit(0x21,a);\n };\n const hid=new EventTarget();\n hid.requestDevice=async ({filters})=>{requests++;if(!navigator.userActivation.isActive||!filters.some(f=>f.vendorId===0x057e&&f.productId===0x2009))throw Error('unexpected activation/filter');return [d];};\n Object.defineProperty(navigator,'hid',{value:hid,configurable:true});\n Object.defineProperty(navigator,'getGamepads',{value:()=>[window.qa?.visible ? pad : null,null,null,null],configurable:true});\n setInterval(()=>{\n  if(!streaming||!d.opened)return;\n  const a=new DataView(new ArrayBuffer(48));a.setUint8(0,tick++&255);\n  const t=angle*Math.PI/180;\n  a.setInt16(38,Math.round(Math.cos(t)*4096),true);a.setInt16(40,Math.round(Math.sin(t)*4096),true);\n  emit(0x30,a);\n },16);\n window.qa={pad,visible:true,setAngle:a=>{angle=a},stop:()=>{streaming=false},requests:()=>requests};\n})();"
 
 
 PADDED = os.environ.get("CONTROLLER_QA_PADDED", "")
@@ -62,6 +62,21 @@ with sync_playwright() as playwright:
             cap.click()
             page.evaluate("qa.setAngle(0)")
             expect(page.locator('#setBody [data-gyro=recenter]')).to_have_text("再調整")
+            status = page.locator('#setBody [data-gyro-pad-status]')
+            recenter = page.locator('#setBody [data-gyro=recenter]')
+            recenter.focus()
+            page.evaluate("qa.visible=false")
+            expect(status).to_contain_text("操作用パッドを確認できません")
+            expect(recenter).to_be_focused()
+            page.evaluate("qa.visible=true")
+            expect(status).to_contain_text("準備完了")
+            expect(recenter).to_be_focused()
+            page.evaluate("qa.pad.id='QA other (Vendor: 054c Product: 09cc)'")
+            expect(status).to_contain_text("操作用パッドを確認できません")
+            page.evaluate("qa.pad.id='QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)'")
+            expect(status).to_contain_text("準備完了")
+            expect(recenter).to_be_focused()
+            print("PASS native settings late/absent/mismatched Gamepad status and focus")
             page.keyboard.press("Escape")
             page.locator("#scrPause [data-act=resume]:visible").click()
             # A deliberate stick pulse activates the Gamepad but then returns to zero.
