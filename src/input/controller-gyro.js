@@ -1,5 +1,5 @@
 import {switchFilter,matches,paddedSwitchInput,switchSample,openSwitchStream,switchProjection} from './controller-gyro-switch.js';
-import {shapeNsGyro} from './gyro-sensitivity.js';
+import {gyroWheelCommand} from './gyro-wheel-ratio.js';
 // Experimental DS4 USB adapter. USB report layout: Linux hid-playstation.c @ 2b414a95.
 export const filter = Object.freeze({ vendorId: 0x054c, productId: 0x09cc });
 export function ownsPad(pads,f=filter) {
@@ -21,7 +21,7 @@ export function parseInput(e, c) {
   const i = k => d.getInt16(k, true);
   return {gyro:c.g.map((s,j) => s*i(13+2*j)), acc:c.a.map(([p,n],j) => (2*i(19+2*j)-p-n)/(p-n)), tick:d.getUint16(9,true)};
 }
-export function steering(fixedNeutral) {
+export function steering(fixedNeutral, continuousRoll=false) {
   let last, tick, good, streak, neutral, angle, base, bias, override, suspended;
   function reset() { last=-Infinity; tick=undefined; good=-Infinity; streak=0; neutral=undefined; angle=0; base=0; bias=[0,0,0]; override=false; suspended=false; }
   function suspend() { reset(); suspended=true; }
@@ -45,8 +45,9 @@ export function steering(fixedNeutral) {
     good=now;
     const [wx,wy,wz]=w.map((v,j)=>v-bias[j]);
     const pred=angle+(wz-z*(wx*x+wy*y)/xy)*Math.min(.025,dt);
-    angle=wrap(pred+(1-Math.exp(-dt/.16))*wrap(rel-neutral-pred));
-    if (Math.abs(angle)>100*D) suspend();
+    const next=pred+(1-Math.exp(-dt/.16))*wrap(rel-neutral-pred);
+    angle=continuousRoll?next:wrap(next);
+    if (!Number.isFinite(angle)||(!continuousRoll&&Math.abs(angle)>100*D)) suspend();
   }
   function sample(stick, now) {
     if (suspended || neutral === undefined) return null;
@@ -59,7 +60,10 @@ export function steering(fixedNeutral) {
     if(suspended||neutral===undefined||!Number.isFinite(now)||now<last||now-last>100||now-good>100)return null;
     return Math.sign(angle)*Math.min(1,Math.max(0,(Math.abs(angle)/D-3)/42));
   }
-  return {update,sample,peek,reset,suspend,status:()=>suspended?'recenter':neutral===undefined?'neutral':'ready'};
+  const rollDegrees=()=>angle/D;
+  const sampleDegrees=(stick,time)=>sample(stick,time)===null?null:rollDegrees();
+  const peekDegrees=time=>peek(time)===null?null:rollDegrees();
+  return {update,sample,peek,rollDegrees,sampleDegrees,peekDegrees,reset,suspend,status:()=>suspended?'recenter':neutral===undefined?'neutral':'ready'};
 }
 export function createControllerGyro({nav=globalThis.navigator,win=globalThis.window,doc=globalThis.document,clock=globalThis.performance}={}) {
   const hid=nav?.hid, state=steering();
@@ -104,7 +108,7 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
         cal=parseFactory(await device.receiveFeatureReport(2));
         if(!cal||token!==epoch)return false;
       }
-      state.reset(); active={device,cal,ns,padded:ns&&paddedSwitchInput(device),state:ns?switchProjection(steering(0)):state};
+      state.reset(); active={device,cal,ns,padded:ns&&paddedSwitchInput(device),state:ns?switchProjection(steering(0,true)):state};
       device.addEventListener('inputreport',input); hid.addEventListener('disconnect',disconnect);
       win.addEventListener('blur',blur); doc.addEventListener('visibilitychange',blur);
       return true;
@@ -122,14 +126,13 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
   },onChange:fn=>{change=fn;},recenter:()=>{active?.state.reset();change();}, capture:()=>{const ok=active?.state.capture?.()||false;if(ok)change();return ok;},
     ownsPad:pads=>!!active&&ownsPad(pads,active.ns?switchFilter:filter),
     isSwitch:()=>!!active?.ns,
-    preview:(pads,sensitivity)=>{
+    preview:(pads,gain,spec)=>{
       if(!active?.device.opened||doc?.hidden||!doc?.hasFocus?.()||!ownsPad(pads,active.ns?switchFilter:filter))return null;
-      const value=active.state.peek(clock.now());
-      return active.ns?shapeNsGyro(value,sensitivity):value;
+      return active.ns?gyroWheelCommand(active.state.peekDegrees(clock.now()),gain,spec):active.state.peek(clock.now());
     },
-    sample:(s,sensitivity)=>{
+    sample:(s,gain,spec)=>{
       if(!active?.device.opened||doc?.hidden||!doc?.hasFocus?.())return null;
-      const value=active.state.sample(s,clock.now());
-      return active.ns?shapeNsGyro(value,sensitivity):value;
+      if(!active.ns)return active.state.sample(s,clock.now());
+      return gyroWheelCommand(active.state.sampleDegrees(s,clock.now()),gain,spec)?.steer ?? null;
     }};
 }

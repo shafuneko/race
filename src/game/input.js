@@ -36,7 +36,7 @@ export class Controls {
     filterInput.call(this, car, dt);
     const gyro = this.device === 'gamepad' && !this.menuOpen && !this.capture && !this.settings.wheelMode
       && this.controllerGyro.status() === 'ready' && this.controllerGyro.ownsPad(this.pads())
-      ? this.controllerGyro.sample(this.raw.steer,this.settings.nsGyroSensitivity) : null;
+      ? this.controllerGyro.sample(this.raw.steer,this.settings.nsGyroWheelRatio,car.spec) : null;
     applySteering.call(this, car, dt, gyro);
   }
 

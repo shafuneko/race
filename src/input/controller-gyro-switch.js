@@ -102,13 +102,14 @@ export function switchProjection(core,now=()=>performance.now()){
   let neutral, tangent, norm, neutralZ, last;
   let phase='neutralPrompt';
   function reset(){neutral=tangent=norm=neutralZ=last=undefined;phase='neutralPrompt';core.reset();}
-  function suspend(){if(!neutral){reset();return;}phase='returnCenter';core.reset();}
+  let needsExplicitCenter=false;
+  function suspend(){if(!neutral||needsExplicitCenter){reset();needsExplicitCenter=false;return;}phase='returnCenter';core.reset();}
   function capture(){
     if(!last||now()<last.at||now()-last.at>100||last.n<10||last.at-last.since<120)return false;
     const xy=Math.hypot(last.g[0],last.g[1]);
     if(xy<.65)return false; // Face-up cannot resolve gravity-relative rotation around +Z.
     neutral=[last.g[0]/xy,last.g[1]/xy,0];norm=last.norm;neutralZ=last.g[2];tangent=cross(axis,neutral);
-    core.reset();phase='returnCenter';return true;
+    needsExplicitCenter=false;core.reset();phase='returnCenter';return true;
   }
   function update(s,t){
     const m=mag(s.acc);
@@ -126,11 +127,14 @@ export function switchProjection(core,now=()=>performance.now()){
     // for the Z component of the measured gravity vector.
     core.update({acc:[x,y,z],gyro:[-dot(s.gyro,tangent),-dot(s.gyro,neutral),-s.gyro[2]],tick:s.tick},t);
     if(core.status()==='recenter')suspend();
+    else if(core.status()==='ready')needsExplicitCenter=Math.abs(core.rollDegrees())>=180;
   }
   function sample(stick, now){
     const value=core.sample(stick,now);
     if(core.status()==='recenter')suspend();
     return value===null?null:value===0?0:-value;
   }
-  return {reset,suspend,capture,update,sample,peek:time=>{const value=core.peek(time);return value===null?null:value===0?0:-value;},status:()=>phase==='returnCenter'?(core.status()==='neutral'?'returnCenter':core.status()):phase};
+  const signed=value=>value===null?null:value===0?0:-value;
+  function sampleDegrees(stick,time){const v=core.sampleDegrees(stick,time);if(core.status()==='recenter')suspend();return signed(v);}
+  return {reset,suspend,capture,update,sample,sampleDegrees,peekDegrees:time=>signed(core.peekDegrees(time)),peek:time=>{const value=core.peek(time);return value===null?null:value===0?0:-value;},status:()=>phase==='returnCenter'?(core.status()==='neutral'?'returnCenter':core.status()):phase};
 }

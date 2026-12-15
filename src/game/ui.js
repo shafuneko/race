@@ -363,6 +363,9 @@ export function createUI(ctx) {
     if (!ctx.signal?.aborted && current === 'settings' && setTab === 'gyro') renderSettings();
   }
   gyro.onChange(rerenderGyro);
+  function gyroReadyDescription(ownsPad) {
+    return ownsPad ? '準備完了。走行時にスティックかアクセルを一度操作してから使えます。' : 'センサー調整済みですが、操作用パッドを確認できません。別のパッドを外して対象パッドを操作してください。確認できるまでは通常操作です。';
+  }
   function gyroRow(wheel) {
     const name = 'コントローラージャイロ（試験）';
     if (!gyro.supported) return [name, 'このブラウザーでは利用できません。', ''];
@@ -374,7 +377,7 @@ export function createUI(ctx) {
     const restart = ' <button type="button" data-gyro="center">中央に合わせる</button>';
     if (status === 'neutralPrompt') return [name, 'ボタン面を自分に向け、トリガーを上にしてハンドルのように持ち、中央にしたい姿勢で静止してください。', '<button type="button" data-gyro="capture">中央に合わせる</button>'+close];
     if (status === 'returnCenter') return [name, 'ジャイロを再開するには、記録した中央に戻して少し静止。戻すまでは通常操作です。', restart+close];
-    if (status === 'ready') return [name, gyro.ownsPad(ctx.controls.pads()) ? '準備完了。走行時にスティックかアクセルを一度操作してから使えます。' : 'センサー調整済みですが、操作用パッドを確認できません。別のパッドを外して対象パッドを操作してください。確認できるまでは通常操作です。', (gyro.isSwitch()?restart:'<button type="button" data-gyro="recenter">再調整</button>')+close];
+    if (status === 'ready') return [name, gyroReadyDescription(gyro.ownsPad(ctx.controls.pads())), (gyro.isSwitch()?restart:'<button type="button" data-gyro="recenter">再調整</button>')+close, true];
     return [name, desc + ' 中央を合わせてから走行してください。', '<button type="button" data-gyro="recenter">中央合わせ</button> <button type="button" data-gyro="close">オフ</button>'];
   }
   function renderSettings() {
@@ -409,9 +412,9 @@ export function createUI(ctx) {
         ];
       })(),
       gyro: [gyroRow(!!settings.wheelMode),
-        ['操作プレビュー','傾きによる操舵量（最大舵角に対する割合）。実際のハンドル角ではありません。',
+        ['操作プレビュー','コントローラー角 × 倍率 = 仮想ハンドル角。前輪の最大舵角は車両設定に従います。',
           '<div data-gyro-preview style="text-align:center;min-width:105px"><svg width="90" height="90" viewBox="0 0 90 90" aria-hidden="true" style="display:block;margin:auto"><g data-gyro-wheel style="transform-origin:45px 45px" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="45" cy="45" r="35" stroke-width="8"/><path d="M14 37 L45 47 L76 37 M45 47 L45 77" stroke-width="7"/><circle cx="45" cy="47" r="8" fill="currentColor"/><path d="M45 10 L45 16" stroke="#ffd23f" stroke-width="4"/></g></svg><output data-gyro-meter>入力待ち</output></div>'],
-          ...(gyro.isSwitch() ? [['ジャイロ感度', '中央付近の曲がりやすさ。傾け切ったときの最大舵角は変わりません。', rng('nsGyroSensitivity', 0.4, 1, 0.05, 0.65, '×')]] : []),
+          ...(gyro.isSwitch() ? [['ハンドル倍率', '1.00× なら、コントローラーを回した角度と仮想ハンドルの角度が同じです。', rng('nsGyroWheelRatio', 0.25, 4, 0.05, 1, '×')]] : []),
       ],
       view: [
         ['カメラ', 'Cキーでも切り替え。ワイド＝広角で外側が流れる／固定＝車の向きと完全に連動', seg('camera', [[0, 'ワイド'], [1, '追従'], [2, '近接'], [3, '固定'], [4, 'ボンネット'], [5, 'バンパー']])],
@@ -440,7 +443,7 @@ export function createUI(ctx) {
       <p style="margin-top:22px;font-size:12px;color:var(--mute);line-height:1.6">エンジン音は燃焼と排気の流れを物理計算して生成しています。手法と排気のインパルス応答は engine-sim（AngeTheGreat, MIT License）に基づきます。</p>`;
       return;
     }
-    $('setBody').innerHTML = rows[setTab].map(([t, s, c]) => `<div class="opt"><p>${t}${s ? `<small>${s}</small>` : ''}</p>${c}</div>`).join('');
+    $('setBody').innerHTML = rows[setTab].map(([t, s, c, gyroReady]) => `<div class="opt"><p>${t}${s ? `<small${gyroReady ? ' data-gyro-ready' : ''}>${s}</small>` : ''}</p>${c}</div>`).join('');
     const vol = $('optVol'); if (vol) vol.oninput = () => { settings.volume = +vol.value; ctx.applySettings(); };
     for (const el of $('setBody').querySelectorAll('[data-rk]')) el.oninput = () => {
       const k = el.dataset.rk; settings[k] = +el.value;
@@ -561,11 +564,20 @@ export function createUI(ctx) {
       const preview=$('setBody').querySelector('[data-gyro-preview]');
       if(preview){
         const connected=Array.from(pads).filter(p=>p?.connected);
-        const v=settings.wheelMode||ctx.controls.capture||gyro.status()!=='ready'?null:gyro.preview(connected,settings.nsGyroSensitivity);
+        const ready=$('setBody').querySelector('[data-gyro-ready]');
+        if(ready&&gyro.status()==='ready'){
+          const description=gyroReadyDescription(gyro.ownsPad(connected));
+          if(ready.textContent!==description)ready.textContent=description;
+        }
+        const v=settings.wheelMode||ctx.controls.capture||gyro.status()!=='ready'?null:gyro.preview(connected,settings.nsGyroWheelRatio,ctx.car.spec);
         const wheel=preview.querySelector('[data-gyro-wheel]'), meter=preview.querySelector('[data-gyro-meter]');
-        const pct=v===null?0:Math.round(Math.abs(v)*100);
-        const label=v===null?'入力待ち':pct===0?'中央 0%':(v<0?'右 ':'左 ')+pct+'%';
-        const rotation='rotate('+ (v===null?0:-v*135).toFixed(1) +'deg)';
+        const steer=typeof v==='object'&&v!==null?v.steer:v;
+        const pct=steer===null?0:Math.round(Math.abs(steer)*100);
+        const label=v===null?'入力待ち':typeof v==='object'
+          ? (Math.abs(v.wheelDegrees)<.5?'中央':v.wheelDegrees<0?'右':'左')+'｜コントローラー '+Math.round(Math.abs(v.roll))+'° → ハンドル '+Math.round(Math.abs(v.wheelDegrees))+'°｜前輪 '+pct+'%'
+          : pct===0?'中央 0%':(steer<0?'右 ':'左 ')+pct+'%';
+        const wheelDegrees=v===null?0:typeof v==='object'?v.wheelDegrees:v*135;
+        const rotation='rotate('+ (-wheelDegrees).toFixed(1) +'deg)';
         if(wheel.style.transform!==rotation)wheel.style.transform=rotation;
         if(meter.textContent!==label)meter.textContent=label;
         preview.dataset.live=v===null?'off':'on';

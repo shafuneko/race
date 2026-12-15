@@ -5,6 +5,7 @@ import { packSugoAggregate, sugoCoverGLSL } from './sugo-ground.js';
 // World rendering: sky, lights, terrain, track surface meshes, barriers, props, trees.
 import * as THREE from 'three';
 import { gridOf, sinkUnderBand, fitPaddock } from './ground.js';
+import { pitApron, pitFacade } from './sugo-pit.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { SURF } from '../sim/track-core.js';
 import { idealLap } from '../sim/laptime.js';
@@ -897,11 +898,22 @@ export function buildWorld(scene, track, quality, terrain) {
     // pit building
     const pitMat = new THREE.MeshStandardMaterial({ color: 0xdfe3e8, roughness: 0.6 });
     const glass = new THREE.MeshStandardMaterial({ color: 0x223344, roughness: 0.1, metalness: 0.8 });
+    let sugoSample = null;
     for (let s = real ? paddock.a + 17 : 40; s < (real ? paddock.b - 17 : 460); s += 35) {
       const i = ((Math.round(s / ds) % N) + N) % N;
       const d = paddock.pitSide * ((paddock.pitSide > 0 ? track.wallL[i] : track.wallR[i]) + 14);
       const p = poseFrame(s, d);
       if (real && !clearOfRoad(p.x, p.z, p.yaw + Math.PI / 2, 17, -8, 8)) continue;
+      if (!sugoSample && groundGrid && track.layout.id === 'sugo' && s >= paddock.a + 50) {
+        const yaw = p.yaw + Math.PI / 2;
+        const pad = { x: p.x, y: p.y, z: p.z, yaw, width: 34.2, depth: 16.2 };
+        if (clearOfRoad(p.x, p.z, yaw, 17, 7.8, 11.9)) {
+          sugoSample = pad;
+          pads.push(pad);
+          props.add(pitFacade(pad));
+          continue;
+        }
+      }
       const b = new THREE.Mesh(new THREE.BoxGeometry(34, 7, 16), pitMat);
       b.position.set(p.x, p.y + 3.5, p.z); b.rotation.y = p.yaw + Math.PI / 2; b.castShadow = true; b.receiveShadow = true;
       props.add(b);
@@ -922,6 +934,13 @@ export function buildWorld(scene, track, quality, terrain) {
       props.add(bases);
       groundGeo.getAttribute('position').needsUpdate = true;
       groundGeo.computeVertexNormals();
+    }
+    if (sugoSample) {
+      const apron = pitApron(sugoSample, groundAt, (x, z) => {
+        const q = nearest(x, z);
+        return Math.abs(q.d) >= (q.d >= 0 ? track.wallL[q.i] : track.wallR[q.i]) + 1;
+      });
+      if (apron) props.add(apron);
     }
   }
   // distance boards before heavy braking zones
@@ -1312,31 +1331,35 @@ export function buildSkyAndLights(scene, renderer, quality, night = false) {
     scene.fog = new THREE.FogExp2(0x101626, 0.0011);
     return { sun, sunDir };
   }
-  // late-afternoon sun: lower, warmer light, long shadows, sun kept off the main straight's view axis
-  const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(60), THREE.MathUtils.degToRad(300));
-  const mkSky = (scale) => {
+  // Clear afternoon: higher sun and more skylight, keeping the current visible cloud style.
+  const sunDir = new THREE.Vector3().setFromSphericalCoords(1, THREE.MathUtils.degToRad(49), THREE.MathUtils.degToRad(300));
+  const mkSky = (scale, cloudOctaves) => {
     const sky = new Sky(); sky.scale.setScalar(scale);
     const u = sky.material.uniforms;
-    u.turbidity.value = 2.4; u.rayleigh.value = 1.2; u.mieCoefficient.value = 0.002; u.mieDirectionalG.value = 0.72;
+    u.turbidity.value = 2.8; u.rayleigh.value = 1.32; u.mieCoefficient.value = 0.003; u.mieDirectionalG.value = 0.76;
+    // Keep the existing cloud composition and trim only the faintest FBM octaves.
+    const fbmLoop = /(float fbm\s*\([^]*?i < )4(;)/;
+    sky.material.fragmentShader = sky.material.fragmentShader.replace(fbmLoop, (_, prefix, suffix) => prefix + cloudOctaves + suffix);
     // tame the physically-based sky radiance (it is far brighter than the lit scene -> glare)
     sky.material.fragmentShader = sky.material.fragmentShader.replace('gl_FragColor = vec4( texColor, 1.0 );', 'gl_FragColor = vec4( texColor * 0.5, 1.0 );');
     u.sunPosition.value.copy(sunDir);
     if (u.cloudCoverage) { u.cloudCoverage.value = 0.42; u.cloudDensity.value = 0.5; u.cloudScale.value = 0.00025; }
     return sky;
   };
-  const sky = mkSky(20000); scene.add(sky); scene.userData.sky = sky;
+  const sky = mkSky(20000, quality.level === 'low' ? 2 : 3); scene.add(sky); scene.userData.sky = sky;
   const pmrem = new THREE.PMREMGenerator(renderer);
-  const envScene = new THREE.Scene(); envScene.add(mkSky(1000));
+  const envScene = new THREE.Scene(); const probeSky = mkSky(1000, 2); envScene.add(probeSky);
   scene.environment = pmrem.fromScene(envScene, 0.02).texture;
-  scene.environmentIntensity = 0.16;    // sky fill: shade stays shade (was washing every shadow out)
-  const hemi = new THREE.HemisphereLight(0xbfd6ff, 0x3a3626, 0.09);
+  probeSky.geometry.dispose(); probeSky.material.dispose(); pmrem.dispose();
+  scene.environmentIntensity = 0.23;
+  const hemi = new THREE.HemisphereLight(0xd8e6ff, 0x807661, 0.16);
   scene.add(hemi);
-  const sun = new THREE.DirectionalLight(0xffe2c0, 3.1);
+  const sun = new THREE.DirectionalLight(0xffecd6, 2.65);
   sun.position.copy(sunDir).multiplyScalar(200);
   sun.castShadow = true;
   // one wide shadow map over the scenery in front of the camera (trees, stands, hills), snapped to texels each frame
   const sz = quality.level === 'high' ? 4096 : quality.level === 'mid' ? 2048 : 1024;
-  // Only the visible daytime sky changes; leave light-probe and night shaders alone.
+  // Keep the visible day-sky style separate from the blurred reflection probe.
   sky.material.fragmentShader = naturalDaySky(sky.material.fragmentShader);
   sun.shadow.mapSize.set(sz, sz);
   const sc = sun.shadow.camera; const ext = quality.level === 'high' ? 170 : quality.level === 'mid' ? 120 : 45;
@@ -1344,6 +1367,6 @@ export function buildSkyAndLights(scene, renderer, quality, night = false) {
   sun.shadow.bias = -0.0003; sun.shadow.normalBias = quality.level === 'low' ? 0.05 : 0.08;
   sun.userData.ext = ext;
   scene.add(sun); scene.add(sun.target);
-  scene.fog = new THREE.FogExp2(0x93a6ba, 0.00048);
+  scene.fog = new THREE.FogExp2(0xa7b8c9, 0.00051);
   return { sun, sunDir };
 }
