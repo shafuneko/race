@@ -32,8 +32,14 @@ with sync_playwright() as p:
         page.locator('#scrTitle [data-go=drive]:visible').first.click()
     page.wait_for_function("window.__game && window.__game.world.t>.05", timeout=90000)
     dialog=page.get_by_role("dialog",name="物理デバッグ（一時停止）")
+    page.evaluate("document.activeElement?.blur()")
     page.keyboard.press("F8")
-    expect(dialog).to_be_visible()
+    try:
+        expect(dialog).to_be_visible(timeout=20000)
+    except Exception:
+        print("F8 DEBUG", json.dumps(errors,ensure_ascii=False), page.evaluate("({t:window.__game.world.t,active:document.activeElement?.tagName, open:!!document.querySelector('dialog.rr-pdbg[open]')})"))
+        page.screenshot(path=str(out/"f8-diagnostic.png"),animations="disabled")
+        raise
     expect(dialog.get_by_role('complementary')).to_have_count(0)
     dialog.get_by_role('button',name='数値を見る').click()
     expect(dialog.locator("tbody tr")).to_have_count(4)
@@ -103,7 +109,7 @@ with sync_playwright() as p:
         if label=='車体・空力': dialog.get_by_role('button',name='数値を見る').click()
         expect(dialog.locator('[data-terms]').get_by_text(needle,exact=False).first).to_be_visible()
         page.screenshot(path=str(out/(filename+'.png')),animations='disabled')
-    dialog.get_by_role('button',name='衝突').click()
+    dialog.get_by_role('button',name='衝突',exact=True).click()
     expect(dialog.get_by_text('この刻みに該当する項目はありません。')).to_be_visible()
     dialog.get_by_role("button",name="タイヤ → 路面").click()
     expect(dialog.get_by_text("破線：タイヤが路面を押す力")).to_be_visible()
