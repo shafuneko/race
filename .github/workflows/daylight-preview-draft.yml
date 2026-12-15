@@ -22,6 +22,7 @@ jobs:
           ref: ${{ github.event.pull_request.head.sha }}
           persist-credentials: false
           lfs: true
+          fetch-depth: 4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: '22'
@@ -55,7 +56,7 @@ jobs:
           test -s dist/index.html
           mkdir -p comparison
           mv dist comparison/candidate
-          git show HEAD^:src/game/scene.js > src/game/scene.js
+          git show 4d09a87fc45a5e58db76ce9b7af607ddfb73b2c0:src/game/scene.js > src/game/scene.js
           sh ./build.sh
           mv dist comparison/baseline
           git restore src/game/scene.js
