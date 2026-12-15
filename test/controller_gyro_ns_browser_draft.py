@@ -141,6 +141,8 @@ with sync_playwright() as playwright:
                             page.wait_for_function(
                                 "(expected)=>{const g=window.__game;const d=g.controls.steeringDebug;return d.mode==='gyro' && d.base===0 && Math.abs(g.car.input.steer-expected)<.035;}",
                                 arg=expected,timeout=4000)
+                            settled=page.evaluate("window.__game.car.input.steer")
+                            print("Sensitivity settled:",gain,a,round(settled,4),round(expected,4))
                         except Exception:
                             receipt=page.evaluate("(()=>{const g=window.__game;return {value:g.car.input.steer,mode:g.controls.steeringDebug?.mode,status:g.controls.controllerGyro.status()};})()")
                             print("Angle failed to settle:",gain,a,expected,receipt)
