@@ -94,41 +94,43 @@ const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);
 const mag=a=>Math.hypot(...a);
 const cross=([x,y,z],[a,b,c])=>[y*c-z*b,z*a-x*c,x*b-y*a];
 export function switchProjection(core,now=()=>performance.now()){
-  let neutral, right, axis, tangent, norm, last;
+  // Nintendo Pro raw axes: +X triggers, +Y left, +Z toward the player through buttons.
+  // Linux hid-nintendo.c 7acf90fe, axis convention at lines 1549–1557.
+  // In wheel posture a right turn is clockwise viewed from +Z. Gravity in body
+  // coordinates rotates oppositely, so convert that positive phase to car-right.
+  const axis=[0,0,1];
+  let neutral, tangent, norm, neutralZ, last;
   let phase='neutralPrompt';
-  function reset(){neutral=right=axis=tangent=norm=last=undefined;phase='neutralPrompt';core.reset();}
-  // Drop the command, not a completed calibration. Re-arm only at a fresh neutral pose.
-  function suspend(){if(!axis){reset();return;}phase='returnCenter';core.reset();}
+  function reset(){neutral=tangent=norm=neutralZ=last=undefined;phase='neutralPrompt';core.reset();}
+  function suspend(){if(!neutral){reset();return;}phase='returnCenter';core.reset();}
   function capture(){
     if(!last||now()<last.at||now()-last.at>100||last.n<10||last.at-last.since<120)return false;
-    if(phase==='neutralPrompt'){neutral=last.g;norm=last.norm;right=axis=tangent=undefined;last=undefined;phase='rightPrompt';return true;}
-    if(phase==='rightPrompt'){
-      right=last.g;const angle=Math.acos(Math.max(-1,Math.min(1,dot(neutral,right))));
-      if(angle<.26||angle>1.25||Math.abs(last.norm/norm-1)>.15)return false;
-      axis=cross(neutral,right).map(v=>v/Math.sin(angle));tangent=cross(axis,neutral);
-      // Finish at center; seed the unchanged filter only after returning to neutral.
-      phase='returnCenter';return true;
-    }
-    return false;
+    const xy=Math.hypot(last.g[0],last.g[1]);
+    if(xy<.65)return false; // Face-up cannot resolve gravity-relative rotation around +Z.
+    neutral=[last.g[0]/xy,last.g[1]/xy,0];norm=last.norm;neutralZ=last.g[2];tangent=cross(axis,neutral);
+    core.reset();phase='returnCenter';return true;
   }
   function update(s,t){
     const m=mag(s.acc);
     if (!m)return;
     const g=s.acc.map(v=>v/m);
-    if(phase==='neutralPrompt'||phase==='rightPrompt'){
-      let stable=last&&t>last.at&&t-last.at<100&&dot(last.g,g)>.9995&&Math.abs(last.norm/m-1)<.05;
-      last={g,norm:m,at:t,since:stable?last.since:t,n:stable?last.n+1:1};return;
+    if(mag(s.gyro)>Math.PI/18)last=undefined;
+    else {
+      const stable=last&&t>last.at&&t-last.at<100&&dot(last.g,g)>.9995&&Math.abs(last.norm/m-1)<.05;
+      last={g,norm:m,at:t,since:stable?last.since:t,n:stable?last.n+1:1};
     }
-    const x=dot(s.acc,tangent)/norm,y=dot(s.acc,neutral)/norm,z=dot(s.acc,axis)/norm;
-    if(phase==='returnCenter'&&core.status()!=='ready'&&(Math.abs(Math.atan2(x,y))>.08||Math.abs(z)>.28))return;
-    core.update({acc:[x,y,z],gyro:[0,0,-dot(s.gyro,axis)],tick:s.tick},t);
+    if(phase==='neutralPrompt')return;
+    const x=dot(s.acc,tangent)/norm,y=dot(s.acc,neutral)/norm,z=s.acc[2]/norm;
+    if(core.status()!=='ready'&&(Math.abs(Math.atan2(x,y))>.08||Math.abs(z-neutralZ)>.24))return;
+    // Include cross-axis gyro during a reclined hold: shared projection accounts
+    // for the Z component of the measured gravity vector.
+    core.update({acc:[x,y,z],gyro:[-dot(s.gyro,tangent),-dot(s.gyro,neutral),-s.gyro[2]],tick:s.tick},t);
     if(core.status()==='recenter')suspend();
   }
-  // Right calibration is positive in sensor coordinates; +X in the car is left.
   function sample(stick, now){
     const value=core.sample(stick,now);
     if(core.status()==='recenter')suspend();
-    return value===null||value===0?value:-value;
+    return value===null?null:value===0?0:-value;
   }
-  return {reset,suspend,capture,update,sample,status:()=>phase==='returnCenter'?(core.status()==='neutral'?'returnCenter':core.status()):phase};
+  return {reset,suspend,capture,update,sample,peek:time=>{const value=core.peek(time);return value===null?null:value===0?0:-value;},status:()=>phase==='returnCenter'?(core.status()==='neutral'?'returnCenter':core.status()):phase};
 }

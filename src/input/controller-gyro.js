@@ -55,7 +55,11 @@ export function steering(fixedNeutral) {
     if (override) { if (Math.abs(stick)<=.08 && Math.abs(angle)<=3*D) override=false; return null; }
     return Math.sign(angle)*Math.min(1,Math.max(0,(Math.abs(angle)/D-3)/42));
   }
-  return {update,sample,reset,suspend,status:()=>suspended?'recenter':neutral===undefined?'neutral':'ready'};
+  function peek(now) {
+    if(suspended||neutral===undefined||!Number.isFinite(now)||now<last||now-last>100||now-good>100)return null;
+    return Math.sign(angle)*Math.min(1,Math.max(0,(Math.abs(angle)/D-3)/42));
+  }
+  return {update,sample,peek,reset,suspend,status:()=>suspended?'recenter':neutral===undefined?'neutral':'ready'};
 }
 export function createControllerGyro({nav=globalThis.navigator,win=globalThis.window,doc=globalThis.document,clock=globalThis.performance}={}) {
   const hid=nav?.hid, state=steering();
@@ -115,9 +119,14 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
     const r=receipt,d=r.descriptor;
     const reports=Object.entries(r.reports).map(([id,n])=>id+'×'+n).join(', ')||'なし';
     return 'NS 診断（この画面のみ）: 受信 '+reports+' / 有効 '+r.valid+' / ゼロ '+r.zero+' / 長さ '+r.shape+' / 加速度 '+r.accel+' / 角速度 '+r.gyro+' / 重複 '+r.duplicate+' / descriptor 30:'+ (d?.input30.join(',')||'なし')+' bit, 01:'+(d?.output01.join(',')||'なし')+' bit / 40:'+(r.commands[64]||'未送信')+' / 03:'+(r.commands[3]||'未送信');
-  },onChange:fn=>{change=fn;},recenter:()=>{active?.state.reset();change();}, capture:()=>{const ok=active?.state.capture?.()||false;change();return ok;},
+  },onChange:fn=>{change=fn;},recenter:()=>{active?.state.reset();change();}, capture:()=>{const ok=active?.state.capture?.()||false;if(ok)change();return ok;},
     ownsPad:pads=>!!active&&ownsPad(pads,active.ns?switchFilter:filter),
     isSwitch:()=>!!active?.ns,
+    preview:(pads,sensitivity)=>{
+      if(!active?.device.opened||doc?.hidden||!doc?.hasFocus?.()||!ownsPad(pads,active.ns?switchFilter:filter))return null;
+      const value=active.state.peek(clock.now());
+      return active.ns?shapeNsGyro(value,sensitivity):value;
+    },
     sample:(s,sensitivity)=>{
       if(!active?.device.opened||doc?.hidden||!doc?.hasFocus?.())return null;
       const value=active.state.sample(s,clock.now());
