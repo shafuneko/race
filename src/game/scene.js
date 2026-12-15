@@ -1,3 +1,4 @@
+import { cullStaticBands } from './ribbon-culling.js';
 import { mirrorPanelsInPlace, paintPrintedPanels } from './barrier-signs.js';
 import { paintWoodlandAtlas, woodlandCover, woodlandProbability, woodlandSpecies } from './sugo-woodland.js';
 import { suzukaWoodland, suzukaRidge, suzukaRidgeFacet } from './suzuka-woodland.js';
@@ -330,7 +331,7 @@ export function buildWorld(scene, track, quality, terrain) {
     },
   }), roadMat);
   road.receiveShadow = true;
-  scene.add(road);
+  scene.add(cullStaticBands(road, 26 * 64));
   // rubbered racing groove (subtle darker band), edge lines
   const lineMat = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   for (const side of [1, -1]) {
@@ -416,7 +417,7 @@ export function buildWorld(scene, track, quality, terrain) {
         return [c[0] * k, c[1] * k, c[2] * k];
       },
     });
-    const m = new THREE.Mesh(g, runMat); m.receiveShadow = true; scene.add(m);
+    const m = new THREE.Mesh(g, runMat); m.receiveShadow = true; scene.add(cullStaticBands(m, 8 * 64));
   }
 
   // ---------- barriers ----------
@@ -664,7 +665,7 @@ export function buildWorld(scene, track, quality, terrain) {
   }
   // ---------- terrain ----------
   // groundAt(x, z): height of the drawn ground mesh (props and trees stand on this, not on the analytic terrainY)
-  let groundAt = null, groundGrid = null, groundGeo = null;
+  let groundAt = null, groundGrid = null, groundGeo = null, groundMesh = null;
   if (!(touge && track.layout.dem) && !cityBg) {
     let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
     for (let i = 0; i < N; i++) { minx = Math.min(minx, track.x[i]); maxx = Math.max(maxx, track.x[i]); minz = Math.min(minz, track.z[i]); maxz = Math.max(maxz, track.z[i]); }
@@ -702,7 +703,7 @@ export function buildWorld(scene, track, quality, terrain) {
     g.computeVertexNormals();
     const m = new THREE.Mesh(g, groundMaterial(tex.grassDet, false, sugoGround));
     m.receiveShadow = true; m.castShadow = quality.level !== 'low';
-    scene.add(m);
+    groundMesh = m; scene.add(m);
     if (coast) {
       // the sea: a calm, glossy plane to the horizon (reflects the sky environment), gently rolling normals
       const sea = new THREE.Mesh(new THREE.PlaneGeometry(30000, 15000), new THREE.MeshStandardMaterial({ color: 0x0d3c55, roughness: 0.12, metalness: 0.0, envMapIntensity: 1.2 }));
@@ -943,6 +944,8 @@ export function buildWorld(scene, track, quality, terrain) {
       if (apron) props.add(apron);
     }
   }
+  // Paddock fitting above can still move ground vertices. Bound only the final grid.
+  if (groundMesh) cullStaticBands(groundMesh, groundGeo.parameters.widthSegments * 8);
   // distance boards before heavy braking zones
   if (!hwy && !touge) {
     let acc = 0;
@@ -1275,12 +1278,12 @@ export function buildWorld(scene, track, quality, terrain) {
             return [(0.2 + 0.2 * rock) * n, (0.27 + 0.11 * rock) * n, (0.13 + 0.22 * rock) * n];
           },
         });
-        const m = new THREE.Mesh(g, vergeMat); m.receiveShadow = true; scene.add(m);
+        const m = new THREE.Mesh(g, vergeMat); m.receiveShadow = true; scene.add(cullStaticBands(m, 8 * 64));
       }
       // drawn surface at x, z: the verge ribbon where it reaches, otherwise the grid
       const surfAt = (x, z, q) => (Math.abs(q.d) <= vEdge(q.i, q.d >= 0 ? 1 : -1) ? vergeY(x, z, q.i, q.d) : grid.at(x, z));
       g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
-      const tm = new THREE.Mesh(g, groundMaterial(tex.grassDet, false)); tm.receiveShadow = true; tm.castShadow = quality.level !== 'low'; scene.add(tm);
+      const tm = new THREE.Mesh(g, groundMaterial(tex.grassDet, false)); tm.receiveShadow = true; tm.castShadow = quality.level !== 'low'; scene.add(cullStaticBands(tm, gx * 8));
       // forest: a dense band along the road (the trees that rush past) plus the slopes beyond
       if (addTrees) {
         const items = [[], [], [], []], RT = rand(7), vis = []; for (let i = 0; i < N; i++) if (!hid[i]) vis.push(i);
