@@ -14,17 +14,11 @@ with sync_playwright() as playwright:
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
     try:
-        page.goto(os.environ.get("CONTROLLER_QA_URL", "http://127.0.0.1:8765/"), wait_until="domcontentloaded")
-        def launch(action): return page.locator('#launch [data-launch="' + action + '"]')
-        launch("settings").click()
-        page.locator("#launch [data-setting=quality]").select_option("low")
-        launch("settings").click()
-        launch("mode:timeattack").click()
-        launch("step:1").click()
-        page.locator("#launch [data-launch^='course:']").first.click()
-        launch("step:2").click()
-        page.locator("#launch [data-launch^='car:']").first.click()
-        launch("start").click()
+        page.goto("http://127.0.0.1:8765/?physics=mf&q=low&car=none", wait_until="domcontentloaded")
+        for action in ("mode:timeattack","step:1","course:kirishima","step:2","car:NIS_S15","start"):
+            if action.startswith("step:") and page.locator("button[data-launch='" + action + "'][aria-current='step']").count():
+                continue
+            page.locator("button[data-launch='" + action + "']:visible:enabled").first.click(timeout=30000)
         page.wait_for_function("window.__game?.car && window.__game?.ui", timeout=120_000)
         if page.locator('#scrTitle [data-go=drive]:visible').count():
             page.locator('#scrTitle [data-go=drive]:visible').first.click()
