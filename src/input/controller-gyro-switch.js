@@ -1,12 +1,15 @@
 // Switch Pro Bluetooth framing: Chromium nintendo_controller.cc and Linux hid-nintendo.c.
 export const switchFilter=Object.freeze({vendorId:0x057e,productId:0x2009});
 export function matches(d,f){return d.vendorId===f.vendorId&&d.productId===f.productId;}
-export function switchDescriptor(d){
+export function descriptorSummary(d){
   const input=[], output=[];
   function walk(c){input.push(...c.inputReports);output.push(...c.outputReports);c.children.forEach(walk);}
   d.collections.forEach(walk);
-  const has=(arr,id,bits)=>arr.some(r=>r.reportId===id&&r.items.reduce((s,i)=>s+i.reportSize*i.reportCount,0)===bits);
-  return has(input,0x30,384)&&has(output,1,376);
+  const sizes=(arr,id)=>arr.filter(r=>r.reportId===id).map(r=>r.items.reduce((s,i)=>s+i.reportSize*i.reportCount,0)).slice(0,8);
+  return { input30:sizes(input,0x30), output01:sizes(output,1) };
+}
+export function switchDescriptor(d){
+  const s=descriptorSummary(d);return s.input30.includes(384)&&s.output01.includes(376);
 }
 export function switchSample(e){
   const d=e.data;
@@ -20,34 +23,44 @@ export async function enableSwitch(d, options={}){
   function command(id,value){
     const payload=new Uint8Array(47);payload.set([seq++,0,1,0x40,0x40,0,1,0x40,0x40,id,value]);
     return new Promise(resolve=>{
-      function end(ok){clearTimeout(timer);d.removeEventListener('inputreport',reply);resolve(ok);}
-      function reply(e){if(e.device===d&&e.reportId===0x21&&e.data.byteLength>=14&&e.data.getUint8(13)===id)end((e.data.getUint8(12)&0x80)!==0);}
-      const timer=setTimeout(()=>end(false),900);
+      let done=false;
+      function end(ok,outcome){if(done)return;done=true;clearTimeout(timer);d.removeEventListener('inputreport',reply);options.outcome?.(id,outcome);resolve(ok);}
+      function reply(e){if(e.device===d&&e.reportId===0x21&&e.data.byteLength>=14&&e.data.getUint8(13)===id){const ok=(e.data.getUint8(12)&0x80)!==0;end(ok,ok?'ACK':'NACK');}}
+      const timer=setTimeout(()=>end(false,'timeout'),900);
       d.addEventListener('inputreport',reply);
-      try{d.sendReport(1,payload).catch(()=>end(false));}catch{end(false);}
+      try{d.sendReport(1,payload).catch(()=>end(false,'send failed'));}catch{end(false,'send failed');}
     });
   }
+  options.phase?.('passive');
   if(options.passiveFirst && await observe(450)) return true;
   // A proven passive stream needs no output-report permission or layout.
   if (!d.opened || !switchDescriptor(d)) return false;
+  options.phase?.('40');
   const imu=await command(0x40,1);
   if (options.passiveFirst && await observe(120)) return true;
   if (!imu || !d.opened) return false;
+  options.phase?.('03');
   const full=await command(0x03,0x30);
   return options.passiveFirst ? await observe(650) : full;
 }
 // Existing report modes and ACK availability can differ between successive WebHID opens.
-export async function openSwitchStream(d){
-  let recent=[], notify=()=>{};
+export async function openSwitchStream(d,receipt,prepare){
+  let recent=[], notify=()=>{}, phase='open';
   function input(e){
     if(e.device!==d)return;
+    if(receipt){const key=phase+':0x'+e.reportId.toString(16)+'/'+e.data.byteLength;const r=receipt.reports;if(key in r||Object.keys(r).length<16)r[key]=(r[key]||0)+1;}
+    const reject=key=>{if(receipt)receipt[key]++;};
     const s=switchSample(e);
-    if(!s)return;
+    if(!s){if(e.reportId===0x30)reject('shape');return;}
     const m=Math.hypot(...s.acc);
-    if(m<128||m>40000||Math.hypot(...s.gyro)>60||recent.at(-1)?.tick===s.tick)return;
+    if(!m&&!Math.hypot(...s.gyro)){reject('zero');return;}
+    if(m<128||m>40000){reject('accel');return;}
+    if(Math.hypot(...s.gyro)>60){reject('gyro');return;}
+    if(recent.at(-1)?.tick===s.tick){reject('duplicate');return;}
     const now=performance.now();
     recent=recent.filter(x=>now-x.now<300);
-    if (recent.some(x=>x.tick===s.tick)) return;
+    if (recent.some(x=>x.tick===s.tick)){reject('duplicate');return;}
+    if(receipt)receipt.valid++;
     recent.push({now,tick:s.tick});
     if(recent.length>=3)notify();
   }
@@ -60,7 +73,11 @@ export async function openSwitchStream(d){
     });
   }
   d.addEventListener('inputreport',input);
-  try{return await enableSwitch(d,{passiveFirst:true,observe});}
+  try{
+    if(receipt)receipt.descriptor=descriptorSummary(d);
+    if(prepare&&!await prepare())return false;
+    return await enableSwitch(d,{passiveFirst:true,observe,phase:value=>{phase=value;},outcome:(id,value)=>{if(receipt)receipt.commands[id]=value;}});
+  }
   finally{d.removeEventListener('inputreport',input);}
 }
 const dot=(a,b)=>a.reduce((s,v,i)=>s+v*b[i],0);

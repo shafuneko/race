@@ -369,7 +369,7 @@ export function createUI(ctx) {
     const status = gyro.status();
     const desc = '純正 DualShock 4（CUH-ZCT2）の USB、または T4 Cyclone Pro の NS Bluetooth（057e:2009）。初期設定はオフ。接続すると NS モードのセンサー入力を開始します。操舵中は自動カウンターなし。';
     if (status === 'pending') return [name, desc, '<button type="button" disabled>接続確認中…</button>'];
-    if (status === 'off') return [name, desc + (gyroError ? (' '+({chooser:'機器を選べませんでした。ブラウザーの許可を確認してください。',descriptor:'対応する接続モードを確認できません。',open:'機器を開けません。診断ページを閉じてから再試行してください。',stream:'機器は開けましたが、センサー値が届きませんでした。診断ページを閉じ、パッドを再接続してください。',calibration:'USB の校正データを読めませんでした。'}[gyro.lastFailure()]||'接続できませんでした。')) : ''), wheel ? '' : '<button type="button" data-gyro="connect">接続してオン</button>'];
+    if (status === 'off') return [name, desc + (gyroError ? (' '+({chooser:'機器を選べませんでした。ブラウザーの許可を確認してください。',descriptor:'対応する接続モードを確認できません。',open:'機器を開けません。診断ページを閉じてから再試行してください。',stream:'機器は開けましたが、センサー値が届きませんでした。診断ページを閉じ、パッドを再接続してください。',calibration:'USB の校正データを読めませんでした。'}[gyro.lastFailure()]||'接続できませんでした。')) : '') + (gyroError && gyro.diagnostic() ? ' '+gyro.diagnostic() : ''), wheel ? '' : '<button type="button" data-gyro="connect">接続してオン</button>'];
     const close = ' <button type="button" data-gyro="close">オフ</button>';
     if (status === 'neutralPrompt' || status === 'rightPrompt') {
       const center = status === 'neutralPrompt';
