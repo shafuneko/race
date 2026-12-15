@@ -3,7 +3,7 @@
 import os, json
 from playwright.sync_api import sync_playwright, expect
 
-INIT = "(() => {\n const pad={id:'QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)',connected:true,index:0,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},()=>({value:0,pressed:false,touched:false}))};\n let angle=0, streaming=false, enabled=false, tick=0, requests=0;\n const sizes=(reportId,reportCount)=>[{reportId,items:[{reportSize:8,reportCount}]}];\n const d=Object.assign(new EventTarget(),{vendorId:0x057e,productId:0x2009,opened:false,collections:[{inputReports:sizes(0x30,48),outputReports:sizes(1,47),children:[]}],async open(){this.opened=true;},async close(){this.opened=false;}});\n function emit(reportId,data){d.dispatchEvent(Object.assign(new Event('inputreport'),{device:d,reportId,data}));}\n d.sendReport=async (id,p)=>{\n  if(id!==1||p.length!==47||!([64,3].includes(p[9])))throw Error('unexpected HID output');\n  if(p[9]===64&&p[10]===1)enabled=true;\n  if(p[9]===3&&p[10]===48&&enabled)streaming=true;\n  const a=new DataView(new ArrayBuffer(14)); a.setUint8(12,128);a.setUint8(13,p[9]);emit(0x21,a);\n };\n const hid=new EventTarget();\n hid.requestDevice=async ({filters})=>{requests++;if(!navigator.userActivation.isActive||!filters.some(f=>f.vendorId===0x057e&&f.productId===0x2009))throw Error('unexpected activation/filter');return [d];};\n Object.defineProperty(navigator,'hid',{value:hid,configurable:true});\n Object.defineProperty(navigator,'getGamepads',{value:()=>[pad,null,null,null],configurable:true});\n setInterval(()=>{\n  if(!streaming||!d.opened)return;\n  const a=new DataView(new ArrayBuffer(48));a.setUint8(0,tick++&255);\n  const t=angle*Math.PI/180;\n  a.setInt16(38,Math.round(Math.cos(t)*4096),true);a.setInt16(40,Math.round(Math.sin(t)*4096),true);\n  emit(0x30,a);\n },16);\n window.qa={pad,setAngle:a=>{angle=a},stop:()=>{streaming=false},resume:()=>{streaming=true},requests:()=>requests};\n})();"
+INIT = "(() => {\n const pad={id:'QA Switch Pro (STANDARD GAMEPAD Vendor: 057e Product: 2009)',connected:true,index:0,mapping:'standard',axes:[0,0,0,0],buttons:Array.from({length:17},()=>({value:0,pressed:false,touched:false}))};\n let angle=0, streaming=false, enabled=false, tick=0, requests=0, last=0, gaps=0;\n const sizes=(reportId,reportCount)=>[{reportId,items:[{reportSize:8,reportCount}]}];\n const d=Object.assign(new EventTarget(),{vendorId:0x057e,productId:0x2009,opened:false,collections:[{inputReports:sizes(0x30,48),outputReports:sizes(1,47),children:[]}],async open(){this.opened=true;},async close(){this.opened=false;}});\n function emit(reportId,data){d.dispatchEvent(Object.assign(new Event('inputreport'),{device:d,reportId,data}));}\n d.sendReport=async (id,p)=>{\n  if(id!==1||p.length!==47||!([64,3].includes(p[9])))throw Error('unexpected HID output');\n  if(p[9]===64&&p[10]===1)enabled=true;\n  if(p[9]===3&&p[10]===48&&enabled)streaming=true;\n  const a=new DataView(new ArrayBuffer(14)); a.setUint8(12,128);a.setUint8(13,p[9]);emit(0x21,a);\n };\n const hid=new EventTarget();\n hid.requestDevice=async ({filters})=>{requests++;if(!navigator.userActivation.isActive||!filters.some(f=>f.vendorId===0x057e&&f.productId===0x2009))throw Error('unexpected activation/filter');return [d];};\n Object.defineProperty(navigator,'hid',{value:hid,configurable:true});\n Object.defineProperty(navigator,'getGamepads',{value:()=>[pad,null,null,null],configurable:true});\n setInterval(()=>{\n  if(!streaming||!d.opened){last=0;return;}\n  const now=performance.now();if(last&&now-last>100)gaps++;last=now;\n  const a=new DataView(new ArrayBuffer(48));a.setUint8(0,tick++&255);\n  const t=angle*Math.PI/180;\n  a.setInt16(38,Math.round(Math.cos(t)*4096),true);a.setInt16(40,Math.round(Math.sin(t)*4096),true);\n  emit(0x30,a);\n },16);\n window.qa={pad,setAngle:a=>{angle=a},stop:()=>{streaming=false},resume:()=>{streaming=true},gaps:()=>gaps,requests:()=>requests};\n})();"
 
 
 PADDED = os.environ.get("CONTROLLER_QA_PADDED", "")
@@ -136,17 +136,25 @@ with sync_playwright() as playwright:
                     set_gain(gain,key)
                     for a in ([5,10,20,45,-5,-10,-20,-45] if key or gain==0.65 else [20,-20]):
                         expected=(-1 if a>0 else 1)*(max(0,(abs(a)-3)/42)**(1/gain))
-                        page.evaluate("(a)=>qa.setAngle(a)",a)
-                        try:
-                            page.wait_for_function(
-                                "(expected)=>{const g=window.__game;const d=g.controls.steeringDebug;return d.mode==='gyro' && d.base===0 && Math.abs(g.car.input.steer-expected)<.035;}",
-                                arg=expected,timeout=4000)
-                            settled=page.evaluate("window.__game.car.input.steer")
-                            print("Sensitivity settled:",gain,a,round(settled,4),round(expected,4))
-                        except Exception:
-                            receipt=page.evaluate("(()=>{const g=window.__game;return {value:g.car.input.steer,mode:g.controls.steeringDebug?.mode,status:g.controls.controllerGyro.status()};})()")
-                            print("Angle failed to settle:",gain,a,expected,receipt)
-                            raise
+                        tolerance=min(.035,abs(expected)*.55)
+                        for attempt in range(3):
+                            gaps_before=page.evaluate("qa.gaps()")
+                            page.evaluate("(a)=>qa.setAngle(a)",a)
+                            try:
+                                page.wait_for_function(
+                                    "([expected,tol])=>{const g=window.__game;const d=g.controls.steeringDebug;return d.mode==='gyro' && d.base===0 && Math.abs(g.car.input.steer-expected)<tol;}",
+                                    arg=[expected,tolerance],timeout=4000)
+                                settled=page.evaluate("window.__game.car.input.steer")
+                                print("Sensitivity settled:",gain,a,round(settled,4),round(expected,4))
+                                break
+                            except Exception:
+                                receipt=page.evaluate("(()=>{const g=window.__game;return {gaps:qa.gaps(),value:g.car.input.steer,mode:g.controls.steeringDebug?.mode,status:g.controls.controllerGyro.status()};})()")
+                                print("Angle failed to settle:",gain,a,expected,receipt)
+                                if attempt==2 or receipt["status"]!="returnCenter" or receipt["gaps"]<=gaps_before:
+                                    raise
+                                # A genuine mocked transport gap must disable gyro. Resume only at its center.
+                                page.evaluate("qa.setAngle(0)")
+                                page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03",timeout=5000)
                 print("PASS NS gyro sensitivity settings, persistence, reopen and signed angle map")
             assert page.evaluate("qa.writes()") == (0 if PASSIVE or PADDED == "passive" else 2)
             assert not errors, errors
