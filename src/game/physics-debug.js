@@ -87,7 +87,8 @@ export function capturePhysicsDebug(world, visual, ledger) {
   }
   return Object.freeze({t:world.t, speed:car.speed, center, box, wheels:Object.freeze(wheels),
     sum:Object.freeze(total), chassis:vec(car.force), strips:Object.freeze(strips), body:bodySections(car,visual),
-    terms:ledger?.terms??null, model:car.previewTire==='r5'?'R5':'MF'});
+    terms:ledger?.terms??null,
+    closure:ledger?mag(add(vec(car.force),ledger.terms.filter(t=>t.unit==='N').reduce((a,t)=>add(a,t.force),[0,0,0]),-1)):null, model:car.previewTire==='r5'?'R5':'MF'});
 }
 
 export function forceHue(n) {
@@ -100,6 +101,7 @@ const N = (n) => `${Math.round(n).toLocaleString('ja-JP')} N`;
 
 function draw(c, snap, w, h, mode, view) {
   const {box,center}=snap, f=[box.fx,0,box.fz], l=[box.lx,0,box.lz];
+  const scaleForce = mode==='chassis'?7000:mode==='spring'?4600:3500;
   const eye=unit(add(add(mul(f,view===2?.05:view===1?.20:-.79),l,view===2?-1:view===1?-.12:-.85),vertical,view===2?.16:view===1?1.7:.95));
   const right=unit(cross(vertical,eye)), up=unit(cross(eye,right));
   const cx=w*(w<850?.5:.48), cy=h*(w<850?.43:.55), scale=Math.min(w/(w<850?7.6:9),h/(w<850?7.3:6.9));
@@ -192,7 +194,7 @@ function draw(c, snap, w, h, mode, view) {
   dotMark(center,'#edf4ff',5);dotMark(center,'#182c42',2);
   const pt=proj(center);badge('重心',pt[0]+8,pt[1]+13,'#dbe8ff');
   // Distinct from tire resultant: spring/aero/gravity etc., before discrete collision impulses.
-  if(mode==='resultant'||mode==='components'||mode==='chassis')arrow(center,snap.chassis,5500,'#ffdb9d',4,'車体合力 '+N(mag(snap.chassis)),-27);
+  if(mode==='resultant'||mode==='components'||mode==='chassis')arrow(center,snap.chassis,scaleForce,'#ffdb9d',4,'車体合力 '+N(mag(snap.chassis)),-27);
   if(['chassis','spring','torque','impact'].includes(mode)&&snap.terms){
     const entries=selectTerms(snap,mode);
     const colors={gravity:'#f1ee91',aero:'#ee8af5',link:'#58d2fe',spring:'#39e0bf',torque:'#d791ff',impact:'#fc725c'};
@@ -200,7 +202,7 @@ function draw(c, snap, w, h, mode, view) {
     for(const [i,t] of entries.entries()){
       const m=mag(t.force), ink=colors[t.group], label=t.name+' '+Math.round(m).toLocaleString('ja-JP')+' '+t.unit;
       if(t.unit!=='N·m'){
-        arrow(t.point,t.force,t.unit==='N·s'?maxImpact:mode==='spring'?4600:t.group==='gravity'?8500:4300,ink,2.1,m>80&&t.wheel===null?label:'',i%2?5:-8,t.group==='link'?[4,3]:[]);
+        arrow(t.point,t.force,t.unit==='N·s'?maxImpact:scaleForce,ink,2.1,m>80&&t.wheel===null?label:'',i%2?5:-8,t.group==='link'?[4,3]:[]);
         if(m>1)dotMark(t.point,ink,2.2);
         continue;
       }
@@ -267,7 +269,7 @@ export function makePhysicsDebug({onClose}) {
       <p data-summary></p>
       <table><thead><tr><th>接地力 [N]</th><th>垂直</th><th>前後</th><th>横</th><th>合力</th></tr></thead><tbody></tbody></table>
       <div data-terms hidden></div><div class="rr-pdbg__band"></div><div class="rr-pdbg__scale"><span>0 N</span><span>4,000 N</span><span>8,000 N+</span></div>
-      <p>作図尺度：3,500 N あたり 1 m。水色の面は外装形状、破線枠は衝突判定。<br>前後＋：タイヤ前方／横＋：タイヤ左方。</p>
+      <p data-scale-note></p><p>水色の面：外装形状。破線枠：衝突判定。<br>前後＋：タイヤ前方／横＋：タイヤ左方。</p>
     </section>`;
   const canvas=box.querySelector('canvas'), ctx=canvas.getContext('2d');
   let snap=null, mode='components', view=0;
@@ -289,6 +291,7 @@ export function makePhysicsDebug({onClose}) {
       impact:'衝突は力ではなく、速度を変えた瞬間の衝撃量。'
     };
     box.querySelector('[data-legend]').textContent=legends[mode];
+    box.querySelector('[data-scale-note]').textContent=mode==='impact'?'衝撃量表示（N·s）。矢印はこの刻みの最大値で相対表示。':mode==='torque'?'曲線の向きは回転方向。半径は識別用。':'矢印 1 m = '+(mode==='chassis'?'7,000':mode==='spring'?'4,600':'3,500')+' N';
     const road=['components','resultant','reaction'].includes(mode);
     box.querySelector('table').hidden=!road;
     box.querySelector('.rr-pdbg__band').hidden=!road;
@@ -321,6 +324,8 @@ export function makePhysicsDebug({onClose}) {
     get open(){return box.open;},
     show(world, visual, ledger) {
       snap=capturePhysicsDebug(world,visual,ledger);
+      box.dataset.closure=snap.closure??'';
+      box.dataset.surfaceSections=snap.body.filter(Boolean).length;
       box.querySelector('[data-meta]').textContent=`一時停止 · ${snap.model} · ${snap.t.toFixed(3)} s · ${(snap.speed*3.6).toFixed(1)} km/h`;
       box.querySelector('[data-summary]').textContent=`車体 ${N(mag(snap.chassis))}（衝突の瞬間的な力を除く） / 4輪合力 ${N(mag(snap.sum))}`;
       const fmt=(n)=>Math.round(n).toLocaleString('ja-JP');

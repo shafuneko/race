@@ -36,6 +36,8 @@ with sync_playwright() as p:
     expect(dialog).to_be_visible()
     expect(dialog.locator("tbody tr")).to_have_count(4)
     assert all(int(r.replace(',',''))>100 for r in dialog.locator('tbody tr td:nth-child(2)').all_text_contents())
+    assert float(dialog.get_attribute("data-closure")) < 1e-7, "body force ledger does not close"
+    assert int(dialog.get_attribute("data-surface-sections")) >= 12, "car body sections not visible"
     frozen=page.evaluate("() => [window.__game.world.t,window.__game.renderer.info.render.frame]")
     t=frozen[0]
     page.wait_for_timeout(250)
@@ -49,6 +51,9 @@ with sync_playwright() as p:
     expect(page.locator("#scrPause")).to_be_visible()
     page.keyboard.press("F8")
     expect(dialog).to_be_visible()
+    dialog.get_by_role("button",name="車体・空力").click()
+    expect(dialog.get_by_text("走行中にF8を押すと、この項目も計測できます。")).to_be_visible()
+    dialog.get_by_role("button",name="接地 3方向").click()
     t=page.evaluate("window.__game.world.t")
     page.get_by_role("button",name="終了 · F8 / Esc").click()
     expect(page.locator("#scrPause")).to_be_visible()
@@ -66,6 +71,7 @@ with sync_playwright() as p:
     page.keyboard.press("F8")
     expect(dialog).to_be_visible()
     page.keyboard.up("ArrowDown");page.keyboard.up("ArrowLeft")
+    assert float(dialog.get_attribute("data-closure")) < 1e-7, "moving body force ledger does not close"
     rows=dialog.locator("tbody tr").all_text_contents()
     assert len(rows)==4
     page.screenshot(path=str(out/"braking-cornering.png"),animations="disabled")
