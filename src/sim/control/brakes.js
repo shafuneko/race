@@ -1,4 +1,23 @@
-import { sqrt, abs, min, max, clamp, sign, atan } from '../dmath.js';
+import { sqrt, abs, min, max, clamp, sign, atan, smoothstep } from '../dmath.js';
+
+// R5's wheel brake can reshape yaw on a loaded corner before there is strong wheelspin.
+// Fade only this actuator, not axle torque, when both tires share similar grip.
+// An almost unloaded tire or substantial overspeed keeps the original authority.
+function r5CornerBrakeAuthority(w, partner, tire) {
+  if (!w.contact || !partner.contact || !(w.Fz > 0) || !(partner.Fz > 0)) return 1;
+  const muHigh = max(w.surfMu, partner.surfMu), muLow = min(w.surfMu, partner.surfMu);
+  if (!(muHigh > 0 && muLow > 0)) return 1;
+  const lateralFraction = max(
+    abs(w.fy) / (tire.mu(w.Fz, w.surfMu) * w.Fz),
+    abs(partner.fy) / (tire.mu(partner.Fz, partner.surfMu) * partner.Fz)
+  );
+  if (!Number.isFinite(lateralFraction)) return 1;
+  const corner = smoothstep(0.35, 0.70, lateralFraction);
+  const severeSpin = smoothstep(0.85, 1.45, w.kappa / tire.kPeak);
+  const similarSurface = smoothstep(0.65, 0.90, muLow / muHigh);
+  const support = smoothstep(0.24, 0.48, w.Fz / partner.Fz);
+  return 1 - 0.75 * corner * (1 - severeSpin) * similarSurface * support;
+}
 
 export function updateBrakes(dt, throttle, brake, rollT) {
     const sp = this.spec, W = this.wheels;
@@ -20,6 +39,9 @@ export function updateBrakes(dt, throttle, brake, rollT) {
         if (btc && w.contact) e = min((w.kappa - (w._kT || tm.kPeak)) / tm.kPeak, (w.kappa - o.kappa) / tm.kPeak - 0.25);
         w.tcI = e > 0 ? min(1, (w.tcI || 0) + e * dt * 25) : max(0, (w.tcI || 0) - dt * 6);
         w.tcB = btc ? clamp(e * 1.5 + w.tcI, 0, 1) * min(sp.brakeMaxTorque * 0.25, 150 + max(0, a.T || 0) * 0.6) : 0;
+        if (w.tcB > 0 && this.previewTire === 'r5' && !this.tcSport && !this.tcDrift) {
+          w.tcB *= r5CornerBrakeAuthority(w, o, tm);
+        }
       }
     }
     for (const w of W) {
