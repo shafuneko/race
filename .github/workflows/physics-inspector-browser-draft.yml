@@ -54,6 +54,11 @@ jobs:
           node test/physics-debug.mjs
           sh ./build.sh
           test -s dist/index.html
+      - name: Install Japanese glyphs for screenshots
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fc-match 'Noto Sans CJK JP' | grep -i Noto
       - name: Provision the pinned driver (no browser install)
         shell: bash
         run: |

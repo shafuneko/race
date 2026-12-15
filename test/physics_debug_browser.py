@@ -36,9 +36,10 @@ with sync_playwright() as p:
     expect(dialog).to_be_visible()
     expect(dialog.locator("tbody tr")).to_have_count(4)
     assert all(int(r.replace(',',''))>100 for r in dialog.locator('tbody tr td:nth-child(2)').all_text_contents())
-    t=page.evaluate("window.__game.world.t")
+    frozen=page.evaluate("() => [window.__game.world.t,window.__game.renderer.info.render.frame]")
+    t=frozen[0]
     page.wait_for_timeout(250)
-    assert page.evaluate("window.__game.world.t")==t, "simulation advanced behind debug screen"
+    assert page.evaluate("() => [window.__game.world.t,window.__game.renderer.info.render.frame]")==frozen, "simulation or textured renderer advanced behind debug screen"
     assert max(count_pixels(page))>100, count_pixels(page)
     page.screenshot(path=str(out/"stationary.png"),animations="disabled")
     page.keyboard.press("Escape")

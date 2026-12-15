@@ -72,7 +72,7 @@ function draw(c, snap, w, h, mode, view) {
     c.beginPath();c.fillStyle=ink;c.arc(...proj(p),r,0,2*Math.PI);c.fill();
   }
   function badge(text, x,y,ink) {
-    c.font="700 12px ui-monospace, monospace";c.textBaseline='middle';
+    c.font='700 12px ui-monospace, "Noto Sans CJK JP", Meiryo, monospace';c.textBaseline='middle';
     const tw=c.measureText(text).width;
     if(x+tw+14>w)x=w-tw-14;
     x=Math.max(5,x); y=Math.max(14,Math.min(h-14,y));
@@ -125,13 +125,13 @@ function draw(c, snap, w, h, mode, view) {
       arrow(patch,mul(normal,fz),3500,color(fz),2.2);
     } else {
       const v=mode==='reaction'?mul(force,-1):force, m=mag(v);
-      arrow(patch,v,3500,color(m),2.6,N(m),0,mode==='reaction'?[5,3]:[]);
+      arrow(patch,v,3500,color(m),2.6,N(m),tire.name==='左後'?20:0,mode==='reaction'?[5,3]:[]);
     }
   }
   dotMark(center,'#edf4ff',5);dotMark(center,'#182c42',2);
   const pt=proj(center);badge('重心',pt[0]+8,pt[1]+13,'#dbe8ff');
   // Distinct from tire resultant: spring/aero/gravity etc., before discrete collision impulses.
-  arrow(center,snap.chassis,3500,'#ffdb9d',4,'車体 '+N(mag(snap.chassis)),-13);
+  arrow(center,snap.chassis,3500,'#ffdb9d',4,'車体 '+N(mag(snap.chassis)),-27);
 }
 
 const options = [
@@ -140,7 +140,7 @@ const options = [
   ['reaction','タイヤ → 路面'],
 ];
 const css=`
-.rr-pdbg{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;padding:0;border:0;background:#08121f;color:#e5f3ff;overflow:hidden;font-family:system-ui,sans-serif;box-sizing:border-box;user-select:none}
+.rr-pdbg{position:fixed;inset:0;margin:0;width:100%;height:100%;max-width:none;max-height:none;padding:0;border:0;background:#08121f;color:#e5f3ff;overflow:hidden;font-family:"Noto Sans CJK JP",Meiryo,system-ui,sans-serif;box-sizing:border-box;user-select:none}
 .rr-pdbg::backdrop{background:#08121f}
 .rr-pdbg canvas{position:absolute;inset:0;width:100%;height:100%}
 .rr-pdbg__head,.rr-pdbg__data{position:absolute;background:#0a1725ed;border:1px solid #314b62;border-radius:10px;padding:15px 18px;box-shadow:0 12px 44px #0005}
@@ -150,13 +150,13 @@ const css=`
 .rr-pdbg h2{font-size:24px;line-height:1.15;letter-spacing:.04em;margin:0 0 8px}
 .rr-pdbg p{margin:5px 0;font-size:12px;color:#afc6db;line-height:1.5}
 .rr-pdbg__switch{display:flex;flex-wrap:wrap;gap:6px;margin-top:10px}
-.rr-pdbg button{padding:6px 9px;border:1px solid #3d556a;border-radius:5px;background:#172b3e;color:#e5f3ff;font:600 12px system-ui;cursor:pointer}
+.rr-pdbg button{padding:6px 9px;border:1px solid #3d556a;border-radius:5px;background:#172b3e;color:#e5f3ff;font:600 12px "Noto Sans CJK JP",Meiryo,system-ui,sans-serif;cursor:pointer}
 .rr-pdbg button[aria-pressed=true]{background:#224b60;border-color:#79d6e5}
 .rr-pdbg button:focus-visible{outline:2px solid #ffd23f;outline-offset:2px}
-.rr-pdbg table{border-collapse:collapse;font:12px ui-monospace,monospace;width:100%;font-variant-numeric:tabular-nums;text-align:right}
+.rr-pdbg table{border-collapse:collapse;font:12px ui-monospace,"Noto Sans CJK JP",Meiryo,monospace;width:100%;font-variant-numeric:tabular-nums;text-align:right}
 .rr-pdbg th,.rr-pdbg td{padding:4px;border-bottom:1px solid #21374c;white-space:nowrap}
 .rr-pdbg th:first-child,.rr-pdbg td:first-child{text-align:left;color:#dceaf8}
-.rr-pdbg__band{height:5px;margin-top:10px;border-radius:5px;background:linear-gradient(90deg,#58daef,#ffd55d,#fc6159)}
+.rr-pdbg__band{height:5px;margin-top:10px;border-radius:5px;background:linear-gradient(90deg,#58daef,#76fb56,#ffd55d,#ffa054,#fc6159)}
 .rr-pdbg__scale{display:flex;justify-content:space-between;color:#c2d2e2;font:11px ui-monospace,monospace;margin:4px 0}
 .rr-pdbg [data-summary]{font-weight:650;color:#ffdb9d}
 @media(max-width:850px){.rr-pdbg__head{top:8px;left:8px}.rr-pdbg__data{bottom:8px;right:8px}.rr-pdbg__head,.rr-pdbg__data{padding:7px 10px}.rr-pdbg h2{font-size:18px}.rr-pdbg p{font-size:11px}.rr-pdbg th,.rr-pdbg td{padding:2px}}
@@ -182,7 +182,7 @@ export function makePhysicsDebug({onClose}) {
       <p data-summary></p>
       <table><thead><tr><th>接地力 [N]</th><th>垂直</th><th>前後</th><th>横</th><th>合力</th></tr></thead><tbody></tbody></table>
       <div class="rr-pdbg__band"></div><div class="rr-pdbg__scale"><span>0 N</span><span>4,000 N</span><span>8,000 N+</span></div>
-      <p>各輪と車体の矢印は 3,500 N = 1 m。タイヤ幅は描画用。</p>
+      <p>作図尺度：3,500 N あたり 1 m。破線枠は車体の衝突判定。<br>前後＋：タイヤ前方／横＋：タイヤ左方。タイヤ幅は描画用。</p>
     </section>`;
   const canvas=box.querySelector('canvas'), ctx=canvas.getContext('2d');
   let snap=null, mode='resultant', view=0;
