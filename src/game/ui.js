@@ -410,6 +410,7 @@ export function createUI(ctx) {
           [`<span style="opacity:.7">使用中の機器：${devJP}</span>`, '最後に操作した機器の設定だけを表示しています', ''],
           ...devRows,
           gyroRow(wheel),
+          ...(gyro.isSwitch() ? [['ジャイロ感度', '中央付近の曲がりやすさ。傾け切ったときの最大舵角は変わりません。', rng('nsGyroSensitivity', 0.4, 1, 0.05, 0.65, '×')]] : []),
         ];
       })(),
       view: [

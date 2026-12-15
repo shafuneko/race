@@ -110,6 +110,38 @@ with sync_playwright() as playwright:
             page.evaluate("qa.setAngle(45)")
             page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && window.__game.car.input.steer<-.8")
             print("PASS recovery ignores held tilt after packet pause, then recovers at center without re-pairing")
+            if PADDED == "passive":
+                def set_gain(expected, key=None):
+                    page.evaluate("qa.setAngle(0)")
+                    page.keyboard.press("Escape")
+                    page.locator("#scrPause [data-go=settings]:visible").click()
+                    page.locator("#setTabs [data-tab=ctl]").click()
+                    slider=page.locator("#setBody [data-rk=nsGyroSensitivity]")
+                    if key:
+                        slider.focus()
+                        page.keyboard.press(key)
+                        assert abs(float(slider.input_value())-expected)<1e-8
+                    else:
+                        assert abs(float(slider.input_value())-expected)<1e-8
+                    if key:
+                        assert page.evaluate("(v)=>Math.abs(window.__game.settings.nsGyroSensitivity-v)<1e-8",expected)
+                        assert page.evaluate("(v)=>Object.keys(localStorage).some(k=>{try{return Math.abs(JSON.parse(localStorage.getItem(k))?.settings?.nsGyroSensitivity-v)<1e-8;}catch{return false;}})",expected)
+                    page.keyboard.press("Escape")
+                    page.locator("#scrPause [data-act=resume]:visible").click()
+                    page.evaluate("qa.pad.axes[0]=.20")
+                    page.wait_for_function("window.__game.controls.device==='gamepad'")
+                    page.evaluate("qa.pad.axes[0]=0")
+                    page.wait_for_function("window.__game.controls.steeringDebug?.mode==='gyro' && Math.abs(window.__game.car.input.steer)<.03")
+                for gain,key in [(0.65,None),(0.4,"Home"),(1,"End"),(1,None)]:
+                    set_gain(gain,key)
+                    for a in ([5,10,20,45,-5,-10,-20,-45] if key or gain==0.65 else [20,-20]):
+                        expected=(-1 if a>0 else 1)*(max(0,(abs(a)-3)/42)**(1/gain))
+                        page.evaluate("(a)=>qa.setAngle(a)",a)
+                        page.wait_for_timeout(950)
+                        val=page.evaluate("window.__game.car.input.steer")
+                        assert abs(val-expected)<.035,(gain,a,val,expected)
+                        assert page.evaluate("window.__game.controls.steeringDebug.mode==='gyro' && window.__game.controls.steeringDebug.base===0")
+                print("PASS NS gyro sensitivity settings, persistence, reopen and signed angle map")
             assert page.evaluate("qa.writes()") == (0 if PASSIVE or PADDED == "passive" else 2)
             assert not errors, errors
             print("NS attempt mode=" + (PADDED or "legacy") + "; HID writes=" + str(page.evaluate("qa.writes()")))
