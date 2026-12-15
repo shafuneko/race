@@ -104,21 +104,22 @@ export function switchProjection(core,now=()=>performance.now()){
   function reset(){neutral=tangent=norm=neutralZ=last=undefined;phase='neutralPrompt';core.reset();}
   function suspend(){if(!neutral){reset();return;}phase='returnCenter';core.reset();}
   function capture(){
-    if(phase!=='neutralPrompt'||!last||now()<last.at||now()-last.at>100||last.n<10||last.at-last.since<120)return false;
+    if(!last||now()<last.at||now()-last.at>100||last.n<10||last.at-last.since<120)return false;
     const xy=Math.hypot(last.g[0],last.g[1]);
     if(xy<.65)return false; // Face-up cannot resolve gravity-relative rotation around +Z.
     neutral=[last.g[0]/xy,last.g[1]/xy,0];norm=last.norm;neutralZ=last.g[2];tangent=cross(axis,neutral);
-    phase='returnCenter';return true;
+    core.reset();phase='returnCenter';return true;
   }
   function update(s,t){
     const m=mag(s.acc);
     if (!m)return;
     const g=s.acc.map(v=>v/m);
-    if(phase==='neutralPrompt'){
-      if(mag(s.gyro)>Math.PI/18){last=undefined;return;}
+    if(mag(s.gyro)>Math.PI/18)last=undefined;
+    else {
       const stable=last&&t>last.at&&t-last.at<100&&dot(last.g,g)>.9995&&Math.abs(last.norm/m-1)<.05;
-      last={g,norm:m,at:t,since:stable?last.since:t,n:stable?last.n+1:1};return;
+      last={g,norm:m,at:t,since:stable?last.since:t,n:stable?last.n+1:1};
     }
+    if(phase==='neutralPrompt')return;
     const x=dot(s.acc,tangent)/norm,y=dot(s.acc,neutral)/norm,z=s.acc[2]/norm;
     if(core.status()!=='ready'&&(Math.abs(Math.atan2(x,y))>.08||Math.abs(z-neutralZ)>.24))return;
     // Include cross-axis gyro during a reclined hold: shared projection accounts

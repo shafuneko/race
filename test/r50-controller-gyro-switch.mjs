@@ -27,6 +27,8 @@ p.suspend();assert.equal(p.sample(0,n),null);feed(45,25);assert.equal(p.sample(0
 feed(0,25);assert.equal(p.status(),'ready');
 p.reset();assert.equal(p.status(),'neutralPrompt');assert.equal(p.sample(0,n),null);
 feed(12,25,30);assert(p.capture());feed(12,25,30);assert.equal(p.peek(n),0);
+feed(24,25,30);assert(p.capture());feed(24,25,30);assert.equal(p.peek(n),0);
+feed(12,25,30);assert(p.capture());feed(12,25,30);assert.equal(p.peek(n),0);
 feed(32,125,45);assert(p.sample(0,n)<-.38);feed(-8,125,20);assert(p.sample(0,n)>.38);
 assert.equal(p.peek(n+101),null);assert.equal(p.status(),'ready');
 class Bus extends EventTarget {}
