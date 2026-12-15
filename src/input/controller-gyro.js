@@ -1,6 +1,11 @@
+import {switchFilter,matches,switchDescriptor,switchSample,enableSwitch,switchProjection} from './controller-gyro-switch.js';
 // Experimental DS4 USB adapter. USB report layout: Linux hid-playstation.c @ 2b414a95.
 export const filter = Object.freeze({ vendorId: 0x054c, productId: 0x09cc });
-export const ownsPad = pads => pads.length === 1 && /\bVendor:\s*054c\s+Product:\s*09cc\b/i.test(pads[0].id || '');
+export function ownsPad(pads,f=filter) {
+  if(pads.length!==1)return false;
+  const id=pads[0].id||'';
+  return f===switchFilter ? /\bVendor:\s*057e\s+Product:\s*2009\b/i.test(id) : /\bVendor:\s*054c\s+Product:\s*09cc\b/i.test(id);
+}
 const D = Math.PI / 180, wrap = x => Math.atan2(Math.sin(x), Math.cos(x));
 export function parseFactory(d) {
   if (!(d instanceof DataView) || d.byteLength !== 37 || d.getUint8(0) !== 2) return null;
@@ -55,11 +60,12 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
   const hid=nav?.hid, state=steering();
   const supported=!!win?.isSecureContext && typeof hid?.requestDevice==='function';
   let active, pending=false, epoch=0, change=()=>{};
-  const status=()=>pending?'pending':active?state.status():'off';
-  const blur=()=>state.suspend();
+  const status=()=>pending?'pending':active?active.state.status():'off';
+  const blur=()=>{active?.state.suspend();change();};
   const input=e=>{
     if (e.device!==active?.device || doc?.hidden || !doc?.hasFocus?.()) return;
-    const s=parseInput(e,active.cal); if (s) state.update(s,e.timeStamp);
+    const s=active.ns?switchSample(e):parseInput(e,active.cal);
+    if(s){ const before=active.state.status();active.state.update(s,e.timeStamp);if(active.ns&&before!==active.state.status())change(); }
   };
   function disconnect(e) { if (e.device===active?.device) void close(); }
   async function close() {
@@ -73,15 +79,16 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
     if (!supported || active || pending) return false;
     pending=true; const token=++epoch; let device, opened=false;
     try {
-      const request=hid.requestDevice({filters:[filter]}); change();
+      const request=hid.requestDevice({filters:[filter,switchFilter]}); change();
       const devices=await request;
       if (devices.length!==1 || token!==epoch) return false;
       [device]=devices;
-      if (device.vendorId!==filter.vendorId || device.productId!==filter.productId || device.opened) return false;
+      const ns=matches(device,switchFilter);
+      if ((!ns&&!matches(device,filter)) || device.opened || (ns&&!switchDescriptor(device))) return false;
       await device.open(); opened=true;
-      const cal=parseFactory(await device.receiveFeatureReport(2));
-      if (!cal || token!==epoch) return false;
-      state.reset(); active={device,cal};
+      const cal=ns?null:parseFactory(await device.receiveFeatureReport(2));
+      if (token!==epoch || (ns ? !await enableSwitch(device) : !cal) || token!==epoch) return false;
+      state.reset(); active={device,cal,ns,state:ns?switchProjection(state):state};
       device.addEventListener('inputreport',input); hid.addEventListener('disconnect',disconnect);
       win.addEventListener('blur',blur); doc.addEventListener('visibilitychange',blur);
       return true;
@@ -91,6 +98,7 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
       pending=false; change();
     }
   }
-  return {supported,status,connect,close,onChange:fn=>{change=fn;},recenter:()=>{state.reset();change();},
-    sample:s=>active?.device.opened && !doc?.hidden && doc?.hasFocus?.() ? state.sample(s,clock.now()) : null};
+  return {supported,status,connect,close,onChange:fn=>{change=fn;},recenter:()=>{active?.state.reset();change();}, capture:()=>{const ok=active?.state.capture?.()||false;change();return ok;},
+    ownsPad:pads=>!!active&&ownsPad(pads,active.ns?switchFilter:filter),
+    sample:s=>active?.device.opened && !doc?.hidden && doc?.hasFocus?.() ? active.state.sample(s,clock.now()) : null};
 }
