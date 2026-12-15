@@ -122,9 +122,11 @@ export function updateContact(dt) {
       const anti = w.front ? (fl < 0 ? (sp.antiDive || 0) : 0) : (fl > 0 ? (sp.antiSquat || 0) : (sp.antiLift || 0));
       const pl = tmpC.copy(w.fwd).scale(fl);
       this.applyForceAt(pl, tmpA.copy(w.cp).addScaled(this.up, anti * sp.cgHeight));
+      this.forceTrace?.record('link', '前後リンク', w.i, tmpA, pl);
       Fp.sub(pl);
       const rc = sp.rollCenter[w.front ? 0 : 1];
       this.applyForceAt(Fp, tmpA.copy(w.cp).addScaled(this.up, rc));
+      this.forceTrace?.record('link', '横リンク', w.i, tmpA, Fp);
       tmpC.copy(this.up).scale(-1);
       comp[w.i] = this.sStatic - w.s;
     }

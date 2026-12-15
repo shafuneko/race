@@ -70,6 +70,11 @@ export function integrateBody(dt) {
     this.force.x += this.mTot * (0 - gUp * this.up.x) + this.mSpr * gUp * this.up.x;
     this.force.y += this.mTot * (-G - gUp * this.up.y) + this.mSpr * gUp * this.up.y;
     this.force.z += this.mTot * (0 - gUp * this.up.z) + this.mSpr * gUp * this.up.z;
+    if(this.forceTrace) this.forceTrace.record('gravity','重力（車体方程式）',null,this.pos,{
+      x:this.mTot*(0-gUp*this.up.x)+this.mSpr*gUp*this.up.x,
+      y:this.mTot*(-G-gUp*this.up.y)+this.mSpr*gUp*this.up.y,
+      z:this.mTot*(0-gUp*this.up.z)+this.mSpr*gUp*this.up.z
+    });
     const Fu = this.force.dot(this.up);
     const ax = (this.force.x - Fu * this.up.x) / this.mTot + Fu * this.up.x / this.mSpr;
     const ay = (this.force.y - Fu * this.up.y) / this.mTot + Fu * this.up.y / this.mSpr;

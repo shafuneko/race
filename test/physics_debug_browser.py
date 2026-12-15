@@ -22,7 +22,7 @@ with sync_playwright() as p:
     page=browser.new_page(viewport={"width":1280,"height":800},device_scale_factor=1)
     errors=[]
     page.on("pageerror",lambda ex: errors.append(str(ex)))
-    page.goto("http://127.0.0.1:8765/?q=low&car=none",wait_until="domcontentloaded")
+    page.goto("http://127.0.0.1:8765/?q=low",wait_until="domcontentloaded")
     for act in ["mode:timeattack","step:1","course:kirishima","step:2","car:TOY_86","start"]:
         if act.startswith("step:") and page.locator('button[data-launch="'+act+'"][aria-current="step"]').count(): continue
         target=page.locator('button[data-launch="'+act+'"]:visible:enabled').first
@@ -69,9 +69,15 @@ with sync_playwright() as p:
     rows=dialog.locator("tbody tr").all_text_contents()
     assert len(rows)==4
     page.screenshot(path=str(out/"braking-cornering.png"),animations="disabled")
-    dialog.get_by_role("button",name="3方向に分解").click()
+    dialog.get_by_role("button",name="接地 3方向").click()
     expect(dialog.get_by_text("実線：路面法線")).to_be_visible()
     page.screenshot(path=str(out/"components.png"),animations="disabled")
+    for label, needle, filename in [('車体・空力','重力','chassis'),('足回り','ばね','suspension'),('駆動・制動','ブレーキ','wheel-torque')]:
+        dialog.get_by_role('button',name=label).click()
+        expect(dialog.locator('[data-terms]').get_by_text(needle,exact=False).first).to_be_visible()
+        page.screenshot(path=str(out/(filename+'.png')),animations='disabled')
+    dialog.get_by_role('button',name='衝突').click()
+    expect(dialog.get_by_text('この刻みに該当する項目はありません。')).to_be_visible()
     dialog.get_by_role("button",name="タイヤ → 路面").click()
     expect(dialog.get_by_text("破線：タイヤが路面を押す力")).to_be_visible()
     dialog.get_by_role("button",name="別の角度").click()

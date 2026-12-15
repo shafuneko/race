@@ -20,7 +20,7 @@ import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { CarView, setCarTextureQuality, resetCarViews } from './carview.js';
 import { SkidMarks, Smoke, Sparks } from './fx.js';
 import { HUD, fmtTime } from './hud.js';
-import { makePhysicsDebug } from './physics-debug.js';
+import { makeForceTrace, makePhysicsDebug } from './physics-debug.js';
 import { createUI } from './ui.js';
 import { buildSpec, layoutCode, ENGINE_POS, DRIVE, SETUP_FIELDS } from '../sim/carspec.js';
 import * as ENGINE_LIB from '../sim/engines.js';
@@ -721,7 +721,7 @@ const ui = createUI({
 });
 applyLayout();
 
-let inspector = null;
+let inspector = null, deferredInspector = false, lastTrace = null;
 const clearInspectInput = () => { controls.keys.clear(); controls.take(); };
 addEventListener('keydown', (e) => {
   if (inspector?.open) {
@@ -742,10 +742,16 @@ addEventListener('keydown', (e) => {
     } });
     disposers.push(() => inspector.destroy());
   }
+  if(paused||ui.isOpen()){showInspector(lastTrace?.t===world.t?lastTrace.trace:null);}
+  else deferredInspector=true;
+}, { capture: true, signal });
+function showInspector(trace){
+  deferredInspector=false;
   clearInspectInput(); controls.menuOpen = true;
   audio.oppsOff(true); audio.update(car, true);
-  inspector.show(world);
-}, { capture: true, signal });
+  carView.update();
+  inspector.show(world,carView.body,trace);
+}
 
 // ---------- main loop ----------
 let last = performance.now(), acc = 0;
@@ -826,7 +832,9 @@ function frame(now) {
       const from = tm.lapTime, lapStart = tm.lapStartT, cutEpoch = car.controlEpoch;
       const beforeCut = recordCut ? engineCutFlags(car) : 0;
       if (recordCut && recShaft && recShaft.epoch !== cutEpoch) captureReplayShaftEdge(recShaft, from, car);
-      world.step();
+      const trace=deferredInspector?makeForceTrace():null;
+      if(trace){car.forceTrace=trace;try{world.step();}finally{car.forceTrace=null;}}
+      else world.step();
       // Capture a completed tick before lap/Best/start events can replace
       // the current tape. The ordinary per-picture live audio is unchanged.
       if (recordCut) {
@@ -844,6 +852,7 @@ function frame(now) {
         sampleReplayShaft(recShaft, car);
       }
       if (world.events.length) { for (const e of world.events) onEvent(e); world.events.length = 0; }
+      if(trace){lastTrace={t:world.t,trace};acc=0;showInspector(trace);return;}
     }
     // A respawn can also pick the requested gear, but is not a shift.
     if (car.gear !== gearBefore && (car.auto ||

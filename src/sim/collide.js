@@ -79,6 +79,7 @@ export function collideCars(ca, cb) {
 
 // impulse (ix, iz) applied at ground-plane offset (rx, rz) from the CG, at CG height -> linear + yaw only
 export function applyImpulse(car, ix, iz, rx, rz) {
+  if(car.forceTrace) car.forceTrace.record('impact','衝突',null,{x:car.pos.x+rx,y:car.pos.y,z:car.pos.z+rz},{x:ix,y:0,z:iz},1,'N·s');
   car.vel.x += ix / car.mTot; car.vel.z += iz / car.mTot;
   const ty = rz * ix - rx * iz;                           // (r x J).y
   // yaw axis in world = car up; the angular velocity change about it
