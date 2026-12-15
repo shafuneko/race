@@ -409,9 +409,9 @@ export function createUI(ctx) {
         ];
       })(),
       gyro: [gyroRow(!!settings.wheelMode),
-        ['操作プレビュー','傾きによる操舵量（最大舵角に対する割合）。実際のハンドル角ではありません。',
+        ['操作プレビュー','コントローラー角 × 倍率 = 仮想ハンドル角。前輪の最大舵角は車両設定に従います。',
           '<div data-gyro-preview style="text-align:center;min-width:105px"><svg width="90" height="90" viewBox="0 0 90 90" aria-hidden="true" style="display:block;margin:auto"><g data-gyro-wheel style="transform-origin:45px 45px" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="45" cy="45" r="35" stroke-width="8"/><path d="M14 37 L45 47 L76 37 M45 47 L45 77" stroke-width="7"/><circle cx="45" cy="47" r="8" fill="currentColor"/><path d="M45 10 L45 16" stroke="#ffd23f" stroke-width="4"/></g></svg><output data-gyro-meter>入力待ち</output></div>'],
-          ...(gyro.isSwitch() ? [['ジャイロ感度', '中央付近の曲がりやすさ。傾け切ったときの最大舵角は変わりません。', rng('nsGyroSensitivity', 0.4, 1, 0.05, 0.65, '×')]] : []),
+          ...(gyro.isSwitch() ? [['ハンドル倍率', '1.00× なら、コントローラーを回した角度と仮想ハンドルの角度が同じです。', rng('nsGyroWheelRatio', 0.25, 4, 0.05, 1, '×')]] : []),
       ],
       view: [
         ['カメラ', 'Cキーでも切り替え。ワイド＝広角で外側が流れる／固定＝車の向きと完全に連動', seg('camera', [[0, 'ワイド'], [1, '追従'], [2, '近接'], [3, '固定'], [4, 'ボンネット'], [5, 'バンパー']])],
@@ -561,11 +561,15 @@ export function createUI(ctx) {
       const preview=$('setBody').querySelector('[data-gyro-preview]');
       if(preview){
         const connected=Array.from(pads).filter(p=>p?.connected);
-        const v=settings.wheelMode||ctx.controls.capture||gyro.status()!=='ready'?null:gyro.preview(connected,settings.nsGyroSensitivity);
+        const v=settings.wheelMode||ctx.controls.capture||gyro.status()!=='ready'?null:gyro.preview(connected,settings.nsGyroWheelRatio,ctx.car.spec);
         const wheel=preview.querySelector('[data-gyro-wheel]'), meter=preview.querySelector('[data-gyro-meter]');
-        const pct=v===null?0:Math.round(Math.abs(v)*100);
-        const label=v===null?'入力待ち':pct===0?'中央 0%':(v<0?'右 ':'左 ')+pct+'%';
-        const rotation='rotate('+ (v===null?0:-v*135).toFixed(1) +'deg)';
+        const steer=typeof v==='object'&&v!==null?v.steer:v;
+        const pct=steer===null?0:Math.round(Math.abs(steer)*100);
+        const label=v===null?'入力待ち':typeof v==='object'
+          ? (Math.abs(v.wheelDegrees)<.5?'中央':v.wheelDegrees<0?'右':'左')+'｜コントローラー '+Math.round(Math.abs(v.roll))+'° → ハンドル '+Math.round(Math.abs(v.wheelDegrees))+'°｜前輪 '+pct+'%'
+          : pct===0?'中央 0%':(steer<0?'右 ':'左 ')+pct+'%';
+        const wheelDegrees=v===null?0:typeof v==='object'?v.wheelDegrees:v*135;
+        const rotation='rotate('+ (-wheelDegrees).toFixed(1) +'deg)';
         if(wheel.style.transform!==rotation)wheel.style.transform=rotation;
         if(meter.textContent!==label)meter.textContent=label;
         preview.dataset.live=v===null?'off':'on';

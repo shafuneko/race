@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref == 'dot/controller-gyro-wheel-settings'
+      github.event.pull_request.head.ref == 'dot/controller-gyro-ns-linear-wheel'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -51,7 +51,7 @@ jobs:
           assert not pointers, "Unexpected unmaterialized Git LFS pointers: " + ", ".join(pointers)
           PY
           npm ci
-          for file in test/r{47,48,49,50,51,52,53,55}-controller-*.mjs; do node "$file"; done
+          for file in test/r{47,48,49,50,51,52,53,55,56}-controller-*.mjs; do node "$file"; done
           sh ./build.sh
           test -s dist/index.html
       - name: Provision the pinned driver (no browser install)
