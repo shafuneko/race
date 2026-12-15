@@ -13,7 +13,7 @@ jobs:
     if: >-
       github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref == 'dot/controller-gyro-ns-validation'
+      github.event.pull_request.head.ref == 'dot/controller-gyro-ns-connect-fix'
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
@@ -51,7 +51,7 @@ jobs:
           assert not pointers, "Unexpected unmaterialized Git LFS pointers: " + ", ".join(pointers)
           PY
           npm ci
-          for file in test/r{47,48,49,50}-controller-*.mjs; do node "$file"; done
+          for file in test/r{47,48,49,50,51}-controller-*.mjs; do node "$file"; done
           sh ./build.sh
           test -s dist/index.html
       - name: Provision the pinned driver (no browser install)
@@ -78,6 +78,7 @@ jobs:
           for attempt in $(seq 1 30); do curl -fsS http://127.0.0.1:8765/ -o /dev/null && break; sleep 1; done
           curl -fsS http://127.0.0.1:8765/ -o /dev/null
           "$python" test/controller_gyro_ns_browser_draft.py
+          CONTROLLER_QA_PASSIVE=1 "$python" test/controller_gyro_ns_browser_draft.py
           SH
           provisioned_netns="$(readlink /proc/self/ns/net)"
           mkdir -m 700 "$RUNNER_TEMP/ns-gyro-browser-home"
