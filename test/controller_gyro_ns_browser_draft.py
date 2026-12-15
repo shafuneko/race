@@ -137,10 +137,14 @@ with sync_playwright() as playwright:
                     for a in ([5,10,20,45,-5,-10,-20,-45] if key or gain==0.65 else [20,-20]):
                         expected=(-1 if a>0 else 1)*(max(0,(abs(a)-3)/42)**(1/gain))
                         page.evaluate("(a)=>qa.setAngle(a)",a)
-                        page.wait_for_timeout(950)
-                        val=page.evaluate("window.__game.car.input.steer")
-                        assert abs(val-expected)<.035,(gain,a,val,expected)
-                        assert page.evaluate("window.__game.controls.steeringDebug.mode==='gyro' && window.__game.controls.steeringDebug.base===0")
+                        try:
+                            page.wait_for_function(
+                                "(expected)=>{const g=window.__game;const d=g.controls.steeringDebug;return d.mode==='gyro' && d.base===0 && Math.abs(g.car.input.steer-expected)<.035;}",
+                                arg=expected,timeout=4000)
+                        except Exception:
+                            receipt=page.evaluate("(()=>{const g=window.__game;return {value:g.car.input.steer,mode:g.controls.steeringDebug?.mode,status:g.controls.controllerGyro.status()};})()")
+                            print("Angle failed to settle:",gain,a,expected,receipt)
+                            raise
                 print("PASS NS gyro sensitivity settings, persistence, reopen and signed angle map")
             assert page.evaluate("qa.writes()") == (0 if PASSIVE or PADDED == "passive" else 2)
             assert not errors, errors
