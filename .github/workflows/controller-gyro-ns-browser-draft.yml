@@ -2,7 +2,7 @@ name: Switch Pro gyro browser validation (draft only)
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, 'dot/controller-gyro-ns-linear-wheel']
     types: [opened, synchronize, reopened]
 
 permissions:
@@ -13,7 +13,8 @@ jobs:
     if: >-
       github.event.pull_request.draft &&
       github.event.pull_request.head.repo.full_name == github.repository &&
-      github.event.pull_request.head.ref == 'dot/controller-gyro-ns-linear-wheel'
+      (github.event.pull_request.head.ref == 'dot/controller-gyro-ns-linear-wheel' ||
+       github.event.pull_request.head.ref == 'dot/controller-gyro-live-readiness')
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:

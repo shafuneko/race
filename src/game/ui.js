@@ -363,6 +363,9 @@ export function createUI(ctx) {
     if (!ctx.signal?.aborted && current === 'settings' && setTab === 'gyro') renderSettings();
   }
   gyro.onChange(rerenderGyro);
+  function gyroReadyDescription(ownsPad) {
+    return ownsPad ? '準備完了。走行時にスティックかアクセルを一度操作してから使えます。' : 'センサー調整済みですが、操作用パッドを確認できません。別のパッドを外して対象パッドを操作してください。確認できるまでは通常操作です。';
+  }
   function gyroRow(wheel) {
     const name = 'コントローラージャイロ（試験）';
     if (!gyro.supported) return [name, 'このブラウザーでは利用できません。', ''];
@@ -374,7 +377,7 @@ export function createUI(ctx) {
     const restart = ' <button type="button" data-gyro="center">中央に合わせる</button>';
     if (status === 'neutralPrompt') return [name, 'ボタン面を自分に向け、トリガーを上にしてハンドルのように持ち、中央にしたい姿勢で静止してください。', '<button type="button" data-gyro="capture">中央に合わせる</button>'+close];
     if (status === 'returnCenter') return [name, 'ジャイロを再開するには、記録した中央に戻して少し静止。戻すまでは通常操作です。', restart+close];
-    if (status === 'ready') return [name, gyro.ownsPad(ctx.controls.pads()) ? '準備完了。走行時にスティックかアクセルを一度操作してから使えます。' : 'センサー調整済みですが、操作用パッドを確認できません。別のパッドを外して対象パッドを操作してください。確認できるまでは通常操作です。', (gyro.isSwitch()?restart:'<button type="button" data-gyro="recenter">再調整</button>')+close];
+    if (status === 'ready') return [name, gyroReadyDescription(gyro.ownsPad(ctx.controls.pads())), (gyro.isSwitch()?restart:'<button type="button" data-gyro="recenter">再調整</button>')+close, true];
     return [name, desc + ' 中央を合わせてから走行してください。', '<button type="button" data-gyro="recenter">中央合わせ</button> <button type="button" data-gyro="close">オフ</button>'];
   }
   function renderSettings() {
@@ -440,7 +443,7 @@ export function createUI(ctx) {
       <p style="margin-top:22px;font-size:12px;color:var(--mute);line-height:1.6">エンジン音は燃焼と排気の流れを物理計算して生成しています。手法と排気のインパルス応答は engine-sim（AngeTheGreat, MIT License）に基づきます。</p>`;
       return;
     }
-    $('setBody').innerHTML = rows[setTab].map(([t, s, c]) => `<div class="opt"><p>${t}${s ? `<small>${s}</small>` : ''}</p>${c}</div>`).join('');
+    $('setBody').innerHTML = rows[setTab].map(([t, s, c, gyroReady]) => `<div class="opt"><p>${t}${s ? `<small${gyroReady ? ' data-gyro-ready' : ''}>${s}</small>` : ''}</p>${c}</div>`).join('');
     const vol = $('optVol'); if (vol) vol.oninput = () => { settings.volume = +vol.value; ctx.applySettings(); };
     for (const el of $('setBody').querySelectorAll('[data-rk]')) el.oninput = () => {
       const k = el.dataset.rk; settings[k] = +el.value;
@@ -561,6 +564,11 @@ export function createUI(ctx) {
       const preview=$('setBody').querySelector('[data-gyro-preview]');
       if(preview){
         const connected=Array.from(pads).filter(p=>p?.connected);
+        const ready=$('setBody').querySelector('[data-gyro-ready]');
+        if(ready&&gyro.status()==='ready'){
+          const description=gyroReadyDescription(gyro.ownsPad(connected));
+          if(ready.textContent!==description)ready.textContent=description;
+        }
         const v=settings.wheelMode||ctx.controls.capture||gyro.status()!=='ready'?null:gyro.preview(connected,settings.nsGyroWheelRatio,ctx.car.spec);
         const wheel=preview.querySelector('[data-gyro-wheel]'), meter=preview.querySelector('[data-gyro-meter]');
         const steer=typeof v==='object'&&v!==null?v.steer:v;
