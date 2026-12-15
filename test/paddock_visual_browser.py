@@ -1,16 +1,18 @@
 """Compare original and batched world in the normal local launcher."""
 import base64
+from pathlib import Path
 from io import BytesIO
 from PIL import Image, ImageChops
 from playwright.sync_api import sync_playwright
 
 FREEZE = """(() => {
   const raf = window.requestAnimationFrame.bind(window);
-  window.requestAnimationFrame = fn => raf(t => { if (!window.__holdPaddock) fn(t); });
+  // The launcher runs normally. The first game frame is already drawn by
+  // mountGame; hold subsequent animation to compare deterministic scenery.
+  window.requestAnimationFrame = fn => raf(t => { if (!window.__game?.renderer) fn(t); });
 })()"""
 
 RENDER = """() => {
-  window.__holdPaddock = true;
   const {scene, camera, renderer} = window.__game;
   const roofs = [], canvases = new Set();
   scene.traverse(o => {
@@ -58,12 +60,7 @@ def launch(browser, prefix, course, quality):
             if action.startswith('step:') and page.locator(f"button[data-launch='{action}'][aria-current='step']").count():
                 continue
             page.locator(f"button[data-launch='{action}']:visible:enabled").first.click(timeout=30000)
-        page.wait_for_function('window.__game?.car && window.__game?.ui', timeout=120000)
-        drive = page.locator('#scrTitle [data-go=drive]:visible')
-        if drive.count():
-            drive.first.click()
-        page.wait_for_function('!window.__game.ui.isOpen()', timeout=20000)
-        page.keyboard.press('Escape')
+        page.wait_for_function('window.__game?.car && window.__game?.ui', polling=25, timeout=120000)
         sample = page.evaluate(RENDER)
         assert not errors, errors
         return sample
@@ -71,15 +68,18 @@ def launch(browser, prefix, course, quality):
         ctx.close()
 
 with sync_playwright() as client:
+    out = Path('paddock-proof'); out.mkdir(exist_ok=True)
     browser = client.chromium.launch(executable_path='/usr/bin/google-chrome',
         chromium_sandbox=True, args=['--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
     for course, quality in [('sugo','low'), ('suzuka','mid')]:
         before, after = (launch(browser, prefix, course, quality) for prefix in ('baseline/', ''))
         ia, ib = (Image.open(BytesIO(base64.b64decode(s.pop('png')))).convert('RGB') for s in (before, after))
+        ia.save(out / f'{course}-before.png'); ib.save(out / f'{course}-after.png')
         assert ia.size == ib.size and before['stands'] == after['stands']
         assert before.pop('canvas') == after.pop('canvas'), 'visible generated texture samples differ'
         assert after['calls'] < before['calls'], (before, after)
         diff = ImageChops.difference(ia, ib)
+        diff.save(out / f'{course}-diff.png')
         hist = diff.histogram()
         pixels = ia.width * ia.height
         mae = sum((i % 256) * n for i,n in enumerate(hist)) / (pixels * 3)

@@ -33,7 +33,8 @@ jobs:
         run: |
           set -euo pipefail
           test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
-          parent="$(git rev-parse HEAD^)"
+          parent="4d09a87fc45a5e58db76ce9b7af607ddfb73b2c0"
+          git merge-base --is-ancestor "$parent" HEAD
           npm ci
           node test/paddock-geometry.mjs
           sh ./build.sh
@@ -77,3 +78,10 @@ jobs:
             --working-directory="$GITHUB_WORKSPACE" \
             --setenv="HOME=$RUNNER_TEMP/paddock-check-browser-home" \
             /bin/bash "$RUNNER_TEMP/paddock-check-private-run.sh" "$RUNNER_TEMP/paddock-check-browser-venv/bin/python" "$provisioned_netns"
+      - name: Store fixed-camera comparison
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: paddock-fixed-camera-comparison
+          path: paddock-proof/
+          if-no-files-found: ignore
