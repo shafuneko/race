@@ -38,3 +38,17 @@ button(different, 5);
 assert.deepEqual(poll(different), ['padShiftUp'], 'a different pad in the same slot has a fresh edge');
 console.log('PASS active pad arbitration, handbrake-only activation, and reconnect edges');
 
+
+ // Recover still-held keyboard controls after the driving pad disappears,
+ // including when a second idle pad remains connected.
+ const remaining = makePad(1, 'idle pad');
+ c.keys.add('KeyW'); c.keys.add('KeyA');
+ button(different, 7);
+ poll(different, remaining);
+ assert.equal(c.device, 'gamepad');
+ poll(remaining);
+ assert.deepEqual([c.device, c.raw.steer, c.raw.throttle, c.raw.analog],
+   ['keyboard', 1, 1, false], 'held keyboard input resumes after driver disconnect');
+ poll(remaining);
+ assert.equal(c.raw.throttle, 1, 'idle pad does not recapture control');
+ c.keys.clear(); poll(remaining); assert.equal(c.raw.throttle, 0);
