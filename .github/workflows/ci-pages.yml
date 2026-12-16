@@ -29,6 +29,7 @@ jobs:
           done
           if [ -f test/r43-controls.mjs ]; then node test/r43-controls.mjs; fi
           node test/r5-recover-input.mjs
+          node test/suzuka-recovery-height.mjs
           node test/r44-contact.mjs
           node test/time-attack-timing.mjs
           node test/timing-finish-track-limit.mjs
