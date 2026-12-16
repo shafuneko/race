@@ -22,6 +22,8 @@ export function createUI(ctx) {
   let current = 'title';
 
   function show(name, push = true) {
+    // Do not treat the press which opened the menu as a new menu action.
+    if (!isOpen()) syncMenuPad();
     if (push && current && current !== name) stack.push(current);
     current = name;
     for (const [k, el] of Object.entries(screens)) el.classList.toggle('show', k === name);
@@ -557,6 +559,16 @@ export function createUI(ctx) {
     if (e.code === 'Escape' || e.code === 'Backspace') { e.preventDefault(); if (current === 'pause') close(); else if (current !== 'title') back(); }
   });
   let padPrev = [];
+  const readMenuStick = p => ({
+    up: (p.axes[1] || 0) < -0.6, down: (p.axes[1] || 0) > 0.6,
+    left: (p.axes[0] || 0) < -0.6, right: (p.axes[0] || 0) > 0.6,
+  });
+  function syncMenuPad() {
+    padPrev = [];
+    for (const p of navigator.getGamepads?.() || []) {
+      if (p?.connected) padPrev[p.index] = Object.assign(p.buttons.map(b => b.pressed), { st:readMenuStick(p) });
+    }
+  }
   function pollPad() {
     if (!isOpen()) return;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -588,8 +600,7 @@ export function createUI(ctx) {
       if (!p) continue;
       const btn = (i) => p.buttons[i] && p.buttons[i].pressed, prev = padPrev[p.index] || [];
       const edge = (i) => btn(i) && !prev[i];
-      const ax = p.axes[1] || 0, axx = p.axes[0] || 0;
-      const st = { up: ax < -0.6, down: ax > 0.6, left: axx < -0.6, right: axx > 0.6 };
+      const st = readMenuStick(p);
       const pst = prev.st || {};
       if (edge(12) || (st.up && !pst.up)) move('up');
       if (edge(13) || (st.down && !pst.down)) move('down');
