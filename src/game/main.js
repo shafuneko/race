@@ -16,6 +16,7 @@ import { startReplayShaft, captureReplayShaftEdge, sampleReplayShaft, recordedRe
 import { buildWorld, buildSkyAndLights, grassTime } from './scene.js';
 import { createFrameRateMeter } from './frame-rate.js';
 import { renderReflectionFaces } from './reflection-faces.js';
+import { buildPhotoDay, restoreFog, WEATHER } from './look.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -93,6 +94,7 @@ renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.NeutralToneMapping;   // PBR Neutral: true-to-material colour and contrast (AgX looked flat / washed out)
 renderer.toneMappingExposure = 0.62;
+const PHOTO = params.get('look') !== 'classic';
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 document.getElementById('app').appendChild(renderer.domElement);
@@ -137,7 +139,15 @@ const car = world.car;
 if (r5 && car.previewTire !== 'r5') throw new Error('R5 World backend mismatch');
 const track = world.track;
 const NIGHT = !!LAY.night;
-const { sun, sunDir } = buildSkyAndLights(scene, renderer, quality, NIGHT);
+let photo = null;
+restoreFog();
+if (PHOTO && !NIGHT) {
+  const weather = WEATHER[params.get('sky')] ? params.get('sky') : 'clear';
+  let baseY = Infinity; for (let i = 0; i < track.y.length; i++) baseY = Math.min(baseY, track.y[i]);
+  photo = await buildPhotoDay(scene, renderer, quality, { weather, baseY: Number.isFinite(baseY) ? baseY : 0 });
+  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = photo.exposure;
+}
+const { sun, sunDir } = photo || buildSkyAndLights(scene, renderer, quality, NIGHT);
 if (NIGHT) renderer.toneMappingExposure = 0.9;
 let cityView = null, cityPending = null;
 buildWorld(scene, track, quality, terrain);
@@ -172,9 +182,9 @@ function respawnHome() {
 
 // ---------- post-processing: MSAA HDR target -> bloom -> grade (vignette, CA, contrast) -> output ----------
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uVig: { value: 0.26 }, uCA: { value: 0.0012 }, uSat: { value: 0.9 }, uCon: { value: 1.06 }, uSpeed: { value: 0 }, uTime: { value: 0 } },
+  uniforms: { tDiffuse: { value: null }, uVig: { value: 0.26 }, uCA: { value: 0.0012 }, uSat: { value: 0.9 }, uCon: { value: 1.06 }, uLift: { value: 0 }, uToe: { value: 0 }, uSpeed: { value: 0 }, uTime: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float uVig, uCA, uSat, uCon, uSpeed, uTime; varying vec2 vUv;
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float uVig, uCA, uSat, uCon, uLift, uToe, uSpeed, uTime; varying vec2 vUv;
     void main(){
       vec2 c = vUv - 0.5; float r2 = dot(c,c);
       float ca = uCA * (1.0 + uSpeed * 1.5);
@@ -195,6 +205,8 @@ const GradeShader = {
       float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col = mix(vec3(l), col, uSat);
       col = (col - 0.45) * uCon + 0.45;
+      // filmic toe (soft blacks) and lift: shadows read as air, not ink
+      col = col * col / (col + uToe + 1e-5) * (1.0 + uToe) ; col = col * (1.0 - uLift) + uLift;
       // split toning: cool shadows, warm highlights
       float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
       col += mix(vec3(-0.008, 0.0, 0.018), vec3(0.02, 0.008, -0.015), smoothstep(0.2, 0.8, lum));
@@ -229,6 +241,7 @@ function setupPost() {
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
   grade = new ShaderPass(GradeShader);
+  if (photo) { grade.uniforms.uSat.value = photo.grade.sat; grade.uniforms.uCon.value = photo.grade.con; grade.uniforms.uLift.value = photo.grade.lift; grade.uniforms.uToe.value = photo.grade.toe; grade.uniforms.uVig.value = 0.2; }
   composer.addPass(grade);
 }
 setupPost();
@@ -238,7 +251,9 @@ camera.layers.enable(1);   // opponents
 // dynamic reflection probe around the car: paint and glass mirror the real surroundings (sky, trees, fencing, track)
 let probe = null;
 disposers.push(() => probe?.rt.dispose());
-if (quality.level !== 'low') {
+// The photo look lights everything, car included, from the same HDR sky: a separate probe of the
+// scene made the car read darker than the road beside it.
+if (quality.level !== 'low' && !photo) {
   const rt = new THREE.WebGLCubeRenderTarget(quality.level === 'high' ? 256 : 128, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   const cc = new THREE.CubeCamera(0.4, 900, rt);
   probe = { rt, cc, n: 0 };
