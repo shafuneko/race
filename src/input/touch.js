@@ -19,9 +19,12 @@ export async function requestTilt() {
 
 export function readTouch(state, S) {
     let { steer, thr, brk, hb, clutch, analog, look } = state;
-    if (this.touch.active) {
+    // A held key must resume after touchend even without another keydown.
+    if (!this.touch.active && this.device === 'touch' && this.keys.size) this.device = 'keyboard';
+    const tilt = S.tilt && Number.isFinite(this.tiltVal);
+    if (this.touch.active || (tilt && this.device === 'touch')) {
       this.device = 'touch';
-      steer = S.tilt ? (this.tiltVal || 0) : this.touch.steer;
+      steer = tilt ? this.tiltVal : this.touch.steer;
       thr = this.touch.throttle; brk = this.touch.brake; hb = this.touch.handbrake;
       analog = true;
     }

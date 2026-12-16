@@ -23,7 +23,9 @@ export function createUI(ctx) {
   ctx.signal?.addEventListener('abort', () => cancelCapture(), { once: true });
   let current = 'title';
 
+  let releaseTouch;
   function show(name, push = true) {
+    releaseTouch?.();
     cancelCapture();
     if (push && current && current !== name) stack.push(current);
     current = name;
@@ -629,32 +631,56 @@ export function createUI(ctx) {
   // ---------- touch controls ----------
   function bindTouch() {
     if (!ctx.isTouch) return;
-    const T = ctx.controls.touch; T.active = true;
+    // Capability is not ownership: hybrid devices can also use keys and pads.
+    const T = ctx.controls.touch;
+    ctx.controls.device = 'touch'; // make tilt settings available before the first gesture
     const zone = $('tSteer'), track = $('tTrack'), knob = $('tKnob');
     let sid = null, x0 = 0;
-    const half = () => track.getBoundingClientRect().width / 2 - 34;
-    const setK = (dx) => { const h = half(); const c = Math.max(-h, Math.min(h, dx)); knob.style.transform = `translateX(${c}px)`; T.steer = -c / h; };
-    scoped(zone, 'touchstart', (e) => { const t = e.changedTouches[0]; sid = t.identifier; x0 = t.clientX; knob.classList.add('drag'); setK(0); e.preventDefault(); }, { passive: false });
+    const update = () => {
+      T.active = sid !== null || T.throttle > 0 || T.brake > 0;
+      if (T.active) ctx.controls.device = 'touch';
+    };
+    const setK = (dx) => {
+      const h = Math.max(1, track.getBoundingClientRect().width / 2 - 34);
+      const c = Math.max(-h, Math.min(h, dx));
+      knob.style.transform = `translateX(${c}px)`; T.steer = -c / h;
+    };
+    const center = () => { sid = null; T.steer = 0; knob.style.transform = ''; knob.classList.remove('drag'); update(); };
+    scoped(zone, 'touchstart', (e) => { const t = e.changedTouches[0]; sid = t.identifier; x0 = t.clientX; knob.classList.add('drag'); setK(0); update(); e.preventDefault(); }, { passive: false });
     scoped(zone, 'touchmove', (e) => { for (const t of e.changedTouches) if (t.identifier === sid) setK(t.clientX - x0); e.preventDefault(); }, { passive: false });
-    const end = (e) => { for (const t of e.changedTouches) if (t.identifier === sid) { sid = null; T.steer = 0; knob.style.transform = ''; knob.classList.remove('drag'); } };
+    const end = (e) => { for (const t of e.changedTouches) if (t.identifier === sid) center(); };
     scoped(zone, 'touchend', end); scoped(zone, 'touchcancel', end);
-    // pedals: depth from where the thumb sits (higher = more), any touch over the pedal counts
+    // Track each pedal's own fingers: their hit margins overlap, but a release
+    // is only delivered to the element where that finger started.
     const pedal = (el, key) => {
+      const fingers = new Map();
+      const apply = () => {
+        T[key] = Math.max(0, ...fingers.values());
+        el.style.setProperty('--v', T[key]);
+        update();
+      };
       const set = (e) => {
-        let v = 0;
-        for (const t of e.touches) {
-          const r = el.getBoundingClientRect();
-          if (t.clientX >= r.left - 24 && t.clientX <= r.right + 24 && t.clientY >= r.top - 40 && t.clientY <= r.bottom + 24) v = Math.max(v, Math.min(1, Math.max(0.3, 1.1 - (t.clientY - r.top) / r.height)));
+        const r = el.getBoundingClientRect();
+        for (const t of e.changedTouches) {
+          if (e.type === 'touchend' || e.type === 'touchcancel') { fingers.delete(t.identifier); continue; }
+          if (e.type !== 'touchstart' && !fingers.has(t.identifier)) continue;
+          const inside = r.height > 0 && t.clientX >= r.left - 24 && t.clientX <= r.right + 24 && t.clientY >= r.top - 40 && t.clientY <= r.bottom + 24;
+          fingers.set(t.identifier, inside ? Math.min(1, Math.max(0.3, 1.1 - (t.clientY - r.top) / r.height)) : 0);
         }
-        T[key] = v; el.style.setProperty('--v', v);
+        apply();
         if (e.cancelable) e.preventDefault();
       };
       for (const ev of ['touchstart', 'touchmove', 'touchend', 'touchcancel']) scoped(el, ev, set, { passive: false });
+      return () => { fingers.clear(); apply(); };
     };
-    pedal($('tThr'), 'throttle'); pedal($('tBrk'), 'brake');
-    const tap = (id, act) => $(id).addEventListener('touchstart', (e) => { ctx.controls.actions.push(act); e.preventDefault(); }, { passive: false });
+    const liftThrottle = pedal($('tThr'), 'throttle'), liftBrake = pedal($('tBrk'), 'brake');
+    releaseTouch = () => { center(); liftThrottle(); liftBrake(); };
+    scoped(window, 'blur', releaseTouch);
+    scoped(document, 'visibilitychange', () => { if (document.hidden) releaseTouch(); });
+    ctx.signal?.addEventListener('abort', releaseTouch, { once: true });
+    const tap = (id, act) => scoped($(id), 'touchstart', (e) => { ctx.controls.device = 'touch'; ctx.controls.actions.push(act); e.preventDefault(); }, { passive: false });
     tap('tUp', 'shiftUp'); tap('tDown', 'shiftDown'); tap('hbCam', 'camera'); tap('hbRetry', 'quick');
-    scoped($('hbPause'), 'touchstart', (e) => { e.preventDefault(); show('pause'); }, { passive: false });
+    scoped($('hbPause'), 'touchstart', (e) => { e.preventDefault(); ctx.controls.device = 'touch'; show('pause'); }, { passive: false });
   }
   bindTouch();
   $('hbPause').onclick = () => show('pause');
