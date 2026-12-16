@@ -16,7 +16,9 @@ import C_TURNPIKE from '../data/courses/turnpike.json' with { type: 'json' };
 import C_HARUNA from '../data/courses/haruna.json' with { type: 'json' };
 import { harunaUphill } from '../data/courses/haruna-uphill.js';
 import { tougeStations } from '../data/courses/touge-stations.js';
-const REAL = [C_SUZUKA, C_SUZUKA_EAST, C_FUJI, C_MOTEGI, C_TSUKUBA, C_TSUKUBA1000, C_OKAYAMA, C_SUGO, C_AUTOPOLIS,
+const REAL = [C_SUZUKA, C_SUZUKA_EAST, C_FUJI, C_MOTEGI,
+  // Two 1.5 m runoff extensions beyond the rails, plus 0.2 m clearance.
+  { ...C_TSUKUBA, infieldGap: 3.2 }, { ...C_TSUKUBA1000, infieldGap: 3.2 }, C_OKAYAMA, C_SUGO, C_AUTOPOLIS,
   tougeStations(C_TURNPIKE), tougeStations(C_HARUNA), harunaUphill(C_HARUNA)];
 for (const c of REAL) { if (c.walls == null) delete c.walls; if (c.run == null) delete c.run; }
 
