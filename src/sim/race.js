@@ -64,7 +64,11 @@ export class Race {
         } else if (e.prevRel < fr && r >= fr && r - e.prevRel < 80) {
           e.finish = crossingTime(prevRaceT, raceT, fr - e.prevRel, r - fr);
           e.lapTimes.push(e.finish); e.best = e.finish; e.cross = 2;
+          // A completed point-to-point run stops at the finish, not one circuit beyond it.
+          e.prevRel = r;
+          e.progress = fr;
           (finishes ||= []).push(e);
+          continue;
         }
       } else if (e.prevRel != null) {
         if (e.prevRel > this.L - 80 && r < 80) {           // crossed the line forwards
