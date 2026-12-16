@@ -332,12 +332,37 @@ if (store.best) { store.bests.FR = store.best; delete store.best; for (const h o
 let bestGhost = null;
 let history = store.history || [];
 const { curCode, codeOf, setupCode } = courseKeys(LAY, settings);
+function visibleHistory() {
+  return history.filter(h => h.time !== store.incompleteBests?.[h.code || 'FR']?.time);
+}
+function bestSplits() {
+  const key = curCode(), splits = store.splits?.[key], incomplete = store.incompleteBests?.[key];
+  // The old start-line bug could store the whole attempt as one split.
+  return incomplete && splits?.length === 1 && splits[0] === incomplete.time ? undefined : splits;
+}
 function loadBest() {
   bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; bestReplayShaft = null; world.timing.best = null;
-  const b = store.bests[curCode()];
+  const key = curCode(), b = store.bests[key];
   if (!b) return;
   try {
-    world.timing.best = { time: b.time, sectors: b.sectors, trace: b64.dec(b.trace) };
+    const tm = world.timing, trace = b64.dec(b.trace);
+    // Quarantine only the identifiable old start-line loop: a single end split
+    // and no trace at any sector gate on the matching course geometry.
+    if (tm.sectorS.length && Number.isFinite(b.time) && b.time > 0 &&
+        Array.isArray(b.sectors) && b.sectors.length === 1 && b.sectors[0] === b.time &&
+        trace.length === Math.ceil(tm.L) + 2 && tm.sectorS.every(s => {
+          const m = Math.floor(tm.rel(s));
+          return ![m - 1, m, m + 1].some(i => Number.isFinite(trace[i]));
+        })) {
+      store.incompleteBests ||= {};
+      // Keep one original payload per key. Do not overwrite a prior quarantine.
+      if (!store.incompleteBests[key]) {
+        store.incompleteBests[key] = b;
+        delete store.bests[key];
+      }
+      return;
+    }
+    world.timing.best = { time: b.time, sectors: b.sectors, trace };
     bestGhost = b64.dec(b.ghost);
     bestReplayX = b.xr ? b64.dec(b.xr) : null;
     if (car.spec.turbo) bestReplayBoost = readReplayBoost(b.xb1, curCode(), bestGhost, bestReplayX, b64.dec);
@@ -533,14 +558,20 @@ function onEvent(e) {
     }
     return;
   }
-  if (e.type === 'start') {
+  if (e.type === 'start' || e.type === 'lapAbort') {
     hud.resetSectors();
-    rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = !raceMode ? startReplayShaft(car) : null; recNext = 1 / GHOST_HZ;
+    rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = null; recNext = 0;
+    if (e.type === 'lapAbort') {
+      hud.message('計測中断 ― スタートラインを越えると再開', '', 2);
+      return;
+    }
+    recShaft = startReplayShaft(car);
+    recNext = 1 / GHOST_HZ;
     captureCutTransition(recCut, 0, engineAudioCut(car));
     recordReplaySample(); // capture the start tick, not the following step
     if (tm.lapCount === 1) hud.message('計測開始', '', 1.2);
   } else if (e.type === 'sector') {
-    hud.sector(e.k, e.time, tm.best, (store.splits || {})[curCode()]);
+    hud.sector(e.k, e.time, tm.best, bestSplits());
   } else if (e.type === 'roadEnd') {
     resetRun(); hud.message('スタート地点へ戻りました', '', 2);
   } else if (e.type === 'lap') {
@@ -553,11 +584,11 @@ function onEvent(e) {
     lastReplay.cut = recordedReplayCuts(recCut, curCode(), lastReplay.g, lastReplay.x, GHOST_HZ);
     lastReplay.load = recordedReplayLoad(recLoad, curCode(), lastReplay.g, lastReplay.x);
     lastReplay.shaft = recordedReplayShaft(recShaft, curCode(), lastReplay.g, lastReplay.x, GHOST_HZ, car.spec.gears.length);
-    hud.sector(2, lap.time, lap.prevBest, (store.splits || {})[curCode()]);
+    hud.sector(2, lap.time, lap.prevBest, bestSplits());
     if (!lap.invalid) {
       // all-time best split per sector (purple)
       store.splits = store.splits || {};
-      const prev = store.splits[curCode()] || [null, null, null];
+      const prev = bestSplits() || [];
       const sp = lap.sectors.map((t, k) => t - (k > 0 ? lap.sectors[k - 1] : 0));
       store.splits[curCode()] = sp.map((v, k) => (prev[k] == null || v < prev[k] ? v : prev[k]));
       saveStore(store);
@@ -731,12 +762,13 @@ const ui = createUI({
   saveStore: () => saveStore(store), applySettings, applyLayout, setupPost, buildLineMesh,
   effectiveQuality: qLevel,
   engineAudioMode: () => audio.sim && !audio.mech ? 'classic' : audio.synth,
-  curCode, codeOf, setupCode, medalSet: () => medalSet, history: () => history,
+  curCode, codeOf, setupCode, medalSet: () => medalSet,
+  history: visibleHistory,
   isStarted: () => started, startDriving,
   quick: () => { if (CITY) return restart(); world.quickStart(); resetRun(); },
   restart: () => { restart(); },
   startReplay, stopReplay, cycleReplayCam: () => { if (replay) { replay.mode = (replay.mode + 1) % RCAM.length; replay.cam = -1; } },
-  deleteRecords: () => { delete store.bests[curCode()]; if (store.splits) delete store.splits[curCode()]; history = history.filter((h) => (h.code || 'FR') !== curCode()); store.history = history; saveStore(store); bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; bestReplayShaft = null; world.timing.best = null; },
+  deleteRecords: () => { delete store.bests[curCode()]; if (store.incompleteBests) delete store.incompleteBests[curCode()]; if (store.splits) delete store.splits[curCode()]; history = history.filter((h) => (h.code || 'FR') !== curCode()); store.history = history; saveStore(store); bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; bestReplayShaft = null; world.timing.best = null; },
   toTitle: () => onExit({ draft: currentDraft() }),
   startRace, quitRace: () => quitRace(), isRacing: () => !!raceMode, raceResult,
   course: () => ({ id: settings.course, name: LAY.name, jp: LAY.jp, length: track.raceLength, tag: catalog.find((c) => c.id === LAY.id)?.tag || '' }),

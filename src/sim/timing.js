@@ -10,51 +10,76 @@ export class Timing {
     this.lastLap = null;
   }
   reset() {
+    this._clearAttempt();
+    this.prevRel = null;
+    this.trace = new Float32Array(Math.ceil(this.L) + 2).fill(NaN);
+    this.lapCount = 0;
+    this.finished = false;
+  }
+  _clearAttempt() {
     this.lapActive = false;
     this.lapTime = 0;
     this.lapStartT = 0;
-    this.prevRel = null;
     this.sectorTimes = [];
     this.invalid = false;
-    this.trace = new Float32Array(Math.ceil(this.L) + 2).fill(NaN);
-    this.lapCount = 0;
     this.offTime = 0;
-    this.finished = false;
+  }
+  _abort(events) {
+    if (!this.lapActive) return;
+    this._clearAttempt();
+    events.push({ type: 'lapAbort' });
+  }
+  _start(t, events) {
+    this._clearAttempt();
+    this.lapActive = true;
+    this.lapStartT = t;
+    this.trace = new Float32Array(Math.ceil(this.L) + 2).fill(NaN);
+    this.lapCount++;
+    events.push({ type: 'start' });
+  }
+  _complete(t, events) {
+    const lapT = t - this.lapStartT;
+    const lap = { time: lapT, sectors: [...this.sectorTimes, lapT], invalid: this.invalid, trace: this.trace, prevBest: this.best };
+    const sprint = !!this.track.sprint;
+    this.lastLap = lap;
+    this.lapTime = lapT;
+    this.lapActive = false;
+    this.finished = sprint;
+    events.push(sprint ? { type: 'lap', lap, sprint: true } : { type: 'lap', lap });
+    if (!lap.invalid && (!this.best || lapT < this.best.time)) { this.best = lap; events.push({ type: 'best', lap }); }
   }
   rel(s) { let r = s - this.startS; r -= this.L * Math.floor(r / this.L); return r; }
   // called every sim step with car arc-length s and whether all wheels off track
   update(t, s, allOff, events) {
     const r = this.rel(s);
-    if (this.prevRel !== null) {
-      // crossing start line forwards: prev near end, now near start
-      if (this.prevRel > this.L - 50 && r < 50) {
+    const prev = this.prevRel;
+    if (prev !== null && !this.finished) {
+      const raw = r - prev;
+      // Preserve travel direction at the start seam, where raw changes by one course length.
+      const travel = raw - this.L * Math.round(raw / this.L);
+      if (Math.abs(travel) >= 50 || (travel < 0 && raw > 0)) {
+        // A projection jump or reversing over the start cannot complete an attempt.
+        // Reversing elsewhere on the course does not discard a lap.
+        this._abort(events);
+      } else if (travel > 0) {
+        const forwardStart = raw < 0;
+        const end = forwardStart ? this.L : r;
         if (this.lapActive) {
-          const lapT = t - this.lapStartT;
-          const lap = { time: lapT, sectors: [...this.sectorTimes, lapT], invalid: this.invalid, trace: this.trace, prevBest: this.best };
-          this.lastLap = lap;
-          events.push({ type: 'lap', lap });
-          if (!lap.invalid && (!this.best || lapT < this.best.time)) { this.best = lap; events.push({ type: 'best', lap }); }
-        }
-        this.lapActive = true; this.lapStartT = t; this.sectorTimes = []; this.invalid = false;
-        this.trace = new Float32Array(Math.ceil(this.L) + 2).fill(NaN);
-        this.lapCount++;
-        events.push({ type: 'start' });
-      } else if (this.lapActive && this.track.sprint && this.prevRel < this.rel(this.track.sprint.finishS) && r >= this.rel(this.track.sprint.finishS) && r - this.prevRel < 50) {
-        // sprint: crossing the finish ends the run (no next lap: the road ends)
-        const lapT = t - this.lapStartT;
-        const lap = { time: lapT, sectors: [...this.sectorTimes, lapT], invalid: this.invalid, trace: this.trace, prevBest: this.best };
-        this.lastLap = lap; this.lapActive = false; this.finished = true;
-        events.push({ type: 'lap', lap, sprint: true });
-        if (!lap.invalid && (!this.best || lapT < this.best.time)) { this.best = lap; events.push({ type: 'best', lap }); }
-      } else if (this.lapActive) {
-        // sectors
-        for (let k = 0; k < this.sectorS.length; k++) {
-          const sr = this.rel(this.sectorS[k]);
-          if (this.sectorTimes.length === k && this.prevRel < sr && r >= sr && r - this.prevRel < 50) {
+          for (let k = this.sectorTimes.length; k < this.sectorS.length; k++) {
+            const sr = this.rel(this.sectorS[k]);
+            if (!(prev < sr && end >= sr)) break;
             this.sectorTimes.push(t - this.lapStartT);
             events.push({ type: 'sector', k, time: t - this.lapStartT });
           }
+          // With backward seam crossings excluded, a circuit finish must wrap a full turn.
+          // For point-to-point courses only the separate finish gate counts.
+          const finish = this.track.sprint ? this.rel(this.track.sprint.finishS) : this.L;
+          if (prev < finish && end >= finish) {
+            if (this.sectorTimes.length === this.sectorS.length) this._complete(t, events);
+            else this._abort(events);
+          }
         }
+        if (forwardStart && !this.finished) this._start(t, events);
       }
     }
     if (this.lapActive) {
