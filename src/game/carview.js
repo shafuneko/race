@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { fitCarGlass } from './car-glass.js';
+import { STOP_LENS, stopLampOn } from './stop-lamps.js';
 
 const LEN = 4.24, WID = 1.775;
 
@@ -128,11 +129,20 @@ function classify(tex, mode = 'auto') {
 // car paint shader: livery re-colour from the paint mask (per-material uniform, no extra textures), lamp
 // emission from the mask's red channel, metallic flakes under the clearcoat (faded out below pixel size)
 function carShader(mat, paintL) {
-  const U = { uTint: { value: new THREE.Color(1, 1, 1) }, uTintOn: { value: 0 }, uPaintL: { value: paintL } };
+  const U = {
+    uTint: { value: new THREE.Color(1, 1, 1) }, uTintOn: { value: 0 }, uPaintL: { value: paintL },
+    uStopLens: { value: new THREE.Vector4() }, uStopLamp: { value: 0 },
+  };
   mat.userData.U = U; mat.userData.paintL = paintL; mat.userData.carShader = true;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
-    sh.fragmentShader = 'uniform vec3 uTint; uniform float uTintOn; uniform float uPaintL;\n' + sh.fragmentShader
+    sh.vertexShader = '#ifdef STOCK_STOP_LENS\nvarying vec3 vStopLensPosition;\n#endif\n' +
+      sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
+        #ifdef STOCK_STOP_LENS
+          vStopLensPosition = position;
+        #endif`);
+    sh.fragmentShader = 'uniform vec3 uTint; uniform float uTintOn; uniform float uPaintL;\n' +
+      '#ifdef STOCK_STOP_LENS\nvarying vec3 vStopLensPosition;\nuniform vec4 uStopLens; uniform float uStopLamp;\n#endif\n' + sh.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
         #ifdef USE_EMISSIVEMAP
         // The stock S15 atlas misclassifies a baked wing silhouette as trim.
@@ -146,9 +156,42 @@ function carShader(mat, paintL) {
         #else
           const float deck = 0.;
         #endif
+        #ifdef STOCK_STOP_LENS
+          vec3 lensPos = vStopLensPosition;
+          float windowMask = smoothstep(uStopLens.x, uStopLens.x + .006, abs(lensPos.x))
+            * smoothstep(uStopLens.y, uStopLens.y + .006, lensPos.y)
+            * (1. - smoothstep(uStopLens.z - .006, uStopLens.z, lensPos.y))
+            * (1. - smoothstep(uStopLens.w - .012, uStopLens.w, lensPos.z));
+          vec3 lensColor = diffuseColor.rgb;
+          float redContrast = (lensColor.r - max(lensColor.g, lensColor.b)) / max(lensColor.r, .02);
+          float lensTint = smoothstep(.012, .050, lensColor.r) * smoothstep(.37, .64, redContrast);
+          float ax = abs(lensPos.x);
+          #ifdef STOP_LENS_86
+            // Red body and dark tail optics share one atlas. Use the measured
+            // optical path instead of treating adjacent red paint as glass.
+            float eye = length(vec2((ax - .157) / .014, (lensPos.y - .188) / .007));
+            float ring = smoothstep(.49, .68, eye) * (1. - smoothstep(.83, 1., eye));
+            float strip = smoothstep(.096, .103, ax) * (1. - smoothstep(.147, .156, ax))
+                        * (1. - smoothstep(.0011, .0024, abs(lensPos.y - (.1972 - .032 * (ax - .104)))));
+            lensTint = max(ring, strip);
+          #elif defined(STOP_LENS_720)
+            float xOff = ax - .149;
+            float stripY = .1532 + 7.4 * xOff * xOff;
+            lensTint = smoothstep(.132, .143, ax) * (1. - smoothstep(.178, .188, ax))
+                       * (1. - smoothstep(.0016, .0039, abs(lensPos.y - stripY)));
+          #endif
+          float stopLens = windowMask * lensTint;
+          // Optically layered tinted cover: a small lift through the red lens;
+          // no framebuffer transparency or holes in the shared opaque body.
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.28, .035, .026), stopLens * .10);
+        #endif
         { float pm = mix(texture2D(emissiveMap, vEmissiveMapUv).b, 1., deck) * uTintOn;
           float l = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
           diffuseColor.rgb = mix(diffuseColor.rgb, uTint * clamp(l / uPaintL, 0.22, 1.5), pm); }
+        #endif`)
+      .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        #if defined(STOCK_STOP_LENS) && defined(USE_EMISSIVEMAP)
+          roughnessFactor = mix(roughnessFactor, .085, stopLens * .50);
         #endif`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
         #ifdef S15_DECK
@@ -161,6 +204,9 @@ function carShader(mat, paintL) {
         #endif`)
       .replace('#include <emissivemap_fragment>', `#ifdef USE_EMISSIVEMAP
         { float lm = texture2D(emissiveMap, vEmissiveMapUv).r; lm *= lm; totalEmissiveRadiance *= vec3(lm, lm * 0.021, lm * 0.021); }
+        #ifdef STOCK_STOP_LENS
+          totalEmissiveRadiance += vec3(1.65, .030, .023) * stopLens * uStopLamp;
+        #endif
         #endif`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
       #ifdef USE_CLEARCOATMAP
@@ -379,6 +425,13 @@ export class CarView {
       if (!this.ghost) {
         this.tailMat = byName.body.material;
         if (url === './s15.json' && this.tailMat.userData.carShader) this.tailMat.defines.S15_DECK = 1;
+        const bounds = Object.hasOwn(STOP_LENS, url) ? STOP_LENS[url] : null;
+        if (bounds && this.tailMat.userData.carShader && this.tailMat.emissiveMap) {
+          this.tailMat.defines.STOCK_STOP_LENS = 1;
+          if (url === './gt86.json') this.tailMat.defines.STOP_LENS_86 = 1;
+          if (url === './mclaren.json') this.tailMat.defines.STOP_LENS_720 = 1;
+          this.tailMat.userData.U.uStopLens.value.fromArray(bounds);
+        }
       }
       this.body.add(holder);
       this.placeholder.visible = false;
@@ -415,11 +468,19 @@ export class CarView {
     this.disposed = true;
   }
 
+  setStopLamp(pedal) {
+    if (!this.tailMat) return;
+    const on = stopLampOn(pedal);
+    if (this.tailMat.defines?.STOCK_STOP_LENS) {
+      this.tailMat.emissiveIntensity = 0.3;
+      this.tailMat.userData.U.uStopLamp.value = +on;
+    } else this.tailMat.emissiveIntensity = on ? 2.5 : 0.3;
+  }
   updateReplay(p, q, steer, spin, brake) {
     this.root.position.set(p[0], p[1], p[2]);
     this.root.quaternion.set(q[0], q[1], q[2], q[3]);
     for (const v of this.wheels) { v.steer.position.y = v.w.hp.y - this.car.sStatic; v.steer.rotation.y = v.w.front ? steer : 0; v.spin.rotation.x = spin; }
-    if (this.tailMat) this.tailMat.emissiveIntensity = brake > 0.05 ? 2.5 : 0.3;
+    this.setStopLamp(brake);
     if (this.blobRoot) { this.blobRoot.position.set(p[0], p[1] - this.car.spec.cgHeight + 0.03, p[2]); this.blobRoot.quaternion.set(q[0], q[1], q[2], q[3]); }
   }
 
@@ -462,7 +523,7 @@ export class CarView {
         f.position.copy(f.userData.base); f.position.z -= k * 0.45; // flame centre sits just behind the tip
       }
     }
-    if (this.tailMat) this.tailMat.emissiveIntensity = this.car.input.brake > 0.05 ? 2.5 : 0.3;
+    this.setStopLamp(this.car.input.brake);
     // disc glow: black-body-ish ramp from ~450°C
     for (let i = 0; i < this.discMats.length; i++) {
       const T = this.wheels[i].w.brk.T;
