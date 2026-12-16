@@ -22,7 +22,8 @@ export function readGamepads(state, S, B) {
     for (const index of Object.keys(previous)) {
       if (!connected.some(p => p.index === Number(index))) { delete ids[index]; delete previous[index]; }
     }
-    let primary, active = null, candidate;
+    const priorDriver = this._drivePad;
+    let primary, active = null, candidate, padAction = false;
     for (const p of connected) {
       if (ids[p.index] !== p.id) {
         delete previous[p.index];
@@ -69,13 +70,18 @@ export function readGamepads(state, S, B) {
       const pressed = (b) => b && b.t === 'b' && p.buttons[b.i] && p.buttons[b.i].pressed && !prev[b.i];
       for (const act of ['shiftUp', 'shiftDown', 'camera', 'quick', 'reset', 'pause', 'restart']) {
         const list = B.pad[act]; if (!list) continue;
-        for (const b of (Array.isArray(list) ? list : [list])) if (pressed(b)) { this.actions.push(act === 'shiftUp' ? 'padShiftUp' : act === 'shiftDown' ? 'padShiftDown' : act); this.device = 'gamepad'; break; }
+        for (const b of (Array.isArray(list) ? list : [list])) if (pressed(b)) { this.actions.push(act === 'shiftUp' ? 'padShiftUp' : act === 'shiftDown' ? 'padShiftDown' : act); this.device = 'gamepad'; padAction = true; break; }
       }
       this._padPrev[p.index] = p.buttons.map((b) => b.pressed);
     }
     // Keep the active driver while its controls are in use. A neutral pad must
     // never zero the controls produced by another pad earlier in the same poll.
     const driver = active?.driving ? active : candidate || active || primary;
+    if (!driver?.driving && priorDriver && !active && this.device === 'gamepad' &&
+        !padAction && (state.steer || state.thr || state.brk || state.hb || state.clutch)) {
+      this.device = 'keyboard';
+      this._drivePad = null;
+    }
     if (driver?.driving) this.device = 'gamepad';
     if (driver && this.device === 'gamepad') {
       const {p, sx, pt, pb, handbrake, clutchValue} = driver;
