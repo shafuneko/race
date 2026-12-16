@@ -1,7 +1,7 @@
 import { clamp } from '../sim/dmath.js';
 import { gripSteering } from './grip-steering.js';
 import { driftSteering } from './drift-steering.js';
-import { driftReturnDamping } from './drift-return.js';
+import { driftEarlyReturnDamping, driftReturnDamping } from './drift-return.js';
 import { directSteering } from './direct-steering.js';
 import { limitSteering } from './steering-limits.js';
 import { steeringState } from './steering-state.js';
@@ -41,6 +41,9 @@ export function applySteering(car, dt, gyro) {
   } else if (mode === 'drift') {
     ({ base, trim, weight, align, beta, bias, betaRate, target } = driftSteering(car, f.steer, sens, P));
     returnDamp = driftReturnDamping(car, this.raw, f.steer, beta, betaRate);
+    const earlyDamp = driftEarlyReturnDamping(car, this.raw, f.steer, beta, betaRate);
+    // Both oppose yaw. Use the stronger phase, never stack them.
+    if (Math.abs(earlyDamp) > Math.abs(returnDamp)) returnDamp = earlyDamp;
     if (returnDamp !== 0) target += returnDamp;
   } else {
     target = trim = gripSteering(car, f.steer, sens, P);
