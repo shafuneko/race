@@ -131,10 +131,10 @@ async function loadPhotoTextures(url, renderer) {
   const L = new THREE.TextureLoader(), aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const get = async (name, srgb) => { const t = await L.loadAsync(url('tex/' + name + '.jpg')); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; return t; };
   const set = async (n) => ({ map: await get(n + '_diff', true), normal: await get(n + '_nor_gl', false), rough: await get(n + '_rough', false) });
-  const [grass, litter, rock, asphalt] = await Promise.all(['leafy_grass', 'forest_leaves_04', 'rocky_terrain_02', 'asphalt_02'].map(set));
+  const [grass, litter, rock, asphalt, track, gravel] = await Promise.all(['leafy_grass', 'forest_leaves_04', 'rocky_terrain_02', 'asphalt_02', 'asphalt_track', 'gravel_floor_02'].map(set));
   const tl = async (n, srgb) => { const t = await L.loadAsync(url('tex/' + n + '.webp')); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = 4; return t; };
   const [treeA, treeN, underA, underN] = await Promise.all([tl('trees_albedo', true), tl('trees_normal', false), tl('under_albedo', true), tl('under_normal', false)]);
-  Object.assign(photoTex, { grass, litter, rock, asphalt, asphaltMeanR: 0.1118, trees: { map: treeA, normal: treeN }, under: { map: underA, normal: underN }, ready: true });
+  Object.assign(photoTex, { grass, litter, rock, asphalt, asphaltMeanR: 0.1118, track, trackMeanR: 0.0135, gravel, trees: { map: treeA, normal: treeN }, under: { map: underA, normal: underN }, ready: true });
 }
 
 export async function buildPhotoDay(scene, renderer, quality, { weather = 'clear', baseY = 0, url = (p) => p } = {}) {
