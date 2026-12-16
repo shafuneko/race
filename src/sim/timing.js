@@ -37,7 +37,18 @@ export class Timing {
     this.lapCount++;
     events.push({ type: 'start' });
   }
-  _complete(t, events) {
+  _checkTrackLimits(allOff, events) {
+    if (allOff && this.strict !== false) {
+      this.offTime++;
+      if (this.offTime > 40 && !this.invalid) {
+        this.invalid = true;
+        events.push({ type: 'invalid' });
+      }
+    } else this.offTime = 0;
+  }
+  _complete(t, allOff, events) {
+    // A finish tick still counts toward the lap that is about to be saved.
+    this._checkTrackLimits(allOff, events);
     const lapT = t - this.lapStartT;
     const lap = { time: lapT, sectors: [...this.sectorTimes, lapT], invalid: this.invalid, trace: this.trace, prevBest: this.best };
     const sprint = !!this.track.sprint;
@@ -75,7 +86,7 @@ export class Timing {
           // For point-to-point courses only the separate finish gate counts.
           const finish = this.track.sprint ? this.rel(this.track.sprint.finishS) : this.L;
           if (prev < finish && end >= finish) {
-            if (this.sectorTimes.length === this.sectorS.length) this._complete(t, events);
+            if (this.sectorTimes.length === this.sectorS.length) this._complete(t, allOff, events);
             else this._abort(events);
           }
         }
@@ -86,8 +97,7 @@ export class Timing {
       this.lapTime = t - this.lapStartT;
       const m = Math.floor(r);
       if (isNaN(this.trace[m])) this.trace[m] = this.lapTime;
-      if (allOff && this.strict !== false) { this.offTime += 1; if (this.offTime > 40 && !this.invalid) { this.invalid = true; events.push({ type: 'invalid' }); } }
-      else this.offTime = 0;
+      this._checkTrackLimits(allOff, events);
     }
     this.prevRel = r;
     this.rel_ = r;
