@@ -21,6 +21,9 @@ export function isR5LaunchContext(context) {
 }
 
 export function isR5TestLaunchContext(context) { return context === R5_CONTEXT; }
+export function r5RackTrial(context, params) {
+  return isR5TestLaunchContext(context) && params.get('rack') === 'front-reaction' ? 'front-reaction' : null;
+}
 export function isR5v1LaunchContext(context) { return context === R5_V1_CONTEXT; }
 const qualityValues = ['low', 'mid', 'high'];
 export function launchPreferences(raw) {
