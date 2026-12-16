@@ -107,7 +107,7 @@ function pitBlock(p, yaw, name) {
   for (let k = 0; k <= 17; k++) add(new THREE.BoxGeometry(0.08, 2.6, 0.12), steelMat, -17 + k * 2, 5.4, 6.95);  // mullions
   add(new THREE.BoxGeometry(34, 0.12, 0.14), steelMat, 0, 4.9, 6.95);
   add(new THREE.BoxGeometry(35.2, 0.25, 2.4), roofMat, 0, 6.85, 7.4);                                  // canopy
-  add(new THREE.BoxGeometry(34.6, 0.9, 16.4), conc, 0, 7.15, 0);                                       // roof slab + parapet
+  add(new THREE.BoxGeometry(34.6, 0.9, 16.4), photoConcrete(0x77797a), 0, 7.15, 0);                // roof: grey membrane, parapet
   return grp;
 }
 // ---------- photographic road furniture (only with the photo look) ----------
@@ -163,7 +163,7 @@ function photoSteelMaterial(hex, { galvanised = false, rail = false } = {}) {
 // macro = dry/lush patches and brightness drift; steep slopes turn to earth. Optional mown stripes.
 // photo ground: grass, needle litter and rock photographs in world space, two scales each, blended by
 // the DEM surface hint (vertex colour), slope and large noise. Colour comes from the photographs.
-function photoGroundMaterial(forest = false) {
+function photoGroundMaterial(forest = false, field = false) {
   const T = photoTex, mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, normalMap: T.grass.normal, normalScale: new THREE.Vector2(0.7, 0.7) });
   mat.onBeforeCompile = (sh) => {
     withWorldPos(sh);
@@ -185,6 +185,7 @@ function photoGroundMaterial(forest = false) {
         float isGrass = step(vColor.r * 1.2, vColor.g);
         vPgL = smoothstep(0.34, 0.56, n1 * 0.65 + n0 * 0.35);
         ${forest ? 'vPgL = max(vPgL, 0.55 + 0.45 * smoothstep(0.3, 0.6, n2));' : ''}
+        ${field ? 'vPgL *= 0.25; grass *= vec3(1.02, 1.04, 0.95) * (0.9 + 0.2 * rrFbm(wp / 3.0));' : ''}
         vPgR = clamp(max(smoothstep(0.82, 0.62, vWNrm.y), (1.0 - isGrass) * 0.9), 0.0, 1.0);
         vec3 alb = mix(grass, litter, vPgL);
         alb = mix(alb, rock, vPgR);
@@ -213,11 +214,11 @@ function photoGroundMaterial(forest = false) {
       mat3 tbnW = mat3((viewMatrix * vec4(tA, 0.0)).xyz, (viewMatrix * vec4(tB, 0.0)).xyz, normal);`)
       .replace('uniform sampler2D pgGrass, pgLitter, pgRock, pgLitterN, pgRockN;\nvarying float vPgLitter; varying float vPgRock;\n', 'uniform sampler2D pgGrass, pgLitter, pgRock, pgLitterN, pgRockN;\n');
   };
-  mat.customProgramCacheKey = () => 'photo-ground' + (forest ? '-forest' : '');
+  mat.customProgramCacheKey = () => 'photo-ground' + (forest ? '-forest' : '') + (field ? '-field' : '');
   return mat;
 }
-function groundMaterial(detail, stripes, sugo = false, forest = false) {
-  if (photoTex.ready && !sugo && !stripes) return photoGroundMaterial(forest);
+function groundMaterial(detail, stripes, sugo = false, forest = false, field = false) {
+  if (photoTex.ready && !sugo && !stripes) return photoGroundMaterial(forest, field);
   const mat = new THREE.MeshStandardMaterial({ map: detail, vertexColors: true, roughness: 0.97 });
   mat.onBeforeCompile = (sh) => {
     withWorldPos(sh);
@@ -683,6 +684,25 @@ export function buildWorld(scene, track, quality, terrain) {
   }) : null;
   const barMat = hwy ? new THREE.MeshStandardMaterial({ map: concTex, roughness: 0.85, metalness: 0 }) : new THREE.MeshStandardMaterial({ map: tex.barrier, roughness: printedBoards ? 0.76 : 0.42, metalness: 0 });
   const rightBoardMat = (printedBoards || sugoGround) ? new THREE.MeshStandardMaterial({ map: tex.barrierRight, roughness: barMat.roughness, metalness: 0 }) : barMat;
+  if (photoTex.ready && !hwy) for (const m of new Set([barMat, rightBoardMat])) {
+    // printed PVC banners on the barrier: panel joints every 2 m, sun-faded patches, tyre dust and spray at the foot
+    m.roughness = 0.62;
+    m.onBeforeCompile = (sh) => {
+      withWorldPos(sh);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+        { vec2 wp = vWPos.xz; float along = dot(wp, vec2(0.7071));
+          float fade = smoothstep(0.45, 0.8, rrFbm(wp / 22.0));
+          vec3 c = diffuseColor.rgb; float l = dot(c, vec3(0.3, 0.59, 0.11));
+          c = mix(c, mix(vec3(l), c, 0.55) * 1.08 + 0.03, fade * 0.55);
+          float foot = 1.0 - smoothstep(0.0, 0.42, vMapUv.y);
+          float dust = foot * (0.35 + 0.4 * rrFbm(vec2(along * 1.3, vMapUv.y * 4.0)));
+          c = mix(c, vec3(0.16, 0.14, 0.12), dust * 0.55);
+          float seam = 1.0 - smoothstep(0.0, 0.02, abs(fract(length(wp) * 0.0 + along / 2.0) - 0.5) - 0.48);
+          c *= 1.0 - 0.25 * seam;
+          diffuseColor.rgb = c; }`);
+    };
+    m.customProgramCacheKey = () => 'photo-board';
+  }
   if (touge) {
     // galvanised W-beam guardrail on white posts every 4 m (the collision line is the rail face)
     const railTex = canvasTex(64, 64, (g, w, h) => {
@@ -839,9 +859,12 @@ export function buildWorld(scene, track, quality, terrain) {
       for (let k = -1; k <= 1; k++) { g.beginPath(); g.moveTo(k * w, 0); g.lineTo(k * w + w, h); g.stroke(); g.beginPath(); g.moveTo(k * w + w, 0); g.lineTo(k * w, h); g.stroke(); }
     });
     meshTex.anisotropy = 4;
-    const fenceMat = new THREE.MeshStandardMaterial({ color: 0x4a4e54, alphaMap: meshTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: 0.6, metalness: 0.5 });
-    const railMat = new THREE.MeshStandardMaterial({ color: 0x5a5f66, roughness: 0.5, metalness: 0.6 });
-    const postGeo = new THREE.BoxGeometry(0.09, 3.9, 0.09); postGeo.translate(0, 1.95, 0);
+    const PH = photoTex.ready;
+    // photo look: galvanised steel (light, dull) - a dark fence reads as a painted line, real mesh reads as a grey veil
+    const fenceMat = new THREE.MeshStandardMaterial({ color: PH ? 0x9ea4a8 : 0x4a4e54, alphaMap: meshTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: PH ? 0.5 : 0.6, metalness: PH ? 0.7 : 0.5 });
+    if (PH) fenceMat.opacity = 0.9;
+    const railMat = PH ? photoSteelMaterial(0xa9aeb1, { galvanised: true }) : new THREE.MeshStandardMaterial({ color: 0x5a5f66, roughness: 0.5, metalness: 0.6 });
+    const postGeo = PH ? new THREE.CylinderGeometry(0.045, 0.05, 3.9, 10) : new THREE.BoxGeometry(0.09, 3.9, 0.09); postGeo.translate(0, 1.95, 0);
     const CH = 160;
     for (const side of [1, -1]) {
       const wall = side > 0 ? track.wallL : track.wallR;
@@ -960,7 +983,7 @@ export function buildWorld(scene, track, quality, terrain) {
     sinkUnderBand(grid, track, hid, (i, side) => (side > 0 ? track.wallL[i] : track.wallR[i]) + 1.5, H, 0.4);
     groundAt = grid.at; groundGrid = grid; groundGeo = g;
     g.computeVertexNormals();
-    const m = new THREE.Mesh(g, groundMaterial(tex.grassDet, false, sugoGround));
+    const m = new THREE.Mesh(g, groundMaterial(tex.grassDet, false, sugoGround, false, true));
     m.receiveShadow = true; m.castShadow = quality.level !== 'low';
     groundMesh = m; scene.add(m);
     if (coast) {
@@ -1209,7 +1232,8 @@ export function buildWorld(scene, track, quality, terrain) {
     }
     if (groundGrid && pads.length) {
       const bottoms = fitPaddock(groundGrid, pads);
-      const bases = new THREE.InstancedMesh(new THREE.BoxGeometry(), standMat, pads.length);
+      // the paddock under the stands and garages is asphalt, not a white plinth
+      const bases = new THREE.InstancedMesh(new THREE.BoxGeometry(), PH ? photoConcrete(0x4f5254) : standMat, pads.length);
       const matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
       pads.forEach((p, i) => {
         matrix.makeRotationY(p.yaw).scale(scale.set(p.width, p.y - bottoms[i], p.depth));
