@@ -49,7 +49,9 @@ export class Race {
       }
     }
     const raceT = this.state === 'grid' ? 0 : this.t - this.goT;
+    const prevRaceT = this.raceT;
     this.raceT = raceT;
+    let finishes;
     for (const e of this.entrants) {
       // Cars keep moving after the flag; don't reopen a classified lap.
       if (e.finish != null) continue;
@@ -60,23 +62,31 @@ export class Race {
           // Back over the start line: the wrapped coordinate is behind the grid, not near the finish.
           e.cross = 0;
         } else if (e.prevRel < fr && r >= fr && r - e.prevRel < 80) {
-          e.finish = raceT; e.lapTimes.push(raceT); e.best = raceT; e.cross = 2;
-          world.events.push({ type: 'finish', who: e, player: !!e.player, pos: this.entrants.filter((q) => q.finish != null).length });
+          e.finish = crossingTime(prevRaceT, raceT, fr - e.prevRel, r - fr);
+          e.lapTimes.push(e.finish); e.best = e.finish; e.cross = 2;
+          (finishes ||= []).push(e);
         }
       } else if (e.prevRel != null) {
         if (e.prevRel > this.L - 80 && r < 80) {           // crossed the line forwards
           e.cross++;
-          if (e.cross >= 2) { const lt = raceT - e.lapStart; e.lapTimes.push(lt); if (e.best == null || lt < e.best) e.best = lt; }
-          e.lapStart = raceT;
+          const lineT = crossingTime(prevRaceT, raceT, this.L - e.prevRel, r);
+          if (e.cross >= 2) { const lt = lineT - e.lapStart; e.lapTimes.push(lt); if (e.best == null || lt < e.best) e.best = lt; }
+          e.lapStart = lineT;
           if (e.cross > this.laps && e.finish == null) {
-            e.finish = raceT;
-            world.events.push({ type: 'finish', who: e, player: !!e.player, pos: this.entrants.filter((q) => q.finish != null).length });
+            e.finish = lineT;
+            (finishes ||= []).push(e);
           } else if (e.player && e.cross >= 2) world.events.push({ type: 'raceLap', lap: e.cross });
         } else if (e.prevRel < 80 && r > this.L - 80) e.cross--; // backwards over the line
       }
       e.prevRel = r;
       e.progress = (e.cross - 1) * this.L + r;
       if (e.cross === 0) e.progress = r - this.L;
+    }
+    if (finishes) {
+      // Several cars can cross within one physics tick. Entrant array order is not finish order.
+      finishes.sort((a, b) => a.finish - b.finish);
+      let pos = this.entrants.filter(e => e.finish != null).length - finishes.length;
+      for (const e of finishes) world.events.push({ type: 'finish', who: e, player: !!e.player, pos: ++pos });
     }
   }
   // classification: finishers by time, then by progress
@@ -90,4 +100,10 @@ export class Race {
     });
   }
   lapOf(e) { return Math.max(1, Math.min(this.laps, e.cross)); }
+}
+
+// Interpolate the line crossing between the two sampled arc lengths.
+function crossingTime(t0, t1, before, after) {
+  const distance = before + after;
+  return distance > 0 ? t0 + (t1 - t0) * (before / distance) : t1;
 }
