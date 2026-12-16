@@ -1,6 +1,7 @@
 import { clamp } from '../sim/dmath.js';
 import { gripSteering } from './grip-steering.js';
 import { driftSteering } from './drift-steering.js';
+import { driftReturnDamping } from './drift-return.js';
 import { directSteering } from './direct-steering.js';
 import { limitSteering } from './steering-limits.js';
 import { steeringState } from './steering-state.js';
@@ -27,7 +28,7 @@ export function applySteering(car, dt, gyro) {
   const P = ASSIST[S.assistLevel] || ASSIST.std;
   const previous = steeringState(this, car), mode = Number.isFinite(gyro) ? 'gyro' : steeringMode(S, car);
   inp.steerIntent = mode === 'gyro' ? clamp(gyro, -1, 1) : f.steer;
-  let base = 0, trim = 0, weight = 0, align = 0, beta = 0, bias = 0, betaRate = 0, target;
+  let base = 0, trim = 0, weight = 0, align = 0, beta = 0, bias = 0, betaRate = 0, returnDamp = 0, target;
   if (mode === 'gyro') {
     target = trim = directSteering(car, inp.steerIntent, 1);
   } else if (mode === 'wheel') {
@@ -39,6 +40,8 @@ export function applySteering(car, dt, gyro) {
     trim = target;
   } else if (mode === 'drift') {
     ({ base, trim, weight, align, beta, bias, betaRate, target } = driftSteering(car, f.steer, sens, P));
+    returnDamp = driftReturnDamping(car, this.raw, f.steer, beta, betaRate);
+    if (returnDamp !== 0) target += returnDamp;
   } else {
     target = trim = gripSteering(car, f.steer, sens, P);
   }
@@ -53,5 +56,5 @@ export function applySteering(car, dt, gyro) {
   this.driftActive = mode === 'drift' && weight > 0.1 && Math.abs(base) > 0.015;
   // Debug snapshot, not a physics input. Radians, except weight and mode.
   const d = this.steeringDebug ||= {};
-  Object.assign(d, { mode, base, trim, weight, align, beta, bias, betaRate, target, cmd, limited: clamp(target, -max, max) !== target });
+  Object.assign(d, { mode, base, trim, weight, align, beta, bias, betaRate, returnDamp, target, cmd, limited: clamp(target, -max, max) !== target });
 }
