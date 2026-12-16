@@ -5,6 +5,7 @@ import { driftEarlyReturnDamping, driftReturnDamping } from './drift-return.js';
 import { directSteering } from './direct-steering.js';
 import { reactionRackStep } from './drift-rack.js';
 import { frontReactionAngle } from './drift-reaction-angle.js';
+import { recoveryAlignmentScale } from './drift-recovery-angle.js';
 import { limitSteering } from './steering-limits.js';
 import { steeringState } from './steering-state.js';
 
@@ -34,7 +35,7 @@ export function applySteering(car, dt, gyro) {
     && (this.device === 'keyboard' || (this.device === 'gamepad' && this.controllerGyro?.status() === 'off'));
   let rack = null;
   if (!useReactionRack) this._reactionRack = null;
-  let base = 0, trim = 0, weight = 0, align = 0, beta = 0, bias = 0, betaRate = 0, returnDamp = 0, target;
+  let base = 0, trim = 0, weight = 0, align = 0, beta = 0, bias = 0, betaRate = 0, returnDamp = 0, alignReturnScale = 1, target;
   if (mode === 'gyro') {
     target = trim = directSteering(car, inp.steerIntent, 1);
   } else if (mode === 'wheel') {
@@ -52,6 +53,10 @@ export function applySteering(car, dt, gyro) {
     const reaction = car.previewTire === 'r5' && S.driftRack === 'legacy-front-reaction'
       && (this.device !== 'gamepad' || this.controllerGyro?.status() === 'off') ? frontReactionAngle : undefined;
     ({ base, trim, weight, align, beta, bias, betaRate, target } = driftSteering(car, f.steer, sens, P, reaction));
+    if (reaction && base !== 0) {
+      alignReturnScale = recoveryAlignmentScale(car, this.raw.steer, f.steer, base, beta, betaRate);
+      if (alignReturnScale !== 1) target = trim + base * alignReturnScale;
+    }
     returnDamp = driftReturnDamping(car, this.raw, f.steer, beta, betaRate);
     const earlyDamp = driftEarlyReturnDamping(car, this.raw, f.steer, beta, betaRate);
     // Both oppose yaw. Use the stronger phase, never stack them.
@@ -72,7 +77,7 @@ export function applySteering(car, dt, gyro) {
     : mode === 'drift' && weight > 0.1 && Math.abs(base) > 0.015;
   // Debug snapshot, not a physics input. Radians, except weight and mode.
   const d = this.steeringDebug ||= {};
-  Object.assign(d, { mode, base, trim, weight, align, beta, bias, betaRate, returnDamp, rackReleased: rack?.released, rackTorque: rack?.roadTorque,
+  Object.assign(d, { mode, base, trim, weight, align, beta, bias, betaRate, returnDamp, alignReturnScale, rackReleased: rack?.released, rackTorque: rack?.roadTorque,
     rackHandTorque: rack && !rack.released ? rack.appliedTorque : 0, rackGripAngle: rack?.anchor,
     rackGripTarget: rack && !rack.released ? rack.target : undefined, rackRate: rack?.speed, target, cmd, limited: clamp(target, -max, max) !== target });
 }
