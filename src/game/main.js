@@ -12,6 +12,7 @@ import { checkReplayBoost, recordedReplayBoost, readReplayBoost, replayBoostAt, 
 import { captureCutTransition, captureReplayCutStep, engineCutFlags, engineAudioCut } from './enginesound/replay-cut.js';
 import { startReplayShaft, captureReplayShaftEdge, sampleReplayShaft, recordedReplayShaft, readReplayShaft, writeReplayShaft, checkReplayShaft, replayShaftAt } from './enginesound/replay-shaft.js';
 import { buildWorld, buildSkyAndLights, grassTime } from './scene.js';
+import { createFrameRateMeter } from './frame-rate.js';
 import { renderReflectionFaces } from './reflection-faces.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -758,7 +759,8 @@ function showInspector(trace){
 // ---------- main loop ----------
 let last = performance.now(), acc = 0;
 let popQueue = 0, popTimer = 0, lastThr = 0, rumbleT = 0, lowSec = 0, highSec = 0, needResize = false;
-let fpsT = 0, fpsN = 0;
+const frameRate = createFrameRateMeter();
+document.addEventListener('visibilitychange', frameRate.reset, { signal });
 const fpsEl = document.getElementById('fps');
 function applyResolution() {
   // resizing clears the canvas, so it must happen before this frame renders (never after)
@@ -775,7 +777,7 @@ function frame(now) {
   frameId = requestAnimationFrame(frame);
   // The inspector is an opaque, frozen canvas. Never step the world, update camera/FX,
   // or render the normal (textured) scene while it is open. Do not change the pause menu.
-  if (inspector?.open) { last = now; return; }
+  if (inspector?.open) { last = now; frameRate.reset(); return; }
   applyResolution();
   let dt = Math.min(0.1, (now - last) / 1000); last = now;
   controls.poll();
@@ -804,6 +806,7 @@ function frame(now) {
   if (signal.aborted) return;
   if (paused && ui.isOpen() && !sceneNeedsFrame) {
     audio.update(car, true);
+    frameRate.reset();
     return; // keep the backdrop, not the GPU loop, while navigating a paused menu
   }
   sceneNeedsFrame = false;
@@ -980,9 +983,8 @@ function frame(now) {
     grade.uniforms.uTime.value = (grade.uniforms.uTime.value + dt) % 100;
     composer.render(dt);
   } else renderer.render(scene, camera);
-  fpsN++; fpsT += dt;
-  if (fpsT > 1) {
-    const fps = fpsN / fpsT;
+  const fps = frameRate.sample(now);
+  if (fps != null) {
     // dynamic resolution: keep ~60 fps by scaling the render resolution
     if (!paused) {
       lowSec = fps < 50 ? lowSec + 1 : 0;
@@ -990,7 +992,7 @@ function frame(now) {
       if (lowSec >= 2 && resScale > 0.6) { resScale = Math.max(0.6, resScale - 0.1); lowSec = 0; }
       else if (highSec >= 4 && resScale < 1) { resScale = Math.min(1, resScale + 0.1); highSec = 0; }
     }
-    fpsEl.textContent = Math.round(fps) + ' fps · ' + Math.round(resScale * 100) + '%'; fpsN = 0; fpsT = 0;
+    fpsEl.textContent = Math.round(fps) + ' fps · ' + Math.round(resScale * 100) + '%';
   }
 }
 // Do not advance the race clock until the selected session is actually ready.
