@@ -796,7 +796,11 @@ addEventListener('keydown', (e) => {
   e.preventDefault(); e.stopImmediatePropagation();
   if (!inspector) {
     inspector = makePhysicsDebug({ onClose: () => {
+      // A button first pressed while the inspector was open is not a new
+      // driving or menu action. Poll only to refresh the button histories.
+      controls.poll();
       clearInspectInput();
+      if (ui.isOpen()) ui.syncMenuPad();
       controls.menuOpen = ui.isOpen();
       sceneNeedsFrame = true;
     } });
