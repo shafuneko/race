@@ -1,7 +1,8 @@
 import { clamp, abs, sign } from '../sim/dmath.js';
 import { cameraStick } from './camera-stick.js';
+import { gamepadSlots } from './gamepad-access.js';
 
-export function pads() { return (typeof navigator !== 'undefined' && navigator.getGamepads ? [...navigator.getGamepads()] : []).filter((p) => p && p.connected); }
+export function pads() { return Array.from(gamepadSlots()).filter((p) => p && p.connected); }
 
 export function padVal(p, b) {
     if (!b) return 0;
