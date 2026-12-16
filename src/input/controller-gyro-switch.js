@@ -137,5 +137,5 @@ export function switchProjection(core,now=()=>performance.now()){
   }
   const signed=value=>value===null?null:value===0?0:-value;
   function sampleDegrees(stick,time){const v=core.sampleDegrees(stick,time);if(core.status()==='recenter')suspend();return signed(v);}
-  return {reset,suspend,capture,update,sample,sampleDegrees,peekDegrees:time=>signed(core.peekDegrees(time)),peek:time=>{const value=core.peek(time);return value===null?null:value===0?0:-value;},status:()=>phase==='returnCenter'?(core.status()==='neutral'?'returnCenter':core.status()):phase};
+  return {reset,suspend,capture,update,sample,sampleDegrees,stickOverride:core.stickOverride,peekDegrees:time=>signed(core.peekDegrees(time)),peek:time=>{const value=core.peek(time);return value===null?null:value===0?0:-value;},status:()=>phase==='returnCenter'?(core.status()==='neutral'?'returnCenter':core.status()):phase};
 }
