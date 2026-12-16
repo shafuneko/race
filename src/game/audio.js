@@ -260,7 +260,7 @@ export class CarAudio {
     this._driveAudio = true;
     this._cancelTitleTail();
     if (this.ctx) {
-      this.ctx.resume();
+      this.ctx.resume().catch(() => {}); // the native context can close during resume
       if (!this.sim) this._startSim(this.ctx);
       else if (this._simSynth !== this.synth) this._buildSim(this.ctx);
       return;
@@ -547,7 +547,10 @@ export class CarAudio {
       ? thaw : null;
     const keepSilent = liveThaw?.hold(t, state, car.rpm, this.P('rpm').value, this.simGain.gain);
     if (!this.muted && state !== 'running' && state !== 'closed' && !this._resuming) {
-      this._resuming = true; this.ctx.resume().finally(() => { this._resuming = false; });
+      this._resuming = true;
+      // Returning to Title can close the context before the native resume settles.
+      const resumeSettled = () => { this._resuming = false; };
+      this.ctx.resume().then(resumeSettled, resumeSettled);
     }
     if (paused) { this._muteDrive(t); return; }
     const fin = (x, lo, hi, d = lo) => (x === x && isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d);
