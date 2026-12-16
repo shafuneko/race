@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import { Race } from '../src/sim/race.js';
+const L=1000,s0=100;
+const world={track:{length:L,layout:{startS:s0},ds:1,N:L,hw:new Float32Array(L).fill(6),racingLine:()=>new Float32Array(L)},place(){},events:[]};
+const race=new Race(world,{laps:3,entrants:[{car:{},player:true}]});
+race.state='run';
+const [player]=race.entrants;
+const tick=(s,dt=.001)=>{world.s=(s0+s+L)%L;race.update(world,dt);};
+tick(-.01);tick(.01);
+const firstStart=player.lapStart;
+tick(-.01);tick(.01);
+assert.equal(player.cross,1);
+const lap=()=>{for(let s=20;s<L;s+=20)tick(s,.5);tick(L-.01,.5);tick(.01);};
+lap();
+assert.equal(player.lapTimes.length,1);
+const best=player.best, secondStart=player.lapStart;
+for(let i=0;i<2;i++){
+ tick(-.01);assert.equal(player.cross,1);assert.ok(player.progress<L);
+ tick(.01);assert.equal(player.cross,2);assert.ok(player.progress>L);
+ assert.equal(player.lapTimes.length,1,'recross must not add a lap');
+ assert.equal(player.best,best,'recross must not replace best lap');
+ assert.equal(player.lapStart,secondStart,'continue timing the next full lap');
+}
+assert.ok(Math.abs(secondStart-best-firstStart)<1e-12);
+assert.equal(world.events.filter(e=>e.type==='raceLap').length,1);
+lap();lap();
+assert.equal(player.lapTimes.length,3);
+assert.ok(player.finish>60);
+assert.equal(world.events.filter(e=>e.type==='finish').length,1);
+console.log('Race line recross restores progress without timing another lap');
