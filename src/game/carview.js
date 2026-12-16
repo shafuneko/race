@@ -24,7 +24,24 @@ function loadGLTF(url, signal) {
   return gltfCache.get(url);
 }
 export function prepareCarModel(url, signal) {
-  return url ? loadGLTF(url, signal) : Promise.resolve();
+  if (!url) return Promise.resolve();
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  const request = loadGLTF(url, signal);
+  if (!signal) return request;
+  // GLTFLoader's download/decoding can outlive a launch abort, even when
+  // the packed JSON fetch itself takes a signal. Stop waiting immediately.
+  return new Promise((resolve, reject) => {
+    const abort = () => {
+      if (gltfCache.get(url) === request) gltfCache.delete(url);
+      reject(signal.reason);
+    };
+    const finish = (callback, value) => {
+      signal.removeEventListener('abort', abort);
+      callback(value);
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    request.then(value => finish(resolve, value), error => finish(reject, error));
+  });
 }
 export function resetCarViews() {
   gltfCache.clear();
