@@ -73,6 +73,7 @@ function saveStore(o, optionalBoostRecord) {
   try {
     persistence?.beginWrite();
     writeReplayStore(r5 ? sessionStorage : localStorage, storeKey, o, optionalBoostRecord);
+    return !persistence?.isVolatile();
   } catch (error) {
     console.warn(error);
     // Serialization/program errors are not storage failures. Let native quota retry first.
@@ -80,6 +81,7 @@ function saveStore(o, optionalBoostRecord) {
       try { writeReplayStore(sessionStorage, storeKey, o, optionalBoostRecord); }
       catch (retryError) { console.warn(retryError); }
     }
+    return false;
   }
 }
 const store = loadStore();
@@ -571,6 +573,7 @@ function restart() {
   hud.message('アウトラップ ― スタートラインを越えると計測開始', '', 3);
 }
 
+let lapWithSavedHistory = null;
 function onEvent(e) {
   const tm = world.timing;
   if (raceMode) {
@@ -621,14 +624,18 @@ function onEvent(e) {
       store.splits[curCode()] = sp.map((v, k) => (prev[k] == null || v < prev[k] ? v : prev[k]));
       saveStore(store);
     }
-    hud.lapCard(lap, lap.prevBest ? lap.prevBest.time : null, lap.invalid ? null : medalFor(lap.time));
     history.unshift({ time: lap.time, invalid: lap.invalid, date: Date.now(), code: curCode() });
     history = history.slice(0, 50);
-    store.history = history; saveStore(store);
+    store.history = history;
+    const historySaved = saveStore(store);
+    if (tm.best === lap) {
+      // Timing emits 'best' just after this 'lap'. Wait for its replay write
+      // before telling the driver what survived.
+      lapWithSavedHistory = historySaved ? lap : null;
+    } else showLapResult(lap, historySaved ? 'saved' : 'session');
   } else if (e.type === 'best') {
     const lap = e.lap;
     const prev = store.bests[curCode()] ? store.bests[curCode()].time : null;
-    if (prev) hud.message('自己ベスト更新', 'best', 2.5);
     bestGhost = new Float32Array(rec);
     bestReplayX = new Float32Array(recX);
     const key = curCode();
@@ -641,10 +648,17 @@ function onEvent(e) {
     if (bestReplayCut) saved.xc1 = { key, data: b64.enc(bestReplayCut.events), savedAt: Date.now() };
     if (bestReplayLoad) saved.xl1 = { key, data: b64.enc(bestReplayLoad.samples), savedAt: Date.now() };
     if (bestReplayShaft) saved.xs1 = { key, data: writeReplayShaft(bestReplayShaft) };
-    saveStore(store, saved);
+    const persisted = saveStore(store, saved);
+    showLapResult(lap, persisted ? 'saved' : lapWithSavedHistory === lap ? 'history' : 'session');
+    lapWithSavedHistory = null;
+    if (prev && persisted) hud.message('自己ベスト更新', 'best', 2.5);
   } else if (e.type === 'invalid') {
     hud.message('トラックリミット違反 ― このラップは無効', 'bad', 2.5);
   }
+}
+
+function showLapResult(lap, saveState) {
+  hud.lapCard(lap, lap.prevBest ? lap.prevBest.time : null, lap.invalid ? null : medalFor(lap.time), saveState);
 }
 
 // ---------- replay: trackside TV cameras / chase / onboard, engine audio from recorded rpm & throttle ----------
