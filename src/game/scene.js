@@ -92,7 +92,7 @@ function photoSteelMaterial(hex, { galvanised = false, rail = false } = {}) {
 // macro = dry/lush patches and brightness drift; steep slopes turn to earth. Optional mown stripes.
 // photo ground: grass, needle litter and rock photographs in world space, two scales each, blended by
 // the DEM surface hint (vertex colour), slope and large noise. Colour comes from the photographs.
-function photoGroundMaterial() {
+function photoGroundMaterial(forest = false) {
   const T = photoTex, mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, normalMap: T.grass.normal, normalScale: new THREE.Vector2(0.7, 0.7) });
   mat.onBeforeCompile = (sh) => {
     withWorldPos(sh);
@@ -113,12 +113,14 @@ function photoGroundMaterial() {
         vec3 rock = mix(rA, rB, 0.4) * vec3(1.25, 1.2, 1.9);
         float isGrass = step(vColor.r * 1.2, vColor.g);
         vPgL = smoothstep(0.34, 0.56, n1 * 0.65 + n0 * 0.35);
+        ${forest ? 'vPgL = max(vPgL, 0.55 + 0.45 * smoothstep(0.3, 0.6, n2));' : ''}
         vPgR = clamp(max(smoothstep(0.82, 0.62, vWNrm.y), (1.0 - isGrass) * 0.9), 0.0, 1.0);
         vec3 alb = mix(grass, litter, vPgL);
         alb = mix(alb, rock, vPgR);
         alb *= (0.84 + 0.32 * n2) * (0.9 + 0.2 * n0);
         // from a distance the mountainside reads as closed canopy, not the floor under it
-        float canopy = smoothstep(140.0, 520.0, camD) * (1.0 - vPgR * 0.7);
+        ${forest ? 'alb *= 0.72;' : ''}
+        float canopy = smoothstep(${forest ? '70.0, 380.0' : '140.0, 520.0'}, camD) * (1.0 - vPgR * 0.7);
         vec3 crowns = vec3(0.035, 0.06, 0.03) * (0.7 + 0.6 * rrFbm(wp / 23.0)) * (0.85 + 0.3 * n0);
         alb = mix(alb, crowns, canopy * 0.85);
         diffuseColor.rgb = alb;
@@ -140,11 +142,11 @@ function photoGroundMaterial() {
       mat3 tbnW = mat3((viewMatrix * vec4(tA, 0.0)).xyz, (viewMatrix * vec4(tB, 0.0)).xyz, normal);`)
       .replace('uniform sampler2D pgGrass, pgLitter, pgRock, pgLitterN, pgRockN;\nvarying float vPgLitter; varying float vPgRock;\n', 'uniform sampler2D pgGrass, pgLitter, pgRock, pgLitterN, pgRockN;\n');
   };
-  mat.customProgramCacheKey = () => 'photo-ground';
+  mat.customProgramCacheKey = () => 'photo-ground' + (forest ? '-forest' : '');
   return mat;
 }
-function groundMaterial(detail, stripes, sugo = false) {
-  if (photoTex.ready && !sugo && !stripes) return photoGroundMaterial();
+function groundMaterial(detail, stripes, sugo = false, forest = false) {
+  if (photoTex.ready && !sugo && !stripes) return photoGroundMaterial(forest);
   const mat = new THREE.MeshStandardMaterial({ map: detail, vertexColors: true, roughness: 0.97 });
   mat.onBeforeCompile = (sh) => {
     withWorldPos(sh);
@@ -1447,7 +1449,7 @@ export function buildWorld(scene, track, quality, terrain) {
       // drawn surface at x, z: the verge ribbon where it reaches, otherwise the grid
       const surfAt = (x, z, q) => (Math.abs(q.d) <= vEdge(q.i, q.d >= 0 ? 1 : -1) ? vergeY(x, z, q.i, q.d) : grid.at(x, z));
       g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
-      const tm = new THREE.Mesh(g, groundMaterial(tex.grassDet, false)); tm.receiveShadow = true; tm.castShadow = quality.level !== 'low'; scene.add(cullStaticBands(tm, gx * 8));
+      const tm = new THREE.Mesh(g, groundMaterial(tex.grassDet, false, false, true)); tm.receiveShadow = true; tm.castShadow = quality.level !== 'low'; scene.add(cullStaticBands(tm, gx * 8));
       // forest: a dense band along the road (the trees that rush past) plus the slopes beyond
       if (addTrees) {
         const items = [[], [], [], []], RT = rand(7), vis = []; for (let i = 0; i < N; i++) if (!hid[i]) vis.push(i);
@@ -1469,6 +1471,57 @@ export function buildWorld(scene, track, quality, terrain) {
           put(x, z, grid.at(x, z)); n++;
         }
         addTrees(items);
+        if (photoTex.ready && photoTex.under && quality.level !== 'low') {
+          // understory: bamboo-grass/fern masses, tall grass and young firs fill the verge and the forest floor,
+          // so the ground between the trunks is no longer bare lawn
+          const U = [[], [], [], []], RU = rand(11), ratio = [2.6, 2.4, 0.6, 2.6];
+          const nU = quality.level === 'high' ? 76000 : 34000;
+          for (let n = 0, t = 0; n < nU && t < nU * 4; t++) {
+            const i = vis[Math.floor(RU() * vis.length)], side = RU() < 0.5 ? 1 : -1, wall = side > 0 ? track.wallL[i] : track.wallR[i];
+            const zr = RU(), off = zr < 0.38 ? 0.9 + Math.pow(RU(), 1.7) * 7 : zr < 0.82 ? 3 + RU() * 24 : 27 + RU() * 30;
+            const d = side * (wall + off), x = track.x[i] + track.lx[i] * d, z = track.z[i] + track.lz[i] * d;
+            const q = nearest(x, z); if (Math.abs(q.d) < (q.d >= 0 ? track.wallL[q.i] : track.wallR[q.i]) + 0.7) continue;
+            const r = RU(), type = off > 3 && r < 0.1 ? 2 : r < 0.42 ? 0 : r < 0.72 ? 3 : 1;
+            const h = type === 2 ? 2.5 + RU() * 3.5 : type === 1 ? 0.7 + RU() * 0.6 : 1.0 + RU() * 0.8;
+            U[type].push([x, surfAt(x, z, q) - 0.06, z, h, RU() * 6.28, ratio[type] * (0.85 + RU() * 0.3)]);
+            n++;
+          }
+          const PU = photoTex.under;
+          const umat = new THREE.MeshStandardMaterial({ map: PU.map, normalMap: PU.normal, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.9, alphaToCoverage: quality.level === 'high' });
+          umat.onBeforeCompile = (sh) => {
+            sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+              diffuseColor.rgb *= vMapUv.x < 0.25 || vMapUv.x > 0.75 ? vec3(0.62, 0.74, 0.5) : vMapUv.x < 0.5 ? vec3(0.8, 0.86, 0.62) : vec3(0.5, 0.62, 0.48);
+              diffuseColor.rgb *= mix(0.55, 1.0, smoothstep(0.0, 0.45, vMapUv.y));
+              { float facing = abs(dot(normalize(vNormal), normalize(vViewPosition)));
+                if (diffuseColor.a * smoothstep(0.12, 0.42, facing) < 0.5) discard; }`)
+            .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+              #if NUM_DIR_LIGHTS > 0
+              { vec3 L = directionalLights[0].direction; float back = max(dot(-geometryViewDir, L), 0.0);
+                reflectedLight.directDiffuse += directionalLights[0].color * diffuseColor.rgb * (0.08 + 0.3 * pow(back, 4.0)); }
+              #endif`);
+          };
+          umat.customProgramCacheKey = () => 'photo-under';
+          const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), sv = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+          for (let ty = 0; ty < 4; ty++) {
+            const geo = new THREE.BufferGeometry(), P = [], UV = [], NN = [], I = [], u0 = ty * 0.25;
+            for (let k = 0; k < 3; k++) {
+              const ang = k * Math.PI / 3, cx = Math.cos(ang) * 0.5, cz = Math.sin(ang) * 0.5, b = P.length / 3;
+              P.push(-cx, 0, -cz, cx, 0, cz, cx, 1, cz, -cx, 1, -cz); UV.push(u0, 0, u0 + 0.25, 0, u0 + 0.25, 1, u0, 1);
+              for (let v = 0; v < 4; v++) NN.push(-Math.sin(ang), 0, Math.cos(ang));
+              I.push(b, b + 1, b + 2, b, b + 2, b + 3);
+            }
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2));
+            geo.setAttribute('normal', new THREE.Float32BufferAttribute(NN, 3)); geo.setIndex(I);
+            const chunks = new Map();
+            for (const it of U[ty]) { const key = Math.floor(it[0] / 120) + ',' + Math.floor(it[2] / 120); if (!chunks.has(key)) chunks.set(key, []); chunks.get(key).push(it); }
+            for (const list of chunks.values()) {
+              const im = new THREE.InstancedMesh(geo, umat, list.length);
+              list.forEach((it, k) => { pv.set(it[0], it[1], it[2]); qq.setFromAxisAngle(up, it[4]); sv.set(it[3] * it[5], it[3], it[3] * it[5]); m4.compose(pv, qq, sv); im.setMatrixAt(k, m4); });
+              im.computeBoundingSphere(); im.receiveShadow = true; im.castShadow = ty === 2 && quality.level === 'high';
+              scene.add(im);
+            }
+          }
+        }
       }
     };
     // Browser launch resolves the selected DEM beforehand; scene tools can still fetch it.
