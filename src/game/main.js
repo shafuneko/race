@@ -10,6 +10,7 @@ import { barrierCameraPan } from './enginesound/barrier-camera.js';
 import { exteriorSourceGains, hasExteriorSources } from './enginesound/exterior.js';
 import { recordedSourceDelay } from './enginesound/tv-propagation.js';
 import { checkReplayBoost, recordedReplayBoost, readReplayBoost, replayBoostAt, checkReplayCuts, recordedReplayCuts, readReplayCuts, writeReplayStore, audioPeakTorque, engineAudioLoad, checkReplayLoad, recordedReplayLoad, readReplayLoad, replayLoadAt } from './enginesound/replay-source.js';
+import { advanceReplayClock, replayDuration, replayIndex } from './replay-clock.js';
 import { captureCutTransition, captureReplayCutStep, engineCutFlags, engineAudioCut } from './enginesound/replay-cut.js';
 import { startReplayShaft, captureReplayShaftEdge, sampleReplayShaft, recordedReplayShaft, readReplayShaft, writeReplayShaft, checkReplayShaft, replayShaftAt } from './enginesound/replay-shaft.js';
 import { buildWorld, buildSkyAndLights, grassTime } from './scene.js';
@@ -393,11 +394,19 @@ const GHOST_HZ = 30;
 let rec = [], recX = [], recBoost = [], recCut = [], recLoad = [], recShaft = null;
 let lastReplay = null, bestReplayX = null, bestReplayBoost = null, bestReplayCut = null, bestReplayLoad = null, bestReplayShaft = null, replay = null;
 let recNext = 0;
+function recordReplaySample() {
+  rec.push(car.pos.x, car.pos.y, car.pos.z, car.q.x, car.q.y, car.q.z, car.q.w, car.wheels[0].steer);
+  recX.push(car.rpm, car.throttleEff, car.speed, car.input.brake);
+  if (car.spec.turbo) recBoost.push(car.boost);
+  recLoad.push(engineAudioLoad(car.engineT,audioPeakTorque(car.spec)));
+  sampleReplayShaft(recShaft, car);
+}
 function ghostSample(t) {
   if (!bestGhost) return null;
   const stride = 8; const n = bestGhost.length / stride;
-  const f = t * GHOST_HZ; const i = Math.floor(f);
-  if (i >= n - 1) return null;
+  const duration = replayDuration(world.timing.best?.time, n, GHOST_HZ);
+  if (n < 2 || t >= duration) return null;
+  const f = replayIndex(t, duration, n, GHOST_HZ), i = Math.min(n - 2, Math.floor(f));
   const a = i * stride, b = (i + 1) * stride, k = f - i;
   const L = (o) => bestGhost[a + o] + (bestGhost[b + o] - bestGhost[a + o]) * k;
   const qa = new THREE.Quaternion(bestGhost[a + 3], bestGhost[a + 4], bestGhost[a + 5], bestGhost[a + 6]);
@@ -525,8 +534,9 @@ function onEvent(e) {
   }
   if (e.type === 'start') {
     hud.resetSectors();
-    rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = !raceMode ? startReplayShaft(car) : null; recNext = 0;
+    rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = !raceMode ? startReplayShaft(car) : null; recNext = 1 / GHOST_HZ;
     captureCutTransition(recCut, 0, engineAudioCut(car));
+    recordReplaySample(); // capture the start tick, not the following step
     if (tm.lapCount === 1) hud.message('計測開始', '', 1.2);
   } else if (e.type === 'sector') {
     hud.sector(e.k, e.time, tm.best, (store.splits || {})[curCode()]);
@@ -534,6 +544,9 @@ function onEvent(e) {
     resetRun(); hud.message('スタート地点へ戻りました', '', 2);
   } else if (e.type === 'lap') {
     const lap = e.lap;
+    // Seal the actual crossing before a best/start event reuses the recorder.
+    captureReplayShaftEdge(recShaft, lap.time, car);
+    recordReplaySample();
     lastReplay = { g: new Float32Array(rec), x: new Float32Array(recX), time: lap.time };
     if (car.spec.turbo) lastReplay.boost = recordedReplayBoost(recBoost, curCode(), lastReplay.g, lastReplay.x);
     lastReplay.cut = recordedReplayCuts(recCut, curCode(), lastReplay.g, lastReplay.x, GHOST_HZ);
@@ -618,16 +631,17 @@ function replayFrame(dt) {
   // Start a cut-bearing replay at sample zero, not one picture frame later.
   // This initializes the existing audio source and its clock together.
   if (r.firstCutFrame) { dt = 0; r.firstCutFrame = false; }
-  r.t += dt;
   const n = r.g.length / 8;
-  const wrapped = r.t * GHOST_HZ >= n - 1;
+  const duration = replayDuration(r.time, n, GHOST_HZ);
+  const wrapped = advanceReplayClock(r, dt, duration);
   if (wrapped) {
-    r.t = 0; r.cam = -1;
+    r.cam = -1;
     if (r.cutPlayback) r.cutPlayback.loop++;
     audio.resetCoastSource();
   }
   const oldCamera = r.cam;
-  const f = r.t * GHOST_HZ, i = Math.floor(f), k = f - i, a = i * 8, b = (i + 1) * 8;
+  const f = replayIndex(r.t, duration, n, GHOST_HZ), i = Math.min(n - 2, Math.floor(f));
+  const k = f - i, a = i * 8, b = (i + 1) * 8;
   const G = r.g, L = (o) => G[a + o] + (G[b + o] - G[a + o]) * k;
   const p = [L(0), L(1), L(2)];
   const qa = new THREE.Quaternion(G[a + 3], G[a + 4], G[a + 5], G[a + 6]).slerp(new THREE.Quaternion(G[b + 3], G[b + 4], G[b + 5], G[b + 6]), k);
@@ -862,13 +876,9 @@ function frame(now) {
         captureReplayCutStep(recCut, from, to, beforeCut, engineCutFlags(car), car.controlEpoch === cutEpoch);
         if (sameLap) captureReplayShaftEdge(recShaft, to, car);
       }
-      if (!raceMode && tm.lapActive && tm.lapTime >= recNext) {
+      if (recordCut && tm.lapActive && tm.lapStartT === lapStart && tm.lapTime >= recNext) {
         recNext += 1 / GHOST_HZ;
-        rec.push(car.pos.x, car.pos.y, car.pos.z, car.q.x, car.q.y, car.q.z, car.q.w, car.wheels[0].steer);
-        recX.push(car.rpm, car.throttleEff, car.speed, car.input.brake);
-        if (car.spec.turbo) recBoost.push(car.boost);
-        recLoad.push(engineAudioLoad(car.engineT,audioPeakTorque(car.spec)));
-        sampleReplayShaft(recShaft, car);
+        recordReplaySample();
       }
       if (world.events.length) { for (const e of world.events) onEvent(e); world.events.length = 0; }
       if(trace){lastTrace={t:world.t,trace};acc=0;showInspector(trace);return;}
