@@ -7,22 +7,32 @@ export const COURSE_INFO = {
 export const STORE = 'kirishima_v2';
 
 const MF_CONTEXT = Object.freeze({ physics: 'mf', store: STORE, lastSession: 'rr:last-session' });
+// Keep the original shared A/B trial data readable without importing it into either clean comparison.
 const R5_CONTEXT = Object.freeze({ physics: 'r5', store: 'kirishima_v2:r5-test', lastSession: 'rr:last-session:r5-test' });
+const R5_RACK_A_CONTEXT = Object.freeze({ physics: 'r5', store: 'kirishima_v2:r5-test:rack-a', lastSession: 'rr:last-session:r5-test:rack-a' });
+const R5_RACK_B_CONTEXT = Object.freeze({ physics: 'r5', store: 'kirishima_v2:r5-test:rack-b', lastSession: 'rr:last-session:r5-test:rack-b' });
 const R5_V1_CONTEXT = Object.freeze({ physics: 'r5', store: 'kirishima_v2:r5-v1', lastSession: 'rr:last-session:r5-v1' });
 
 export function resolveLaunchContext(search) {
-  const mode = new URLSearchParams(search).get('physics');
+  const params = new URLSearchParams(search);
+  const mode = params.get('physics');
   if (mode === null) return R5_V1_CONTEXT;
-  return mode === 'r5-test' ? R5_CONTEXT : MF_CONTEXT;
+  if (mode !== 'r5-test') return MF_CONTEXT;
+  const rack = params.get('rack');
+  if (rack === 'legacy') return R5_RACK_A_CONTEXT;
+  if (rack === 'front-reaction') return R5_RACK_B_CONTEXT;
+  return R5_CONTEXT;
 }
 
 export function isR5LaunchContext(context) {
-  return context === R5_CONTEXT || context === R5_V1_CONTEXT;
+  return isR5TestLaunchContext(context) || context === R5_V1_CONTEXT;
 }
 
-export function isR5TestLaunchContext(context) { return context === R5_CONTEXT; }
-export function r5RackTrial(context, params) {
-  return isR5TestLaunchContext(context) && params.get('rack') === 'front-reaction' ? 'front-reaction' : null;
+export function isR5TestLaunchContext(context) {
+  return context === R5_CONTEXT || context === R5_RACK_A_CONTEXT || context === R5_RACK_B_CONTEXT;
+}
+export function r5RackMode(context) {
+  return context === R5_V1_CONTEXT || context === R5_RACK_B_CONTEXT ? 'front-reaction' : null;
 }
 export function isR5v1LaunchContext(context) { return context === R5_V1_CONTEXT; }
 const qualityValues = ['low', 'mid', 'high'];
