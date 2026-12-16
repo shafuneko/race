@@ -16,7 +16,16 @@ export function bindKeyboard() {
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space', 'Backspace', 'Enter'].includes(e.code)) e.preventDefault();
     }, { signal: this.signal });
     addEventListener('keyup', (e) => { this.keys.delete(e.code); }, { signal: this.signal });
-    addEventListener('blur', () => this.keys.clear(), { signal: this.signal });
+    const releaseKeyboard = () => {
+      this.keys.clear();
+      // These edges have not reached the frame loop. Never apply an old
+      // retry, shift or pause once the page gets control back.
+      this.actions.length = 0;
+    };
+    addEventListener('blur', releaseKeyboard, { signal: this.signal });
+    if (typeof document !== 'undefined') document.addEventListener('visibilitychange', () => {
+      if (document.hidden) releaseKeyboard();
+    }, { signal: this.signal });
 }
 
 export function readKeyboard(k, B) {
