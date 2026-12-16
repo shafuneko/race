@@ -26,7 +26,8 @@ import { SkidMarks, Smoke, Sparks } from './fx.js';
 import { HUD, fmtTime } from './hud.js';
 import { makeForceTrace, makePhysicsDebug } from './physics-debug.js';
 import { createUI } from './ui.js';
-import { buildSpec, layoutCode, ENGINE_POS, DRIVE, SETUP_FIELDS } from '../sim/carspec.js';
+import { courseKeys } from './course-keys.js';
+import { buildSpec, ENGINE_POS, DRIVE, SETUP_FIELDS } from '../sim/carspec.js';
 import * as ENGINE_LIB from '../sim/engines.js';
 import { CARS, CAR_ORDER, DEFAULT_CAR } from '../sim/cars.js';
 import { P_OPT } from '../sim/thermal.js';
@@ -330,9 +331,7 @@ store.bests = store.bests || {};
 if (store.best) { store.bests.FR = store.best; delete store.best; for (const h of store.history || []) h.code = h.code || 'FR'; saveStore(store); }
 let bestGhost = null;
 let history = store.history || [];
-// records per course (Kirishima keeps the original keys)
-const coursePrefix = () => (settings.course && settings.course !== 'kirishima' ? settings.course + ':' : '');
-const curCode = () => coursePrefix() + layoutCode(settings.engine, settings.drive, settings.motor, settings.car);
+const { curCode, codeOf, setupCode } = courseKeys(LAY, settings);
 function loadBest() {
   bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; bestReplayShaft = null; world.timing.best = null;
   const b = store.bests[curCode()];
@@ -376,7 +375,7 @@ function applyLayout() {
   if (raceMode) clearRace();
   if (!CARS[settings.car]) settings.car = DEFAULT_CAR;
   const previousSound = car.spec?.sound;
-  car.setSpec(buildSpec(settings.engine, settings.drive, store.setups[curCode()] || null, settings.motor, settings.car));
+  car.setSpec(buildSpec(settings.engine, settings.drive, store.setups[setupCode()] || null, settings.motor, settings.car));
   // Garage can change the engine while paused; resolve before resuming.
   if (car.spec?.sound !== previousSound) prepareEngineAudio();
   car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
@@ -730,7 +729,7 @@ const ui = createUI({
   saveStore: () => saveStore(store), applySettings, applyLayout, setupPost, buildLineMesh,
   effectiveQuality: qLevel,
   engineAudioMode: () => audio.sim && !audio.mech ? 'classic' : audio.synth,
-  curCode, codeOf: (e, d, m = settings.motor, c = settings.car) => layoutCode(e, d, m, c), medalSet: () => medalSet, history: () => history,
+  curCode, codeOf, setupCode, medalSet: () => medalSet, history: () => history,
   isStarted: () => started, startDriving,
   quick: () => { if (CITY) return restart(); world.quickStart(); resetRun(); },
   restart: () => { restart(); },

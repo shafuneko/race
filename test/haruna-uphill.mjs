@@ -7,8 +7,7 @@ const down = LAYOUTS.haruna, up = LAYOUTS.haruna_up;
 assert.equal(COURSE_ORDER.filter(id => id === up.id).length, 1);
 assert.equal(up.dem, down.dem);
 assert.notEqual(up.id, down.id);
-assert.equal(down.startS, 250);
-assert.equal(down.sprint.finishS, 8530);
+const downhill = new Track(down);
 const track = new Track(up), { finishS, hidden } = up.sprint;
 const [end] = hidden[0];
 assert.ok(up.quickS > 0 && up.quickS < up.spawnS && up.spawnS < up.startS);
@@ -20,8 +19,13 @@ for (let s = 0; s < end - 1; s += 2) {
   assert.ok(Number.isFinite(track.poseAt(s).y));
 }
 const start = track.poseAt(up.startS), finish = track.poseAt(finishS);
-for (const [p, index] of [[start, down.sprint.finishS], [finish, down.startS]]) {
-  assert.ok(Math.hypot(p.x - down.path[index], p.z - down.path[index + 1]) < 0.1);
+assert.ok(Math.abs(track.raceLength - downhill.raceLength) < 1e-6);
+for (let i = 0; i <= 1000; i++) {
+  const d = downhill.raceLength * i / 1000;
+  const a = downhill.poseAt(down.startS + d), b = track.poseAt(finishS - d);
+  // Each direction is independently resampled to 1 m; micro-bumps also differ.
+  assert.ok(Math.hypot(a.x - b.x, a.z - b.z) < 0.05, 'route mismatch at ' + d);
+  assert.ok(Math.abs(a.y - b.y) < 0.02, 'elevation mismatch at ' + d);
 }
 assert.ok(finish.y - start.y > 440 && finish.y - start.y < 470);
 const timing = new Timing(track), events = [];
