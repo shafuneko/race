@@ -52,3 +52,21 @@ console.log('PASS active pad arbitration, handbrake-only activation, and reconne
  poll(remaining);
  assert.equal(c.raw.throttle, 1, 'idle pad does not recapture control');
  c.keys.clear(); poll(remaining); assert.equal(c.raw.throttle, 0);
+
+const stick = makePad(0, 'standard remap pad');
+for (const dir of [-1, 1]) {
+  const prior = c.B.pad.throttle;
+  stick.axes[1] = dir;
+  c.capture = { kind: 'pad', done: ({b}) => { c.B.pad.throttle = b; c.capture = null; } };
+  poll(stick);
+  stick.axes[1] = 0; poll(stick);
+  assert(c.capture, 'releasing a previously held stick must not bind it');
+  assert.equal(c.B.pad.throttle, prior);
+  stick.axes[1] = dir; poll(stick);
+  assert.equal(c.capture, null, 'a new movement after centering binds the axis');
+  assert.equal(c.B.pad.throttle.rest, 0);
+  assert.equal(c.B.pad.throttle.full, dir);
+  poll(stick); assert.equal(c.raw.throttle, 1);
+  stick.axes[1] = 0; poll(stick); assert.equal(c.raw.throttle, 0);
+  c.B.pad.throttle = prior;
+}
