@@ -399,6 +399,13 @@ function medalFor(t) { for (const [name, mt] of medalSet) if (t <= mt) return na
 function applyLayout() {
   if (raceMode) clearRace();
   if (!CARS[settings.car]) settings.car = DEFAULT_CAR;
+  const lapCode = curCode();
+  if (lapCode !== activeLapCode) {
+    // Do not display or play another vehicle's in-memory lap with this model.
+    activeLapCode = lapCode;
+    lastReplay = null;
+    world.timing.lastLap = null;
+  }
   const previousSound = car.spec?.sound;
   car.setSpec(buildSpec(settings.engine, settings.drive, store.setups[setupCode()] || null, settings.motor, settings.car));
   // Garage can change the engine while paused; resolve before resuming.
@@ -416,6 +423,7 @@ function applyLayout() {
 // ---------- ghost recording ----------
 const GHOST_HZ = 30;
 let rec = [], recX = [], recBoost = [], recCut = [], recLoad = [], recShaft = null;
+let activeLapCode = null;
 let lastReplay = null, bestReplayX = null, bestReplayBoost = null, bestReplayCut = null, bestReplayLoad = null, bestReplayShaft = null, replay = null;
 let recNext = 0;
 function recordReplaySample() {

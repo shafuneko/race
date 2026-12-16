@@ -32,6 +32,7 @@ jobs:
           node test/r44-contact.mjs
           node test/time-attack-timing.mjs
           node test/replay-clock.mjs
+          node test/replay-vehicle-context.mjs
           node test/touge-stations.mjs
           node test/r44-numerics.mjs
           node test/r58-tcs-corner-brake.mjs
