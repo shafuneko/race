@@ -496,7 +496,7 @@ export function createUI(ctx) {
   // ---------- pause ----------
   function renderPause() {
     const sp = ctx.car.spec;
-    $('pauseSub').textContent = `KAZE GT ${codeName(sp.engine, sp.drive)}`;
+    $('pauseSub').textContent = `${sp.carName} ${codeName(sp.engine, sp.drive)}`;
     const valid = ctx.history().filter((h) => !h.invalid && (h.code || 'FR') === ctx.curCode()).sort((a, b) => a.time - b.time).slice(0, 5);
     $('board').innerHTML = valid.length ? valid.map((h, i) => `<li><i>${i + 1}</i><span>${fmtTime(h.time)}</span><em>${new Date(h.date).toLocaleDateString()}</em></li>`).join('') : '<li class="empty">まだ計測ラップがありません。スタートラインを越えると計測が始まります。</li>';
   }

@@ -148,6 +148,7 @@ def main():
             assert (prefs["quality"], prefs["volume"], prefs["auto"]) == ("high", .35, False), prefs
             assert r5 == seed[1] and not page.evaluate("window.__game.car.auto")
             page.keyboard.press("Escape")
+            expect(page.locator("#pauseSub")).to_have_text("トヨタ 86 GT FR")
             page.locator('#scrPause [data-go="settings"]').click()
             page.locator('#setTabs [data-tab="view"]').click()
             expect_segment("quality", "mid")
