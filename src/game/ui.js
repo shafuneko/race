@@ -19,9 +19,12 @@ export function createUI(ctx) {
   const menu = $('menu');
   const screens = { title: $('scrTitle'), garage: $('scrGarage'), settings: $('scrSettings'), pause: $('scrPause'), race: $('scrRace'), course: $('scrCourse'), result: $('scrResult'), map: $('scrMap') };
   const stack = [];
+  let cancelCapture = () => {};
+  ctx.signal?.addEventListener('abort', () => cancelCapture(), { once: true });
   let current = 'title';
 
   function show(name, push = true) {
+    cancelCapture();
     if (push && current && current !== name) stack.push(current);
     current = name;
     for (const [k, el] of Object.entries(screens)) el.classList.toggle('show', k === name);
@@ -45,6 +48,7 @@ export function createUI(ctx) {
     else if (ctx.isStarted()) close(); else show('title', false);
   }
   function close() {
+    cancelCapture();
     menu.classList.remove('show'); stack.length = 0; current = null;
     document.body.classList.remove('on-title');
     document.body.classList.add('driving');
@@ -340,12 +344,21 @@ export function createUI(ctx) {
       </div><div class="gbtns"><button class="ghost" id="bindReset">標準に戻す</button><span class="sub" style="color:var(--mute);font-size:13px">ボタンを押してから、割り当てたいキー・ボタン・軸（ペダルやハンドル）を操作。Escで取り消し</span></div>`;
   }
   function startCapture(kind, act, btn) {
+    cancelCapture();
     const B = settings.bindings;
+    const oldLabel = btn.textContent;
     btn.textContent = '入力待ち…'; btn.classList.add('wait');
     const ctl = ctx.controls;
     const timer = setTimeout(() => finish(null), 8000);
+    function cancel() {
+      clearTimeout(timer);
+      ctl.capture = null;
+      cancelCapture = () => {};
+      btn.textContent = oldLabel; btn.classList.remove('wait');
+    }
     function finish(res) {
-      clearTimeout(timer); ctl.capture = null;
+      if (ctl.capture?.done !== finish) return;
+      cancel();
       if (res && kind === 'key' && res.kind === 'key') B.key[act] = [res.code];
       if (res && kind === 'pad' && res.kind === 'pad') {
         const b = res.b;
@@ -353,9 +366,10 @@ export function createUI(ctx) {
         else if (['throttle', 'brake', 'clutch', 'handbrake'].includes(act)) B.pad[act] = b.t === 'a' ? { t: 'a', i: b.i, rest: b.rest, full: b.full } : b;
         else if (b.t === 'b') B.pad[act] = [b];
       }
-      ctx.applySettings(); renderBind();
+      if (res) { ctx.applySettings(); renderBind(); }
     }
     ctl.capture = { kind, done: finish };
+    cancelCapture = cancel;
   }
   let gyroError = false;
   const gyro = ctx.controls.controllerGyro;
@@ -452,7 +466,7 @@ export function createUI(ctx) {
       ctx.applySettings();
     };
   }
-  scoped($('setTabs'), 'click', (ev) => { const b = ev.target.closest('.tab'); if (!b) return; setTab = b.dataset.tab; for (const t of $('setTabs').children) t.classList.toggle('on', t === b); renderSettings(); });
+  scoped($('setTabs'), 'click', (ev) => { const b = ev.target.closest('.tab'); if (!b) return; cancelCapture(); setTab = b.dataset.tab; for (const t of $('setTabs').children) t.classList.toggle('on', t === b); renderSettings(); });
   scoped($('setBody'), 'click', async (ev) => {
     const gyroButton = ev.target.closest('[data-gyro]');
     if (gyroButton) {
@@ -470,7 +484,7 @@ export function createUI(ctx) {
     const bk = ev.target.closest('[data-bk]'), bp = ev.target.closest('[data-bp]');
     if (bk) { startCapture('key', bk.dataset.bk, bk); return; }
     if (bp) { startCapture('pad', bp.dataset.bp, bp); return; }
-    if (ev.target.closest('#bindReset')) { settings.bindings = defaultBindings(); ctx.applySettings(); renderBind(); return; }
+    if (ev.target.closest('#bindReset')) { cancelCapture(); settings.bindings = defaultBindings(); ctx.applySettings(); renderBind(); return; }
     const b = ev.target.closest('.segc button'); if (!b) return;
     const key = b.parentElement.dataset.key;
     let v = b.dataset.v; if (v === 'true') v = true; else if (v === 'false') v = false; else if (/^\d+$/.test(v)) v = +v;
@@ -549,7 +563,7 @@ export function createUI(ctx) {
     if (best) { best.focus(); best.scrollIntoView({ block: 'nearest' }); }
   }
   scoped(window, 'keydown', (e) => {
-    if (!isOpen()) return;
+    if (!isOpen() || e.defaultPrevented) return;
     if (e.code === 'Enter' && document.activeElement?.dataset.gyro === 'connect') return;
     if (e.code === 'Enter' && document.activeElement?.tagName === 'BUTTON') { e.preventDefault(); document.activeElement.click(); return; }
     const map = { ArrowDown: 'down', ArrowUp: 'up', ArrowLeft: 'left', ArrowRight: 'right' };
