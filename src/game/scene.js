@@ -675,6 +675,157 @@ export function buildWorld(scene, track, quality, terrain) {
     const m = new THREE.Mesh(g, runMat); m.receiveShadow = true; scene.add(cullStaticBands(m, 8 * 64));
   }
 
+  // photo look: stacks of five used car tyres (two rows) bolted behind a conveyor belt, red and white belt panels
+  function buildTyreWalls() {
+    const TR = 0.31, TH = 0.24, NT = 5, ROW = 0.62, Y0 = -0.36;
+    const seg = quality.level === 'low' ? 8 : 10;
+    // lathe profile of the stack: bead joints between tyres, bulging sidewalls, the bead ring and the dark hole on top
+    const pts = [new THREE.Vector2(0.17, Y0 + 0.02)];
+    for (let k = 0; k < NT; k++) {
+      const y = Y0 + k * TH;
+      pts.push(new THREE.Vector2(0.272, y + 0.004), new THREE.Vector2(0.307, y + 0.06), new THREE.Vector2(TR, y + 0.18));
+    }
+    const top = Y0 + NT * TH;
+    pts.push(new THREE.Vector2(0.272, top - 0.004), new THREE.Vector2(0.24, top), new THREE.Vector2(0.19, top - 0.012), new THREE.Vector2(0.168, top - 0.05), new THREE.Vector2(0.162, top - 0.22));
+    const geo = new THREE.LatheGeometry(pts, seg);
+    const stackMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.93, metalness: 0 });
+    stackMat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec3 vLoc; varying vec3 vTW; varying vec2 vTU;\nvoid main() {\n vLoc = position; vTU = uv;')
+        .replace('#include <worldpos_vertex>', `#include <worldpos_vertex>
+          vec4 tw = vec4(transformed, 1.0);
+          #ifdef USE_INSTANCING
+            tw = instanceMatrix * tw;
+          #endif
+          vTW = (modelMatrix * tw).xyz;`);
+      sh.fragmentShader = 'varying vec3 vLoc; varying vec3 vTW; varying vec2 vTU;\n' + GLSL_NOISE + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+        {
+          float y = vLoc.y - (${Y0.toFixed(3)}), t = fract(y / ${TH.toFixed(3)});
+          float r = length(vLoc.xz);
+          // tread blocks on the outer band of each tyre, darker bead joints, a lighter worn shoulder
+          float band = smoothstep(0.2, 0.32, t) * (1.0 - smoothstep(0.68, 0.8, t));
+          float tread = step(0.5, fract(vTU.x * 46.0 + step(0.5, t) * 0.5)) * band * step(0.29, r);
+          float joint = 1.0 - smoothstep(0.0, 0.1, min(t, 1.0 - t));
+          vec3 rub = vec3(0.034, 0.034, 0.036) * (1.0 - 0.35 * tread) * (1.0 - 0.45 * joint);
+          rub *= 1.0 + 0.5 * smoothstep(0.38, 0.5, t) * (1.0 - smoothstep(0.5, 0.62, t));
+          // sun-greyed rubber, dust settling on the top face and dirt splashed up from the gravel
+          float n = rrFbm(vTW.xz * 3.1 + vTW.y * 2.0);
+          float topFace = smoothstep(${(top - 0.03).toFixed(3)}, ${(top - 0.005).toFixed(3)}, vLoc.y) * step(0.17, r);
+          rub = mix(rub, vec3(0.16, 0.15, 0.13), clamp(0.18 * n + 0.55 * topFace * n, 0.0, 0.8));
+          float splash = (1.0 - smoothstep(0.0, 0.45, y)) * (0.4 + 0.6 * rrNoise(vTW.xz * 9.0 + y * 5.0));
+          rub = mix(rub, vec3(0.2, 0.17, 0.13), 0.55 * splash);
+          float hole = 1.0 - step(0.175, r);
+          diffuseColor.rgb = rub * (1.0 - 0.8 * hole);   // the instance colour (rubber age) multiplies in after this
+        }`);
+    };
+    stackMat.customProgramCacheKey = () => 'photo-tyres';
+    // conveyor belt: painted panels 2.48 m long, bolt heads per stack, a bulge where each stack presses behind it
+    const beltMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.78, metalness: 0, side: THREE.DoubleSide });
+    beltMat.onBeforeCompile = (sh) => {
+      withWorldPos(sh);
+      sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec2 vBU;\nvoid main() {\n vBU = uv;');
+      sh.fragmentShader = 'varying vec2 vBU;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+        {
+          float a = vBU.y, h = vBU.x;           // a: metres along, h: 0 at the foot .. 1 at the top edge
+          float blk = mod(floor(a / 2.48), 2.0);
+          vec3 paint = blk < 0.5 ? vec3(0.56, 0.055, 0.045) : vec3(0.74, 0.74, 0.71);
+          float n = rrFbm(vWPos.xz * 1.7 + vec2(0.0, vWPos.y * 3.0)), fine = rrNoise(vWPos.xz * 23.0 + vWPos.y * 31.0);
+          // paint scuffed off to the black rubber where cars and recovery straps rubbed it
+          float big = rrFbm(vec2(a * 0.45, h * 1.2) + vWPos.xz * 0.05);
+          float scuff = smoothstep(0.66, 0.8, big + 0.06 * fine) * smoothstep(0.08, 0.3, h) * (1.0 - smoothstep(0.75, 0.95, h));
+          vec3 c = mix(paint * (0.9 + 0.12 * n), paint * 0.35 + 0.02, 0.7 * scuff);
+          float seam = 1.0 - smoothstep(0.0, 0.025, abs(fract(a / 2.48 + 0.5) - 0.5) * 2.48);
+          c *= 1.0 - 0.6 * seam;
+          // tyre marks: black streaks along the belt at bumper height
+          float mark = smoothstep(0.72, 0.92, rrNoise(vec2(a * 0.11, h * 2.6 + 3.0))) * smoothstep(0.18, 0.3, h) * (1.0 - smoothstep(0.5, 0.62, h));
+          c = mix(c, vec3(0.05), 0.5 * mark);
+          // bolt heads with washers, one column per stack
+          vec2 bq = vec2((fract(a / ${ROW.toFixed(2)}) - 0.5) * ${ROW.toFixed(2)}, (fract(h * 2.0) - 0.5) * 0.59);
+          float bolt = 1.0 - smoothstep(0.022, 0.03, length(bq));
+          c = mix(c, vec3(0.32, 0.3, 0.28), bolt);
+          // gravel dust at the foot, rain streaks under the top edge
+          c = mix(c, vec3(0.3, 0.27, 0.22), (1.0 - smoothstep(0.0, 0.28, h)) * (0.45 + 0.4 * n));
+          c *= 1.0 - 0.18 * smoothstep(0.7, 1.0, h) * rrNoise(vec2(a * 6.0, 0.0));
+          diffuseColor.rgb = c;
+        }`).replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        {
+          // the belt bows out over each round stack: tilt the normal along the belt
+          vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition); vec2 s0 = dFdx(vBU), s1 = dFdy(vBU);
+          vec3 T = q0 * s1.x - q1 * s0.x;   // direction of increasing "along"
+          T = normalize(cross(normal, cross(T, normal)) + 1e-6);
+          float ph = fract(vBU.y / ${ROW.toFixed(2)}) * 6.2832;
+          normal = normalize(normal + T * 0.3 * sin(ph) * (0.6 + 0.4 * sin(vBU.x * 3.1416)));
+        }`);
+    };
+    beltMat.customProgramCacheKey = () => 'photo-belt';
+    const pos = [], beltRanges = [];
+    for (const side of [1, -1]) {
+      const wall = side > 0 ? track.wallL : track.wallR, o = tyreOff[side];
+      const rangesS = [];
+      let a = -1;
+      for (let i = 0; i <= N; i++) {
+        const on = i < N && o[i] >= ROW + 0.06;
+        if (on && a < 0) a = i;
+        if (!on && a >= 0) { rangesS.push([a, i - 1]); a = -1; }
+      }
+      // join a piece that runs over the loop seam
+      if (rangesS.length > 1 && rangesS[0][0] === 0 && rangesS[rangesS.length - 1][1] === N - 1) { const l = rangesS.pop(); rangesS[0] = [l[0], N + rangesS[0][1]]; }
+      for (const [ra, rb] of rangesS) {
+        beltRanges.push({ side, r: [ra, rb] });
+        let acc = ROW;
+        for (let ii = ra; ii <= rb; ii++) {
+          const i = ii % N; acc += ds; if (acc < ROW) continue; acc -= ROW;
+          for (let row = 0; row < 2; row++) {
+            if (o[i] < 0.04 + ROW * (row + 1)) continue;
+            if (row === 1 && quality.level === 'low') continue;
+            const d = side * (wall[i] + 0.04 + TR + row * ROW);
+            pos.push([track.x[i] + track.lx[i] * d, H(i, side * wall[i]), track.z[i] + track.lz[i] * d, Math.floor(i / 120) * 2 + (side > 0 ? 0 : 1)]);
+          }
+        }
+      }
+    }
+    // chunked along the track (120 samples a side) so the frustum culls the stacks out of view
+    const chunks = new Map();
+    for (const p of pos) { if (!chunks.has(p[3])) chunks.set(p[3], []); chunks.get(p[3]).push(p); }
+    const m4 = new THREE.Matrix4(), col = new THREE.Color(), RR = rand(4417);
+    for (const list of chunks.values()) {
+      const im = new THREE.InstancedMesh(geo, stackMat, list.length);
+      list.forEach((p, k) => {
+        m4.makeRotationY(RR() * 6.283); m4.setPosition(p[0], p[1], p[2]); im.setMatrixAt(k, m4);
+        const g = 0.85 + RR() * 0.35; im.setColorAt(k, col.setRGB(g, g, g * (0.97 + RR() * 0.06)));
+      });
+      im.castShadow = quality.level === 'high'; im.receiveShadow = true; im.computeBoundingSphere();
+      scene.add(im);
+    }
+    for (const { side, r } of beltRanges) {
+      const wall = side > 0 ? track.wallL : track.wallR;
+      const g = ribbon([r], 1, (i) => side * (wall[i] + 0.012), {
+        yAt: (i, d, f) => H(i, side * wall[i]) + Y0 + 0.04 + f * (NT * TH - 0.1), u: (i, d, f) => f, v: (i, v) => v, flip: side < 0,
+      });
+      const m = new THREE.Mesh(g, beltMat); m.castShadow = quality.level === 'high'; m.receiveShadow = true; scene.add(m);
+    }
+  }
+  // ---------- tyre-wall depth (photo circuits) ----------
+  // At the gravel traps a stack of old tyres stands in front of the barrier. The tyre face stays on the collision
+  // line, so the board, the catch fence and its posts move back by the stack depth there (ramped over 3 m).
+  const TYRE_D = 1.32;
+  const tyreOff = { 1: new Float32Array(N), '-1': new Float32Array(N) };
+  const tyreWalls = photoTex.ready && !hwy && !touge && !cityBg && !!track.runL;
+  if (tyreWalls) for (const side of [1, -1]) {
+    const run = side > 0 ? track.runL : track.runR, o = tyreOff[side];
+    const raw = new Uint8Array(N); for (let i = 0; i < N; i++) raw[i] = run[i] === SURF.GRAVEL && !hid[i] ? 1 : 0;
+    // drop gravel pieces shorter than 10 m: a lone stack looks like litter
+    for (let i = 0; i < N; i++) if (raw[i] && !raw[(i - 1 + N) % N]) {
+      let n = 0; while (n < N && raw[(i + n) % N]) n++;
+      if (n * ds < 10) for (let k = 0; k < n; k++) raw[(i + k) % N] = 0;
+    }
+    const R = Math.max(1, Math.round(3 / ds));
+    for (let i = 0; i < N; i++) {
+      let v = 0;
+      for (let j = -R; j <= R; j++) if (raw[(i + j + N) % N]) v = Math.max(v, 1 - Math.abs(j) / (R + 1));
+      o[i] = v * TYRE_D;
+    }
+  }
+  const tOff = (side, i) => tyreOff[side][i];
   // ---------- barriers ----------
   const concTex = hwy ? canvasTex(256, 64, (g, w, h) => {
     g.fillStyle = '#b9b7b0'; g.fillRect(0, 0, w, h);
@@ -737,7 +888,7 @@ export function buildWorld(scene, track, quality, terrain) {
   for (const side of (touge ? [] : [1, -1])) {
     const wall = side > 0 ? track.wallL : track.wallR;
     const yb = (i) => H(i, side * wall[i]);
-    const g = ribbon(full, 1, (i, f) => side * wall[i], {
+    const g = ribbon(full, 1, (i, f) => side * (wall[i] + tOff(side, i)), {
       yAt: (i, d, f) => yb(i) - 0.3 + f * 1.35, u: (i, v) => 0, v: (i, v) => v / (hwy ? 4 : 48), flip: side < 0,
     });
     // remap uv: u along, v height -> swap
@@ -868,7 +1019,7 @@ export function buildWorld(scene, track, quality, terrain) {
     const CH = 160;
     for (const side of [1, -1]) {
       const wall = side > 0 ? track.wallL : track.wallR;
-      const dF = (i) => side * (wall[i] + 0.14);
+      const dF = (i) => side * (wall[i] + tOff(side, i) + 0.14);
       const g = ribbon(full, 1, (i) => dF(i), {
         yAt: (i, d, f) => H(i, side * wall[i]) + 1.05 + f * 2.5, u: (i, d, f) => f * 2.5 / 0.14, v: (i, v) => v / 0.14, flip: side < 0,
       });
@@ -914,7 +1065,8 @@ export function buildWorld(scene, track, quality, terrain) {
     return base - 0.25 + Math.min(1, beyond / 120) * hillsAt(x, z) + Math.min(beyond, 60) * 0.06;
   };
   // ---------- tyre walls in front of the barrier at the gravel traps (centres behind the collision line) ----------
-  {
+  if (tyreWalls) buildTyreWalls();
+  else {
     const tyreTex = canvasTex(64, 128, (g, w, h) => {
       g.fillStyle = '#141414'; g.fillRect(0, 0, w, h);
       for (let k = 0; k < 3; k++) {
@@ -1253,6 +1405,90 @@ export function buildWorld(scene, track, quality, terrain) {
       if (apron) props.add(apron);
     }
   }
+  // ---------- marshal posts (photo circuits): numbered booths behind the fence, two marshals in orange ----------
+  const propKeepOut = [];
+  if (photoTex.ready && !hwy && !touge && !cityBg) {
+    const L = track.length || N * ds, idx = (s) => ((Math.round(s / ds) % N) + N) % N;
+    const white = photoConcrete(0xd4d6d2), slab = photoConcrete(0x8d8c86);
+    const darkGlass = new THREE.MeshStandardMaterial({ color: 0x0b0d10, roughness: 0.25, metalness: 0.2 });
+    const suit = new THREE.MeshStandardMaterial({ color: 0xe0581a, roughness: 0.78 });
+    const skin = new THREE.MeshStandardMaterial({ color: 0xb98a6c, roughness: 0.7 });
+    const helmet = new THREE.MeshStandardMaterial({ color: 0xf0efe8, roughness: 0.35 });
+    const boots = new THREE.MeshStandardMaterial({ color: 0x1a1a1a, roughness: 0.8 });
+    const red = new THREE.MeshStandardMaterial({ color: 0xb51410, roughness: 0.4 });
+    const flagY = new THREE.MeshStandardMaterial({ color: 0xf2c400, roughness: 0.85, side: THREE.DoubleSide });
+    const B = (w, h, d) => new THREE.BoxGeometry(w, h, d);
+    const limb = new THREE.CapsuleGeometry(0.075, 0.62, 4, 8), arm = new THREE.CapsuleGeometry(0.06, 0.5, 4, 8);
+    const torso = new THREE.CapsuleGeometry(0.17, 0.42, 4, 10), head = new THREE.SphereGeometry(0.115, 12, 10);
+    const marshal = (x, z, yaw, flag, R) => {
+      const g = new THREE.Group();
+      for (const sx of [-0.1, 0.1]) { const l = new THREE.Mesh(limb, suit); l.position.set(sx, 0.43, 0); g.add(l); const b = new THREE.Mesh(B(0.12, 0.08, 0.24), boots); b.position.set(sx, 0.04, 0.04); g.add(b); }
+      const t = new THREE.Mesh(torso, suit); t.position.y = 1.16; t.scale.set(1, 1, 0.68); g.add(t);
+      const h = new THREE.Mesh(head, skin); h.position.y = 1.6; g.add(h);
+      const hm = new THREE.Mesh(new THREE.SphereGeometry(0.125, 12, 8, 0, 6.283, 0, 1.5), helmet); hm.position.y = 1.62; g.add(hm);
+      for (const sx of [-1, 1]) {
+        const a = new THREE.Mesh(arm, suit);
+        const up = flag && sx > 0;
+        a.position.set(sx * 0.25, up ? 1.3 : 1.08, up ? 0.12 : 0); a.rotation.x = up ? -1.1 : 0.1; a.rotation.z = sx * (up ? 0.1 : 0.12); g.add(a);
+      }
+      if (flag) {   // furled yellow flag held across the body, ready
+        const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.0, 6), boots); pole.position.set(0.28, 1.45, 0.42); pole.rotation.x = -0.4; g.add(pole);
+        const f = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.025, 0.55, 8), flagY); f.position.set(0.28, 1.62, 0.36); f.rotation.x = -0.4; g.add(f);
+      }
+      g.position.set(x, 0, z); g.rotation.y = yaw + (R() - 0.5) * 0.5; g.scale.setScalar(0.94 + R() * 0.12);
+      g.traverse((o) => { o.castShadow = quality.level === 'high'; });
+      return g;
+    };
+    const plate = (n) => canvasTex(128, 96, (g, w, h) => {
+      g.fillStyle = '#f1f1ec'; g.fillRect(0, 0, w, h); g.strokeStyle = '#111'; g.lineWidth = 6; g.strokeRect(4, 4, w - 8, h - 8);
+      g.fillStyle = '#111'; g.font = 'bold 66px "Noto Sans JP", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), w / 2, h / 2 + 4);
+      g.fillStyle = 'rgba(80,60,30,0.12)'; g.fillRect(0, h * 0.7, w, h * 0.3);
+    }, false);
+    const post = (n, R) => {
+      const g = new THREE.Group();
+      // local +Z faces the track; origin on the ground at the front edge of the slab
+      const base = new THREE.Mesh(B(3.6, 1.2, 3.2), slab); base.position.set(0, -0.45, -1.6); base.receiveShadow = true; g.add(base);
+      const wb = new THREE.Mesh(B(3.0, 2.4, 0.12), white); wb.position.set(0, 1.35, -2.9); g.add(wb);
+      for (const sx of [-1.44, 1.44]) { const w = new THREE.Mesh(B(0.12, 2.4, 2.6), white); w.position.set(sx, 1.35, -1.66); g.add(w); }
+      const front = new THREE.Mesh(B(3.0, 1.0, 0.1), white); front.position.set(0, 0.65, -0.42); g.add(front);
+      const sill = new THREE.Mesh(B(3.1, 0.06, 0.34), slab); sill.position.set(0, 1.18, -0.42); g.add(sill);
+      const roof = new THREE.Mesh(B(3.5, 0.14, 3.3), roofMat); roof.position.set(0, 2.62, -1.5); roof.rotation.x = 0.05; g.add(roof);
+      const num = new THREE.MeshStandardMaterial({ map: plate(n), roughness: 0.6 });
+      const pl = new THREE.Mesh(B(0.72, 0.54, 0.05), [white, white, white, white, num, white]); pl.position.set(0, 3.0, -0.3); g.add(pl);
+      const plp = new THREE.Mesh(B(0.06, 0.4, 0.06), steelMat); plp.position.set(0, 2.72, -0.33); g.add(plp);
+      // light panel on a galvanised pole (off), fire extinguishers by the door
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.9, 10), steelMat); pole.position.set(2.15, 1.45, -0.4); g.add(pole);
+      const lp = new THREE.Mesh(B(0.8, 0.56, 0.12), [steelMat, steelMat, steelMat, steelMat, darkGlass, steelMat]); lp.position.set(2.15, 2.6, -0.32); g.add(lp);
+      for (const sx of [-1.75, -1.95]) { const e = new THREE.Mesh(new THREE.CylinderGeometry(0.08, 0.08, 0.55, 10), red); e.position.set(sx, 0.28, -0.6); g.add(e); }
+      g.traverse((o) => { if (o.isMesh) { o.castShadow = quality.level === 'high'; o.receiveShadow = true; } });
+      g.add(marshal(0.5 + R() * 0.6, -0.05, 0, true, R));
+      g.add(marshal(-0.9 + R() * 0.5, -1.4, R() * 0.6, false, R));
+      return g;
+    };
+    const R = rand(5150);
+    let n = 1;
+    const spacing = Math.max(220, L / 14);
+    for (let s = (track.layout.startS || 0) + spacing * 0.6; s < (track.layout.startS || 0) + L - 60; s += spacing) {
+      const ss = ((s % L) + L) % L;
+      if (inPaddock(ss, 60)) continue;
+      const i = idx(ss); if (hid[i]) continue;
+      // the side with the nearer barrier (better view), unless the footprint would touch the road there
+      const sides = (track.wallL[i] <= track.wallR[i]) ? [1, -1] : [-1, 1];
+      for (const side of sides) {
+        const wall = side > 0 ? track.wallL[i] : track.wallR[i];
+        const d = side * (wall + tOff(side, i) + 1.6);
+        const p = poseFrame(ss, d), yaw = p.yaw - side * Math.PI / 2;
+        if (!clearOfRoad(p.x, p.z, yaw, 2.2, -3.6, 0.2)) continue;
+        // keep a little clear of overlapping (crossing) sections
+        const q = nearest(p.x, p.z); if (Math.abs(q.s - ss) > 40 && Math.abs(q.s - ss) < L - 40) continue;
+        const y = groundAt ? groundAt(p.x, p.z) : p.y - 0.4;
+        const gp = post(n++, R); gp.position.set(p.x, y + 0.02, p.z); gp.rotation.y = yaw; props.add(gp);
+        propKeepOut.push({ x: p.x - 1.6 * Math.sin(yaw), z: p.z - 1.6 * Math.cos(yaw), r: 7 });
+        break;
+      }
+    }
+  }
+  const nearProp = (x, z) => { for (const k of propKeepOut) if ((x - k.x) ** 2 + (z - k.z) ** 2 < k.r * k.r) return true; return false; };
   // Paddock fitting above can still move ground vertices. Bound only the final grid.
   if (groundMesh) cullStaticBands(groundMesh, groundGeo.parameters.widthSegments * 8);
   // distance boards before heavy braking zones
@@ -1412,7 +1648,7 @@ export function buildWorld(scene, track, quality, terrain) {
             if ((sx - x) ** 2 + (sz - z) ** 2 < spacing * spacing) { space = false; break; }
         if (!space) continue;
         const q = nearest(x, z), w = q.d >= 0 ? track.wallL[q.i] : track.wallR[q.i];
-        if (Math.abs(q.d) < w + 6 || (inPaddock(q.s, 20) && Math.abs(q.d) < 80)) continue;
+        if (Math.abs(q.d) < w + 6 || (inPaddock(q.s, 20) && Math.abs(q.d) < 80) || nearProp(x, z)) continue;
         const mix = woodlandSpecies(x, z);
         const type = R() < 0.19 + mix * mix * 0.69 ? (R() < 0.62 ? 0 : 1) : (R() < 0.50 ? 2 : 3);
         const height = (type < 2 ? 15.5 : 12) * (0.69 + R() * 0.64);
@@ -1434,7 +1670,7 @@ export function buildWorld(scene, track, quality, terrain) {
         const density = woodlandCover(x, z);
         if (density < 0.44 || density > 0.62 || Q() > 0.54) continue;
         const q = nearest(x, z), w = q.d >= 0 ? track.wallL[q.i] : track.wallR[q.i];
-        if (Math.abs(q.d) < w + 4 || (inPaddock(q.s, 20) && Math.abs(q.d) < 80)) continue;
+        if (Math.abs(q.d) < w + 4 || (inPaddock(q.s, 20) && Math.abs(q.d) < 80) || nearProp(x, z)) continue;
         const cluster = Q() < 0.57 ? 2 : 3;
         items[cluster].push([x, groundAt(x, z) - 0.10, z, 1.6 + Q() ** 1.8 * 2.3, Q() * 2 * Math.PI, 0.87 + Q() * 0.52]);
         understory++;
@@ -1456,6 +1692,7 @@ export function buildWorld(scene, track, quality, terrain) {
         const w2 = q2.d >= 0 ? track.wallL[q2.i] : track.wallR[q2.i];
         if (Math.abs(q2.d) < w2 + 6) continue;
         if (inPaddock(q2.s, 20) && Math.abs(q2.d) < 80) continue;   // keep the paddock clear
+        if (nearProp(x, z)) continue;
         if (seaK(z) > 0.05) continue;                               // no trees on the beach
         const y = (groundAt ? groundAt(x, z) : terrainY(x, z, q2)) - 0.2;
         const type = R() < 0.6 ? (R() < 0.5 ? 0 : 1) : (R() < 0.5 ? 2 : 3);
