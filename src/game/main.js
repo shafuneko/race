@@ -239,6 +239,11 @@ function setupPost() {
   if (!enabled) { disposePost(); return; }
   const rt = new THREE.WebGLRenderTarget(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio(), { type: THREE.HalfFloatType, samples: 4 });
   composer = new EffectComposer(renderer, rt);
+  // RenderPass and bloom use the 4x-MSAA read target. Only the fullscreen
+  // OutputPass writes to the other target; Grade writes to screen. Their two
+  // swaps restore the target roles each frame.
+  composer.writeBuffer.samples = 0;
+  composer.writeBuffer.depthBuffer = false;
   composer.addPass(new RenderPass(scene, camera));
   bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.07, 0.3, 6.0);
   composer.addPass(bloom);
