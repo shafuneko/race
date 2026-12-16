@@ -401,6 +401,7 @@ export function createUI(ctx) {
     if (status === 'ready') return [name, gyroReadyDescription(gyro.ownsPad(ctx.controls.pads())), (gyro.isSwitch()?restart:'<button type="button" data-gyro="recenter">再調整</button>')+close, true];
     return [name, desc + ' 中央を合わせてから走行してください。', '<button type="button" data-gyro="recenter">中央合わせ</button> <button type="button" data-gyro="close">オフ</button>'];
   }
+  const engineAudioModeLabel = () => ({mech:'通常', lite:'軽量', classic:'従来版', fallback:'簡易音声'}[ctx.engineAudioMode?.()] ?? '未選択');
   function renderSettings() {
     if (setTab === 'bind') { renderBind(); return; }
     const rows = {
@@ -447,7 +448,7 @@ export function createUI(ctx) {
       ],
       snd: [
         ['音量', '', `<input type="range" id="optVol" min="0" max="1" step="0.05" value="${settings.volume}">`],
-        ['エンジン音の方式', '自動は走行開始時に端末・車種で通常／軽量を選択。現在：' + ({mech:'通常', lite:'軽量', classic:'従来版'}[ctx.engineAudioMode?.()] ?? '未選択'), seg('engineSynth', [['auto', '自動'], ['mech', '通常'], ['lite', '軽量'], ['classic', '従来版']])],
+        ['エンジン音の方式', '自動は走行開始時に端末・車種で通常／軽量を選択。現在：<span id="engineAudioCurrent">' + engineAudioModeLabel() + '</span>', seg('engineSynth', [['auto', '自動'], ['mech', '通常'], ['lite', '軽量'], ['classic', '従来版']])],
       ],
     };
     if (setTab === 'help') {
@@ -591,6 +592,12 @@ export function createUI(ctx) {
   function pollPad() {
     if (!isOpen()) return;
     const pads = ctx.controls.pads();
+    if (current === 'settings' && setTab === 'snd') {
+      // Worklet registration can finish while Settings is open. Do not rebuild
+      // the controls (or move focus) just to update the actual-mode label.
+      const actual = $('engineAudioCurrent'), label = engineAudioModeLabel();
+      if (actual && actual.textContent !== label) actual.textContent = label;
+    }
     if(current==='settings'&&setTab==='gyro'){
       const preview=$('setBody').querySelector('[data-gyro-preview]');
       if(preview){
