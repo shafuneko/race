@@ -579,13 +579,13 @@ export function createUI(ctx) {
   });
   function syncMenuPad() {
     padPrev = [];
-    for (const p of navigator.getGamepads?.() || []) {
+    for (const p of ctx.controls.pads()) {
       if (p?.connected) padPrev[p.index] = Object.assign(p.buttons.map(b => b.pressed), { st:readMenuStick(p) });
     }
   }
   function pollPad() {
     if (!isOpen()) return;
-    const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+    const pads = ctx.controls.pads();
     if(current==='settings'&&setTab==='gyro'){
       const preview=$('setBody').querySelector('[data-gyro-preview]');
       if(preview){

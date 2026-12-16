@@ -909,7 +909,7 @@ function frame(now) {
         let curb = 0, slip = 0;
         for (const w of car.wheels) { if (w.surf === 1) curb += 0.25; if (w.surf === 2 || w.surf === 3) curb += 0.07; slip = Math.max(slip, Math.min(1, (w.util - 0.9) * 2)); }
         const strong = Math.min(1, curb * Math.min(1, car.speed / 15) + car.wallHit * 2), weak = Math.min(1, Math.max(0, slip) * 0.7 + car.rpm / 9000 * 0.08);
-        playRumble(navigator.getGamepads ? navigator.getGamepads() : [], rumbleEffect(settings.rumble, strong, weak));
+        playRumble(controls.pads(), rumbleEffect(settings.rumble, strong, weak));
       }
     }
     if (car.wallHit > 0.15 && (car.lastWallImpact || 0) > 2) { audio.impact(car.lastWallImpact / 10); car.lastWallImpact = 0; }

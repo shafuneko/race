@@ -1,3 +1,4 @@
+import { gamepadSlots } from '../input/gamepad-access.js';
 import { COURSES, VEHICLES } from './launch-catalog.generated.js';
 import { launchSession } from './launch-runtime.js';
 import { resolveLaunchContext, isR5v1LaunchContext, initialR5v1Preferences, launchPreferences } from './launch-data.js';
@@ -143,8 +144,8 @@ function controls(key,gamepad=false){
 document.addEventListener('keydown',e=>{if(e.target.matches('select,input,summary')&&e.key!=='Escape')return;if(controls(e.key))e.preventDefault()});
 const map={0:'Enter',1:'Escape',12:'ArrowUp',13:'ArrowDown',14:'ArrowLeft',15:'ArrowRight'};let ticks={};
 function pads(now){
- if(document.body.classList.contains('rr-shell')&&navigator.getGamepads){
- const p=Array.from(navigator.getGamepads()).find(Boolean);
+ if(document.body.classList.contains('rr-shell')){
+ const p=Array.from(gamepadSlots()).find(Boolean);
  if(p)for(const [i,key] of Object.entries(map)){
   const stick={12:p.axes[1]<-.55,13:p.axes[1]>.55,14:p.axes[0]<-.55,15:p.axes[0]>.55};
   const pressed=p.buttons[i]?.pressed||stick[i];
