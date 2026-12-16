@@ -27,7 +27,7 @@ export function updateDrivingCamera(dt, { camera, settings, car, camState, lookB
   const fine = (0.0008 + speed * speed * 1.4e-6) * (Math.sin(tt * 61) * 0.5 + Math.sin(tt * 97 + 0.7) * 0.3 + Math.sin(tt * 149 + 2.1) * 0.2);
   const coarse = rough * 0.0055 * Math.min(1, speed / 15);
   // impacts (barrier / car contact): a sharp shake that dies out in ~0.4 s
-  camState.hitS = Math.max((camState.hitS || 0) - dt * 2.5, Math.min(1, (car.wallHit || 0) * 1.4));
+  camState.hitS = Math.min(1, Math.max((camState.hitS || 0) - Math.max(0, dt) * 2.5, Math.min(1, (car.wallHit || 0) * 1.4)));
   const hit = camState.hitS * camState.hitS * 0.09, hx = (Math.random() - 0.5) * hit, hy = (Math.random() - 0.5) * hit;
   const vx = Math.sin(tt * 53) * coarse + fine * 0.6, vyv = Math.sin(tt * 71 + 1.3) * coarse + fine;
   if (CAMP[mode]) {

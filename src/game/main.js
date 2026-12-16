@@ -869,7 +869,8 @@ function frame(now) {
   // or render the normal (textured) scene while it is open. Do not change the pause menu.
   if (inspector?.open) { last = now; frameRate.reset(); return; }
   applyResolution();
-  let dt = Math.min(0.1, (now - last) / 1000); last = now;
+  // A rAF timestamp can predate a performance.now() taken during a long first frame; never step backwards.
+  let dt = Math.max(0, Math.min(0.1, (now - last) / 1000)); last = Math.max(last, now);
   controls.poll();
   if (replay) {
     for (const a of controls.take()) {
