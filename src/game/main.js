@@ -12,6 +12,7 @@ import { checkReplayBoost, recordedReplayBoost, readReplayBoost, replayBoostAt, 
 import { captureCutTransition, captureReplayCutStep, engineCutFlags, engineAudioCut } from './enginesound/replay-cut.js';
 import { startReplayShaft, captureReplayShaftEdge, sampleReplayShaft, recordedReplayShaft, readReplayShaft, writeReplayShaft, checkReplayShaft, replayShaftAt } from './enginesound/replay-shaft.js';
 import { buildWorld, buildSkyAndLights, grassTime } from './scene.js';
+import { renderReflectionFaces } from './reflection-faces.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
@@ -234,11 +235,12 @@ function updateProbe(force) {
   probe.cc.position.set(car.pos.x, car.pos.y + 0.3, car.pos.z);
   const v1 = carView.root.visible, v2 = ghostView.root.visible, v3 = carView.blobRoot ? carView.blobRoot.visible : false;
   carView.root.visible = false; ghostView.root.visible = false; if (carView.blobRoot) carView.blobRoot.visible = false;
-  const au = renderer.shadowMap.autoUpdate; renderer.shadowMap.autoUpdate = false;   // reuse this frame's shadow map for all 6 faces
-  probe.cc.update(renderer, scene);
-  renderer.shadowMap.autoUpdate = au;
-  probe.rt.texture.needsPMREMUpdate = true;
-  carView.root.visible = v1; ghostView.root.visible = v2; if (carView.blobRoot) carView.blobRoot.visible = v3;
+  try {
+    renderReflectionFaces(renderer, scene, probe.cc);
+    probe.rt.texture.needsPMREMUpdate = true;
+  } finally {
+    carView.root.visible = v1; ghostView.root.visible = v2; if (carView.blobRoot) carView.blobRoot.visible = v3;
+  }
 }
 function applyProbe() {
   if (!probe || !carView) return;
