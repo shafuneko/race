@@ -685,5 +685,5 @@ export function createUI(ctx) {
   bindTouch();
   $('hbPause').onclick = () => show('pause');
 
-  return { show, close, back, isOpen, pollPad, refresh: () => { if (current === 'garage') renderGarage(); if (current === 'title') renderTitle(); if (current === 'pause') renderPause(); }, current: () => current };
+  return { show, close, back, isOpen, pollPad, syncMenuPad, refresh: () => { if (current === 'garage') renderGarage(); if (current === 'title') renderTitle(); if (current === 'pause') renderPause(); }, current: () => current };
 }
