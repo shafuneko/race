@@ -4,6 +4,7 @@ import { sprintReturnDue } from './sprint-return.js';
 import { Controls } from './input.js';
 import { playRumble, rumbleEffect, rumbleLevel } from '../input/rumble.js';
 import { setTractionMode } from '../sim/control/traction-mode.js';
+import { setAutomaticTransmission } from '../sim/control/transmission.js';
 import { CarAudio } from './audio.js';
 import { resolveEngineAudioMode } from './enginesound/rate.js';
 import { barrierCameraPan } from './enginesound/barrier-camera.js';
@@ -333,7 +334,7 @@ function applySettings() {
   settings.steerAssist = settings.assistLevel !== 'off';
   document.body.classList.toggle('at', !!settings.auto);
   for (const id of ['tele', 'scrimBl']) { const el = document.getElementById(id); if (el) el.style.display = settings.tele === false ? 'none' : ''; }
-  car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
+  setAutomaticTransmission(car, settings.auto); car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
   setOffTrack('real'); world.timing.strict = strictTiming();
   audio.setVolume(settings.volume); audio.setIR('D');
   // Automatic mode is latched while driving. Only an explicit menu choice
@@ -428,7 +429,7 @@ function applyLayout() {
   car.setSpec(buildSpec(settings.engine, settings.drive, store.setups[setupCode()] || null, settings.motor, settings.car));
   // Garage can change the engine while paused; resolve before resuming.
   if (car.spec?.sound !== previousSound) prepareEngineAudio();
-  car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
+  setAutomaticTransmission(car, settings.auto); car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
   buildViews();
   loadBest();
   medalSet = CITY ? [] : medals(idealLap(track, car.spec).time);
