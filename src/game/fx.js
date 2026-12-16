@@ -74,12 +74,13 @@ export class Smoke {
     this.mat = mat;
     this.pts = new THREE.Points(g, mat); this.pts.frustumCulled = false;
     scene.add(this.pts);
-    this.geo = g; this.head = 0;
+    this.geo = g; this.head = 0; this.colorChanged = false;
   }
   emit(x, y, z, vx, vy, vz, size, r, gcol, b, alpha) {
     const i = this.head; this.head = (this.head + 1) % this.max;
     this.p.set([x, y, z], i * 3); this.v.set([vx, vy, vz], i * 3);
     this.life[i] = 1; this.size[i] = size; this.col.set([r, gcol, b], i * 3); this.a[i] = alpha;
+    this.colorChanged = true;
     this._a0 = this._a0 || new Float32Array(this.max); this._a0[i] = alpha;
     this._s0 = this._s0 || new Float32Array(this.max); this._s0[i] = size;
   }
@@ -103,8 +104,13 @@ export class Smoke {
         }
       }
     }
+    let moving = false, cleared = false;
     for (let i = 0; i < this.max; i++) {
-      if (this.life[i] <= 0) { this.a[i] = 0; continue; }
+      if (this.life[i] <= 0) {
+        if (this.a[i] !== 0) { this.a[i] = 0; cleared = true; }
+        continue;
+      }
+      moving = true;
       this.life[i] -= dt / 2.2;
       const b = i * 3;
       this.v[b] *= 1 - dt * 1.5; this.v[b + 2] *= 1 - dt * 1.5; this.v[b + 1] = this.v[b + 1] * (1 - dt) + dt * 0.3;
@@ -114,7 +120,10 @@ export class Smoke {
       this.a[i] = this._a0[i] * l;
     }
     const at = this.geo.attributes;
-    at.position.needsUpdate = at.psize.needsUpdate = at.pcol.needsUpdate = at.palpha.needsUpdate = true;
+    if (moving) at.position.needsUpdate = at.psize.needsUpdate = true;
+    if (moving || cleared) at.palpha.needsUpdate = true;
+    // RGB changes only on emission; fading particles only change alpha.
+    if (this.colorChanged) { at.pcol.needsUpdate = true; this.colorChanged = false; }
   }
 }
 
