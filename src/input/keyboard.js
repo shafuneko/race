@@ -1,6 +1,13 @@
 export function bindKeyboard() {
     addEventListener('keydown', (e) => {
-      if (this.capture) { e.preventDefault(); if (e.code !== 'Escape') this.capture.done({ kind: 'key', code: e.code }); else this.capture.done(null); return; }
+      if (this.capture) {
+        e.preventDefault();
+        if (!e.repeat) {
+          if (e.code === 'Escape') this.capture.done(null);
+          else if (this.capture.kind !== 'pad') this.capture.done({ kind: 'key', code: e.code });
+        }
+        return;
+      }
       if (this.menuOpen || e.repeat) return;
       if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT')) return;
       this.keys.add(e.code);
