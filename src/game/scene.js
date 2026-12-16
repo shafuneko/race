@@ -1055,6 +1055,36 @@ export function buildWorld(scene, track, quality, terrain) {
   const seaK = (z) => (coast ? Math.min(1, Math.max(0, (seaZ - z + 60) / 140)) : 0);   // 0 inland -> 1 under water
   const hillsAt0 = (x, z) => (Math.sin(x * 0.006) * Math.cos(z * 0.005) * 0.5 + 0.5) * 28 + Math.sin(x * 0.017 + z * 0.011) * 4;
   const hillsAt = (x, z) => hillsAt0(x, z) * (1 - seaK(z)) - seaK(z) * 14;
+  // ---------- spectator banks (photo circuits): earth banks outside the tightest corners ----------
+  // Picked from the curvature: the turn over +-25 m, peaks at least 350 m apart, away from the start straight.
+  const banks = [];
+  if (photoTex.ready && !hwy && !touge && !cityBg && !hid.some((h) => h)) {
+    const L = N * ds, w = Math.round(25 / ds), turn = new Float32Array(N);
+    for (let i = 0; i < N; i++) { let a = 0; for (let j = -w; j <= w; j++) a += track.k[(i + j + N) % N] * ds; turn[i] = a; }
+    const order = Array.from({ length: N }, (_, i) => i).sort((a, b) => Math.abs(turn[b]) - Math.abs(turn[a]));
+    const s0 = track.layout.startS || 0, cyc = (a) => Math.min(Math.abs(a), L - Math.abs(a));
+    for (const i of order) {
+      if (banks.length >= 3 || Math.abs(turn[i]) < 0.6) break;
+      const sc = i * ds;
+      const rel = ((sc - s0) % L + L) % L;
+      if (rel < 200 || rel > L - 260) continue;   // keep the start straight and its stands clear
+      if (banks.some((b) => cyc(b.sc - sc) < 350)) continue;
+      banks.push({ sc, i, side: turn[i] > 0 ? -1 : 1, half: 70 });   // the outside of the bend
+    }
+  }
+  // height of a bank at track sample i, side, e metres beyond the (moved-back) barrier
+  const bermAt = (i, side, e) => {
+    let h = 0;
+    for (const b of banks) {
+      if (b.side !== side) continue;
+      let ds2 = Math.abs(i * ds - b.sc); ds2 = Math.min(ds2, N * ds - ds2);
+      const along = 1 - Math.min(1, Math.max(0, (ds2 - b.half) / 35));
+      if (along <= 0) continue;
+      const sm = (a, c, x) => { const t = Math.min(1, Math.max(0, (x - a) / (c - a))); return t * t * (3 - 2 * t); };
+      h = Math.max(h, 3.2 * along * sm(5, 20, e) * (1 - sm(32, 52, e)));
+    }
+    return h;
+  };
   const terrainY = (x, z, q) => {
     const side = q.d >= 0 ? 1 : -1; const i = q.i;
     const wall = side > 0 ? track.wallL[i] : track.wallR[i];
@@ -1062,7 +1092,7 @@ export function buildWorld(scene, track, quality, terrain) {
     const base = H(i, side * Math.min(ad, wall));
     const beyond = Math.max(0, ad - wall - 3);
     if (ad < wall + 2) return base - 0.4;
-    return base - 0.25 + Math.min(1, beyond / 120) * hillsAt(x, z) + Math.min(beyond, 60) * 0.06;
+    return base - 0.25 + Math.min(1, beyond / 120) * hillsAt(x, z) + Math.min(beyond, 60) * 0.06 + (banks.length ? bermAt(i, side, ad - wall - tOff(side, i)) : 0);
   };
   // ---------- tyre walls in front of the barrier at the gravel traps (centres behind the collision line) ----------
   if (tyreWalls) buildTyreWalls();
@@ -1407,6 +1437,7 @@ export function buildWorld(scene, track, quality, terrain) {
   }
   // ---------- marshal posts (photo circuits): numbered booths behind the fence, two marshals in orange ----------
   const propKeepOut = [];
+  const nearProp = (x, z) => { for (const k of propKeepOut) if ((x - k.x) ** 2 + (z - k.z) ** 2 < k.r * k.r) return true; return false; };
   if (photoTex.ready && !hwy && !touge && !cityBg) {
     const L = track.length || N * ds, idx = (s) => ((Math.round(s / ds) % N) + N) % N;
     const white = photoConcrete(0xd4d6d2), slab = photoConcrete(0x8d8c86);
@@ -1488,7 +1519,118 @@ export function buildWorld(scene, track, quality, terrain) {
       }
     }
   }
-  const nearProp = (x, z) => { for (const k of propKeepOut) if ((x - k.x) ** 2 + (z - k.z) ** 2 < k.r * k.r) return true; return false; };
+  // ---------- spectators on the corner banks and TV camera towers (photo circuits) ----------
+  if (banks.length && groundAt) {
+    const sm = (a, c, x) => { const t = Math.min(1, Math.max(0, (x - a) / (c - a))); return t * t * (3 - 2 * t); };
+    // one person: legs, torso, arms, head; only the shirt parts take the instance colour (aShirt)
+    const parts = [];
+    const part = (g, x, y, z, col, shirt) => {
+      g.translate(x, y, z); g.deleteAttribute('uv');
+      const n = g.getAttribute('position').count, c = new Float32Array(n * 3), m = new Float32Array(n);
+      for (let k = 0; k < n; k++) { c[k * 3] = col[0]; c[k * 3 + 1] = col[1]; c[k * 3 + 2] = col[2]; m[k] = shirt; }
+      g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.setAttribute('aShirt', new THREE.BufferAttribute(m, 1));
+      parts.push(g.index ? g.toNonIndexed() : g);
+    };
+    const jeans = [0.13, 0.15, 0.21], skinC = [0.66, 0.48, 0.38];
+    for (const x of [-0.085, 0.085]) part(new THREE.BoxGeometry(0.13, 0.82, 0.16), x, 0.41, 0, jeans, 0);
+    { const t = new THREE.CapsuleGeometry(0.17, 0.3, 2, 7); t.scale(1, 1, 0.66); part(t, 0, 1.1, 0, [1, 1, 1], 1); }
+    for (const x of [-0.235, 0.235]) { const a = new THREE.CapsuleGeometry(0.048, 0.46, 1, 5); a.rotateZ(x > 0 ? 0.12 : -0.12); part(a, x, 1.05, 0.02, [1, 1, 1], 1); }
+    part(new THREE.OctahedronGeometry(0.12, 1), 0, 1.53, 0, skinC, 0);
+    part(new THREE.CylinderGeometry(0.115, 0.115, 0.06, 7), 0, 1.62, 0, [0.12, 0.1, 0.09], 0);   // hair / cap
+    const geoP = new THREE.BufferGeometry();
+    for (const name of ['position', 'normal', 'color', 'aShirt']) {
+      const arrs = parts.map((g) => g.getAttribute(name).array), size = parts[0].getAttribute(name).itemSize;
+      const out = new Float32Array(arrs.reduce((a, b) => a + b.length, 0)); let o = 0; for (const a of arrs) { out.set(a, o); o += a.length; }
+      geoP.setAttribute(name, new THREE.BufferAttribute(out, size));
+    }
+    const pMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
+    pMat.onBeforeCompile = (sh) => {
+      sh.vertexShader = sh.vertexShader.replace('void main() {', 'attribute float aShirt;\nvoid main() {')
+        .replace('#include <color_vertex>', '#include <color_vertex>\n #ifdef USE_INSTANCING_COLOR\n vColor.xyz = color.xyz * mix(vec3(1.0), instanceColor.xyz, aShirt);\n #endif');
+    };
+    pMat.customProgramCacheKey = () => 'photo-spectators';
+    const shirts = [0xf2f2ee, 0x1d2b4a, 0xc0392b, 0x2e6da4, 0x222222, 0xe8c547, 0x7a8a99, 0x3d7a4a, 0xd96f2b, 0xb7c4cf, 0x8e2b56, 0xefe4c8];
+    const parasolCols = [0xd63a2f, 0x2c6fb7, 0xf0c53a, 0xf4f4f0, 0x2f8a55];
+    const R = rand(7311), col = new THREE.Color(), m4 = new THREE.Matrix4(), q4 = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), sc3 = new THREE.Vector3(), p3 = new THREE.Vector3();
+    const galv = photoSteelMaterial(0xa9aeb1, { galvanised: true }), deck = photoConcrete(0x8d8c86);
+    const tarp = new THREE.MeshStandardMaterial({ color: 0x2f4a3a, roughness: 0.9, side: THREE.DoubleSide });
+    const camBody = new THREE.MeshStandardMaterial({ color: 0x1c1d20, roughness: 0.45, metalness: 0.3 });
+    const opSuit = new THREE.MeshStandardMaterial({ color: 0x2a2f3a, roughness: 0.8 });
+    const tvTower = () => {
+      const g = new THREE.Group(), add = (geo, mat, x, y, z, rx = 0, rz = 0) => { const m = new THREE.Mesh(geo, mat); m.position.set(x, y, z); m.rotation.set(rx, 0, rz); m.castShadow = quality.level === 'high'; m.receiveShadow = true; g.add(m); return m; };
+      const H5 = 5.2, leg = new THREE.CylinderGeometry(0.045, 0.045, H5, 8);
+      for (const x of [-1, 1]) for (const z of [-1, 1]) { add(leg, galv, x, H5 / 2, z); add(new THREE.BoxGeometry(0.4, 0.3, 0.4), deck, x, 0.05, z); }
+      const diag = Math.hypot(2, 2.6), ang = Math.atan2(2, 2.6), br = new THREE.CylinderGeometry(0.025, 0.025, diag, 6), hz = new THREE.CylinderGeometry(0.03, 0.03, 2, 6);
+      for (let b = 0; b < 2; b++) {
+        const y = 1.3 + b * 2.6, sgn = b ? 1 : -1;
+        add(br, galv, 0, y, 1, 0, sgn * ang); add(br, galv, 0, y, -1, 0, -sgn * ang);
+        add(br, galv, 1, y, 0, sgn * ang, 0); add(br, galv, -1, y, 0, -sgn * ang, 0);
+        for (const z of [-1, 1]) { add(hz, galv, 0, b * 2.6 + 2.6, z, 0, Math.PI / 2); add(hz, galv, z, b * 2.6 + 2.6, 0, Math.PI / 2, 0); }
+      }
+      add(new THREE.BoxGeometry(2.5, 0.08, 2.5), deck, 0, H5 + 0.04, 0);
+      for (const y of [H5 + 0.55, H5 + 1.05]) for (const [x, z, w, d] of [[0, 1.22, 2.5, 0.04], [0, -1.22, 2.5, 0.04], [1.22, 0, 0.04, 2.5], [-1.22, 0, 0.04, 2.5]]) add(new THREE.BoxGeometry(w, 0.05, d), galv, x, y, z);
+      for (const x of [-1.2, 1.2]) for (const z of [-1.2, 1.2]) add(new THREE.CylinderGeometry(0.03, 0.03, 2.3, 6), galv, x, H5 + 1.15, z);
+      add(new THREE.BoxGeometry(2.7, 0.05, 2.7), tarp, 0, H5 + 2.3, 0, -0.06, 0);
+      // ladder up the back
+      for (const x of [-0.22, 0.22]) add(new THREE.CylinderGeometry(0.02, 0.02, H5, 6), galv, x, H5 / 2, -1.12);
+      for (let y = 0.3; y < H5; y += 0.3) add(new THREE.CylinderGeometry(0.015, 0.015, 0.44, 5), galv, 0, y, -1.12, 0, Math.PI / 2);
+      // camera on a tripod (lens toward the track, +Z) and its operator
+      for (let k = 0; k < 3; k++) { const a = k * 2.094; add(new THREE.CylinderGeometry(0.015, 0.015, 1.2, 5), galv, Math.sin(a) * 0.22, H5 + 0.62, 0.3 + Math.cos(a) * 0.22, Math.cos(a) * 0.35, -Math.sin(a) * 0.35); }
+      add(new THREE.BoxGeometry(0.3, 0.32, 0.56), camBody, 0, H5 + 1.36, 0.32);
+      add(new THREE.CylinderGeometry(0.08, 0.09, 0.42, 12), camBody, 0, H5 + 1.38, 0.78, Math.PI / 2, 0);
+      add(new THREE.BoxGeometry(0.3, 0.75, 0.2), jeansMat, 0.05, H5 + 0.45, -0.35);
+      add(new THREE.BoxGeometry(0.4, 0.6, 0.24), opSuit, 0.05, H5 + 1.12, -0.32);
+      add(new THREE.OctahedronGeometry(0.12, 1), skinMat, 0.05, H5 + 1.56, -0.3);
+      return g;
+    };
+    const jeansMat = new THREE.MeshStandardMaterial({ color: 0x232733, roughness: 0.85 }), skinMat = new THREE.MeshStandardMaterial({ color: 0xa8806a, roughness: 0.7 });
+    const parasol = new THREE.ConeGeometry(1.15, 0.38, 10, 1, true); parasol.translate(0, 2.05, 0);
+    const pPole = new THREE.CylinderGeometry(0.02, 0.02, 2.1, 5); pPole.translate(0, 1.05, 0);
+    for (const b of banks) {
+      const wall = b.side > 0 ? track.wallL : track.wallR, list = [];
+      const n0 = Math.round(b.half / ds);
+      for (let k = -n0; k <= n0; k += Math.max(1, Math.round(0.95 / ds))) {
+        const i = (b.i + k + N) % N, edge = 1 - sm(b.half - 25, b.half, Math.abs(k) * ds);
+        for (let e = 9; e < 30; e += 1.15) {
+          const dens = (quality.level === 'low' ? 0.5 : 1) * (e < 14 ? 0.88 : e < 21 ? 0.5 : 0.22) * edge * (0.55 + 0.9 * Math.max(0, Math.sin(k * 0.05 + e * 0.3 + b.i)) ** 2);
+          if (R() > dens) continue;
+          const d = b.side * (wall[i] + tOff(b.side, i) + e + (R() - 0.5) * 0.9);
+          const x = track.x[i] + track.lx[i] * d + (R() - 0.5) * 0.6, z = track.z[i] + track.lz[i] * d + (R() - 0.5) * 0.6;
+          const sit = R() < 0.42;
+          const yaw = Math.atan2(-b.side * track.lx[i], -b.side * track.lz[i]) + (R() - 0.5) * 0.9;
+          list.push([x, groundAt(x, z) - (sit ? 0.42 : 0.02), z, yaw, 0.92 + R() * 0.16]);
+        }
+        if (k % Math.round(14 / ds) === 0 && R() < 0.55) {   // a few parasols on the top of the bank
+          const d = b.side * (wall[i] + tOff(b.side, i) + 22 + R() * 5);
+          const x = track.x[i] + track.lx[i] * d, z = track.z[i] + track.lz[i] * d, y = groundAt(x, z);
+          const um = new THREE.Mesh(parasol, new THREE.MeshStandardMaterial({ color: parasolCols[Math.floor(R() * parasolCols.length)], roughness: 0.8, side: THREE.DoubleSide }));
+          um.position.set(x, y, z); um.castShadow = quality.level === 'high'; props.add(um);
+          const pl = new THREE.Mesh(pPole, galv); pl.position.set(x, y, z); props.add(pl);
+        }
+      }
+      if (list.length) {
+        const im = new THREE.InstancedMesh(geoP, pMat, list.length);
+        list.forEach((p, k) => {
+          q4.setFromAxisAngle(up, p[3]); m4.compose(p3.set(p[0], p[1], p[2]), q4, sc3.setScalar(p[4])); im.setMatrixAt(k, m4);
+          im.setColorAt(k, col.setHex(shirts[Math.floor(R() * shirts.length)]).multiplyScalar(0.8 + R() * 0.25));
+        });
+        im.castShadow = quality.level === 'high'; im.receiveShadow = true; im.computeBoundingSphere(); props.add(im);
+      }
+      // keep trees off the bank
+      for (let k = -n0 - Math.round(30 / ds); k <= n0 + Math.round(30 / ds); k += Math.round(12 / ds)) {
+        const i = (b.i + k + N) % N, d = b.side * (wall[i] + tOff(b.side, i) + 22);
+        propKeepOut.push({ x: track.x[i] + track.lx[i] * d, z: track.z[i] + track.lz[i] * d, r: 21 });
+      }
+      // a TV camera tower just before the bank, looking across the bend
+      {
+        const i = (b.i - n0 - Math.round(16 / ds) + N) % N, d = b.side * (wall[i] + tOff(b.side, i) + 6);
+        const x = track.x[i] + track.lx[i] * d, z = track.z[i] + track.lz[i] * d;
+        const face = Math.atan2(track.x[b.i] - x, track.z[b.i] - z);
+        const t = tvTower(); t.position.set(x, groundAt(x, z), z); t.rotation.y = face; props.add(t);
+        propKeepOut.push({ x, z, r: 6 });
+      }
+    }
+  }
   // Paddock fitting above can still move ground vertices. Bound only the final grid.
   if (groundMesh) cullStaticBands(groundMesh, groundGeo.parameters.widthSegments * 8);
   // distance boards before heavy braking zones
