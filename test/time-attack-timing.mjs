@@ -166,6 +166,12 @@ for (const search of ['', '?physics=mf']) {
   assert.ok(retry.best().time > time, 'the first valid lap replaces the unusable best');
   assert.equal(retry.best().sectors.length, 3);
   assert.ok(retry.ghost().length >= 16);
+  // The #67 recorder must keep both crossing samples even as the next lap starts.
+  const first = world.track.poseAt(SUGO.startS + 3);
+  for (const ghost of [retry.ghost(), retry.last().g]) {
+    assert.deepEqual(Array.from(ghost.subarray(0, 3)), [first.x, first.y, first.z].map(Math.fround));
+    assert.deepEqual(Array.from(ghost.subarray(-8, -5)), [world.car.pos.x, world.car.pos.y, world.car.pos.z].map(Math.fround));
+  }
   const reloaded = session({ timing: new Timing(world.track), car: world.car }, context);
   assert.equal(reloaded.best().time, retry.best().time);
   assert.deepEqual(reloaded.ghost(), retry.ghost());
