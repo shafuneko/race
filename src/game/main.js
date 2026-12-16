@@ -123,7 +123,7 @@ registerCleanup(() => {
 });
 renderer.domElement.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
-  onExit({ error: '描画が途切れました。設定を選び直して再試行してください。' });
+  onExit({ draft: currentDraft(), error: '描画が途切れました。設定を選び直して再試行してください。' });
 }, { signal });
 scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 8000);
