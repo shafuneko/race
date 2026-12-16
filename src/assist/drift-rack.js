@@ -41,6 +41,14 @@ export function stepRack(previous, speed, torque, damping, limit, dt) {
   return { angle, speed: angle === rawAngle ? nextSpeed : 0 };
 }
 
+// The virtual hand-off rack can lag a strong tyre-driven return and feed an
+// opposite yaw swing. Relieve resistance only when front reaction itself
+// already unwinds the steering, smoothly restoring it near centre.
+export function releasedRackDamping(angle, roadTorque) {
+  const reverseLoad = -Math.sign(angle) * roadTorque;
+  return FREE_DAMPING - 65 * smoothstep(.025, .12, Math.abs(angle)) * smoothstep(5, 45, reverseLoad);
+}
+
 function relativeAngle(input, capture) {
   const f = clamp(input, -1, 1);
   return f * capture.lock;
@@ -66,7 +74,8 @@ export function reactionRackStep(state, car, raw, filtered, previous, sens, dt) 
     target = clamp(c.angle + relativeAngle(filtered, c) - relativeAngle(c.input, c), -limit, limit);
     appliedTorque = clamp(HAND_STIFFNESS * (target - previous), -380, 380);
   }
-  const result = stepRack(previous, state.speed, appliedTorque, released ? FREE_DAMPING : HELD_DAMPING, limit, dt);
+  const damping = released ? releasedRackDamping(previous, roadTorque) : HELD_DAMPING;
+  const result = stepRack(previous, state.speed, appliedTorque, damping, limit, dt);
   state.speed = result.speed;
   state.lastFiltered = filtered;
   return { ...result, released, target, roadTorque, appliedTorque, anchor: state.capture?.angle };

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { Controls } from '../src/game/input.js';
 import { r5RackMode, resolveLaunchContext } from '../src/game/launch-data.js';
-import { patchAligningMoment, rackAligningMoment, reactionRackStep, RACK_RATE_LIMIT, stepRack } from '../src/assist/drift-rack.js';
+import { patchAligningMoment, rackAligningMoment, reactionRackStep, releasedRackDamping, RACK_RATE_LIMIT, stepRack } from '../src/assist/drift-rack.js';
 import { buildSpec } from '../src/sim/carspec.js';
 import { World, DT } from '../src/sim/world.js';
 import { setTractionMode } from '../src/sim/control/traction-mode.js';
@@ -50,7 +50,8 @@ for (let k = 0; k < 900; k++) {
 }
 assert.ok(Math.abs(prev - heldTarget) < .002);
 const beforeReleaseVelocity = st.speed, actual = command(st, car, 0, .43, prev);
-const expected = stepRack(prev, beforeReleaseVelocity, rackAligningMoment(car), 100, .6, DT);
+const road = rackAligningMoment(car);
+const expected = stepRack(prev, beforeReleaseVelocity, road, releasedRackDamping(prev, road), .6, DT);
 assert.equal(actual.angle, expected.angle, 'releases at exactly the held rack angle');
 assert.equal(actual.speed, expected.speed, 'entering release retains the prior rate');
 assert.ok(actual.released && st.capture === null);
@@ -122,7 +123,8 @@ function live({ id = 'TOY_86', mu = .58, side = 1, device = 'gamepad', mode = 'd
       } else {
         assert.equal(d.rackReleased, true);
         if (i === 900) {
-          const x = stepRack(prevAngle, rateBeforeRelease, rackAligningMoment(c), 100, c.spec.maxSteer, DT);
+          const road = rackAligningMoment(c);
+          const x = stepRack(prevAngle, rateBeforeRelease, road, releasedRackDamping(prevAngle, road), c.spec.maxSteer, DT);
           assert.equal(x.angle, angle);
           assert.equal(x.speed, d.rackRate);
         }
