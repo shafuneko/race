@@ -572,6 +572,11 @@ export function createUI(ctx) {
   }
   scoped(window, 'keydown', (e) => {
     if (!isOpen() || e.defaultPrevented) return;
+    // A held action key must not undo the just-opened pause or activate a newly focused button.
+    if (e.repeat && (e.code === 'Escape' || e.code === 'Backspace' || e.code === 'Enter')) {
+      e.preventDefault();
+      return;
+    }
     if (e.code === 'Enter' && document.activeElement?.dataset.gyro === 'connect') return;
     if (e.code === 'Enter' && document.activeElement?.tagName === 'BUTTON') { e.preventDefault(); document.activeElement.click(); return; }
     const map = { ArrowDown: 'down', ArrowUp: 'up', ArrowLeft: 'left', ArrowRight: 'right' };
