@@ -5,6 +5,7 @@ import { suzukaWoodland, suzukaRidge, suzukaRidgeFacet } from './suzuka-woodland
 import { packSugoAggregate, sugoCoverGLSL } from './sugo-ground.js';
 // World rendering: sky, lights, terrain, track surface meshes, barriers, props, trees.
 import * as THREE from 'three';
+import { photoTex } from './look.js';
 import { gridOf, sinkUnderBand, fitPaddock } from './ground.js';
 import { pitApron, pitFacade } from './sugo-pit.js';
 import { Sky } from 'three/examples/jsm/objects/Sky.js';
@@ -40,7 +41,61 @@ function withWorldPos(sh) {
 }
 // natural ground: vertex colour = surface type; detail = grass-blade texture sampled at two world scales;
 // macro = dry/lush patches and brightness drift; steep slopes turn to earth. Optional mown stripes.
+// photo ground: grass, needle litter and rock photographs in world space, two scales each, blended by
+// the DEM surface hint (vertex colour), slope and large noise. Colour comes from the photographs.
+function photoGroundMaterial() {
+  const T = photoTex, mat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 1, normalMap: T.grass.normal, normalScale: new THREE.Vector2(0.7, 0.7) });
+  mat.onBeforeCompile = (sh) => {
+    withWorldPos(sh);
+    Object.assign(sh.uniforms, { pgGrass: { value: T.grass.map }, pgLitter: { value: T.litter.map }, pgRock: { value: T.rock.map }, pgLitterN: { value: T.litter.normal }, pgRockN: { value: T.rock.normal } });
+    sh.fragmentShader = 'uniform sampler2D pgGrass, pgLitter, pgRock, pgLitterN, pgRockN;\nvarying float vPgLitter; varying float vPgRock;\n' + sh.fragmentShader
+      .replace('#include <map_fragment>', `
+      float vPgL = 0.0, vPgR = 0.0;
+      {
+        vec2 wp = vWPos.xz; float camD = length(vWPos - cameraPosition);
+        mat2 Rm = mat2(0.8, -0.6, 0.6, 0.8);
+        float n0 = rrFbm(wp / 170.0 + 3.0), n1 = rrFbm(wp / 37.0), n2 = rrFbm(wp / 9.0 + 7.0);
+        vec3 gA = texture2D(pgGrass, wp / 3.3).rgb, gB = texture2D(pgGrass, Rm * wp / 10.7 + 0.31).rgb;
+        vec3 lA = texture2D(pgLitter, wp / 2.9).rgb, lB = texture2D(pgLitter, Rm * wp / 8.3 + 0.17).rgb;
+        vec3 rA = texture2D(pgRock, wp / 4.6).rgb, rB = texture2D(pgRock, Rm * wp / 13.0 + 0.5).rgb;
+        // summer: the photographed meadow is late-season, push it toward fresh green
+        vec3 grass = mix(gA, gB, 0.42) * vec3(0.34, 0.6, 0.38);
+        vec3 litter = mix(lA, lB, 0.4); litter = mix(vec3(dot(litter, vec3(0.3, 0.59, 0.11))), litter, 0.42) * vec3(0.5, 0.56, 0.42);
+        vec3 rock = mix(rA, rB, 0.4) * vec3(1.25, 1.2, 1.9);
+        float isGrass = step(vColor.r * 1.2, vColor.g);
+        vPgL = smoothstep(0.34, 0.56, n1 * 0.65 + n0 * 0.35);
+        vPgR = clamp(max(smoothstep(0.82, 0.62, vWNrm.y), (1.0 - isGrass) * 0.9), 0.0, 1.0);
+        vec3 alb = mix(grass, litter, vPgL);
+        alb = mix(alb, rock, vPgR);
+        alb *= (0.84 + 0.32 * n2) * (0.9 + 0.2 * n0);
+        // from a distance the mountainside reads as closed canopy, not the floor under it
+        float canopy = smoothstep(140.0, 520.0, camD) * (1.0 - vPgR * 0.7);
+        vec3 crowns = vec3(0.035, 0.06, 0.03) * (0.7 + 0.6 * rrFbm(wp / 23.0)) * (0.85 + 0.3 * n0);
+        alb = mix(alb, crowns, canopy * 0.85);
+        diffuseColor.rgb = alb;
+      }`)
+      .replace('#include <color_fragment>', '')
+      .replace('#include <normal_fragment_maps>', `
+        {
+          vec2 wpn = vWPos.xz;
+          vec3 nG = texture2D(normalMap, wpn / 3.3).xyz, nL = texture2D(pgLitterN, wpn / 2.9).xyz, nR = texture2D(pgRockN, wpn / 4.6).xyz;
+          vec3 mapN = mix(mix(nG, nL, vPgL), nR, vPgR) * 2.0 - 1.0;
+          mapN.xy *= normalScale * (1.0 - smoothstep(30.0, 120.0, length(vWPos - cameraPosition)));
+          normal = normalize(tbnW * mapN);
+        }`);
+    // the tangent frame for world-space UVs on (mostly) horizontal ground: x east, y north
+    sh.fragmentShader = sh.fragmentShader.replace('#include <normal_fragment_begin>', `#include <normal_fragment_begin>
+      vec3 tWorldX = vec3(1.0, 0.0, 0.0), tWorldZ = vec3(0.0, 0.0, 1.0);
+      vec3 nW = normalize(vWNrm);
+      vec3 tA = normalize(tWorldX - nW * dot(nW, tWorldX)), tB = normalize(cross(tA, nW));
+      mat3 tbnW = mat3((viewMatrix * vec4(tA, 0.0)).xyz, (viewMatrix * vec4(tB, 0.0)).xyz, normal);`)
+      .replace('uniform sampler2D pgGrass, pgLitter, pgRock, pgLitterN, pgRockN;\nvarying float vPgLitter; varying float vPgRock;\n', 'uniform sampler2D pgGrass, pgLitter, pgRock, pgLitterN, pgRockN;\n');
+  };
+  mat.customProgramCacheKey = () => 'photo-ground';
+  return mat;
+}
 function groundMaterial(detail, stripes, sugo = false) {
+  if (photoTex.ready && !sugo && !stripes) return photoGroundMaterial();
   const mat = new THREE.MeshStandardMaterial({ map: detail, vertexColors: true, roughness: 0.97 });
   mat.onBeforeCompile = (sh) => {
     withWorldPos(sh);
@@ -287,18 +342,24 @@ export function buildWorld(scene, track, quality, terrain) {
 
   // ---------- road ----------
   const rl = track.racingLine();
+  const PA = photoTex.ready ? photoTex.asphalt : null;
+  if (PA) for (const t of [PA.map, PA.normal, PA.rough]) t.repeat.set(0.62, 0.62);
   const roadMat = new THREE.MeshStandardMaterial({
-    map: tex.asphalt, roughness: 1, roughnessMap: tex.asphaltR, normalMap: tex.asphaltN, normalScale: new THREE.Vector2(0.12, 0.12),
+    map: PA ? PA.map : tex.asphalt, roughness: 1, roughnessMap: PA ? PA.rough : tex.asphaltR, normalMap: PA ? PA.normal : tex.asphaltN, normalScale: PA ? new THREE.Vector2(0.55, 0.55) : new THREE.Vector2(0.12, 0.12),
     metalness: 0, color: 0xffffff, vertexColors: true,
   });
   tex.asphaltN.repeat.set(1, 1);
   roadMat.onBeforeCompile = (sh) => {
     withWorldPos(sh);
     sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      ${PA ? `{ // a second, stretched and shifted read of the photo hides the 6 m repeat of its cracks
+        float sw = smoothstep(0.38, 0.62, rrFbm(vWPos.xz / 15.0));
+        vec3 alt = texture2D(map, vMapUv * vec2(1.0, 0.43) + vec2(0.5, 0.23)).rgb;
+        diffuseColor.rgb = mix(diffuseColor.rgb, alt * diffuse, sw); }` : ''}
       {
         vec2 wp = vWPos.xz;
         float m1 = rrFbm(wp / 26.0), m2 = rrFbm(wp / 5.5 + 3.0);
-        float d2 = texture2D(map, wp / 17.0 + 0.5).r / ${tex.asphalt.userData.meanLin.toFixed(4)};
+        float d2 = texture2D(map, wp / 17.0 + 0.5).r / ${(PA ? photoTex.asphaltMeanR : tex.asphalt.userData.meanLin).toFixed(4)};
         diffuseColor.rgb *= (0.86 + 0.26 * m1) * (0.94 + 0.12 * m2) * mix(1.0, d2, 0.35);
         diffuseColor.rgb *= mix(vec3(1.0), vec3(1.03, 1.0, 0.95), smoothstep(0.55, 0.8, m1)); // sun-bleached patches
       }`).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
@@ -317,7 +378,7 @@ export function buildWorld(scene, track, quality, terrain) {
         #endif
       `);
   };
-  roadMat.customProgramCacheKey = () => 'asphalt-dry-grazing';
+  roadMat.customProgramCacheKey = () => PA ? 'asphalt-photo' : 'asphalt-dry-grazing';
   const road = new THREE.Mesh(ribbon(full, 26, (i, f) => -track.hw[i] + 2 * track.hw[i] * f, {
     u: (i, d) => d / 4, v: (i, v) => v / 4,
     color: (i, d) => {
@@ -1049,11 +1110,32 @@ export function buildWorld(scene, track, quality, terrain) {
       }
       geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
       geo.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2));
-      geo.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(P.length).fill(0).map((_, k) => (k % 3 === 1 ? 1 : 0)), 3));
+      if (photoTex.ready) {
+        // photographed impostors carry their own baked normals: give each card its true facing
+        const Nn = []; for (let k = 0; k < 2; k++) { const ang = k * Math.PI / 2; for (let v = 0; v < 4; v++) Nn.push(-Math.sin(ang), 0, Math.cos(ang)); }
+        geo.setAttribute('normal', new THREE.Float32BufferAttribute(Nn, 3));
+      } else geo.setAttribute('normal', new THREE.Float32BufferAttribute(new Array(P.length).fill(0).map((_, k) => (k % 3 === 1 ? 1 : 0)), 3));
       geo.setIndex(I);
       return geo;
     };
-    const mat = new THREE.MeshStandardMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1, alphaToCoverage: quality.level === 'high' });
+    const PT = photoTex.ready ? photoTex.trees : null;
+    const mat = PT ? new THREE.MeshStandardMaterial({ map: PT.map, normalMap: PT.normal, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 0.92, alphaToCoverage: quality.level === 'high' })
+      : new THREE.MeshStandardMaterial({ map: atlas, alphaTest: 0.5, side: THREE.DoubleSide, roughness: 1, alphaToCoverage: quality.level === 'high' });
+    if (PT) {
+      // conifer needles in the photo are a sunlit olive; shade them toward a Japanese cedar green.
+      // Foliage passes light: a soft transmission term when the sun is behind the crown.
+      mat.onBeforeCompile = (sh) => {
+        sh.fragmentShader = sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+          diffuseColor.rgb *= vMapUv.x < 0.5 ? vec3(0.36, 0.5, 0.38) : vec3(0.66, 0.8, 0.56);`)
+        .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n normal = normalize(mix(normal, vec3(0.0, 0.0, 1.0) * faceDirection, 0.0));')
+        .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+          #if NUM_DIR_LIGHTS > 0
+          { vec3 L = directionalLights[0].direction; float back = max(dot(-geometryViewDir, L), 0.0);
+            reflectedLight.directDiffuse += directionalLights[0].color * diffuseColor.rgb * (0.10 + 0.35 * pow(back, 4.0)); }
+          #endif`);
+      };
+      mat.customProgramCacheKey = () => 'photo-trees';
+    }
     if (sugoGround || suzukaFull) {
       // These texture cards represent up-lit crowns even on their back faces.
       mat.onBeforeCompile = (sh) => {
@@ -1143,7 +1225,7 @@ export function buildWorld(scene, track, quality, terrain) {
         for (const it of items[t]) { const key = Math.floor(it[0] / 250) + ',' + Math.floor(it[2] / 250); if (!chunks.has(key)) chunks.set(key, []); chunks.get(key).push(it); }
         for (const list of chunks.values()) {
           const im = new THREE.InstancedMesh(geo, mat, list.length);
-          list.forEach((it, k) => { pv.set(it[0], it[1], it[2]); q.setFromAxisAngle(up, it[4]); const width = it[3] * (it[5] ?? 0.5); sv.set(width, it[3], width); m4.compose(pv, q, sv); im.setMatrixAt(k, m4); });
+          list.forEach((it, k) => { pv.set(it[0], it[1], it[2]); q.setFromAxisAngle(up, it[4]); const width = it[3] * (it[5] ?? (PT ? (t >= 2 ? 0.95 : 0.6) : 0.5)); sv.set(width, it[3], width); m4.compose(pv, q, sv); im.setMatrixAt(k, m4); });
           im.computeBoundingSphere(); im.castShadow = quality.level !== 'low'; im.receiveShadow = quality.level === 'high';
           scene.add(im);
         }
@@ -1194,7 +1276,7 @@ export function buildWorld(scene, track, quality, terrain) {
       }
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setIndex(I);
-      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide }));
+      const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: photoTex.ready, side: THREE.DoubleSide }));
       m.frustumCulled = false; m.renderOrder = -1; scene.add(m);
     };
     if (suzukaFull) {
@@ -1287,8 +1369,8 @@ export function buildWorld(scene, track, quality, terrain) {
       // forest: a dense band along the road (the trees that rush past) plus the slopes beyond
       if (addTrees) {
         const items = [[], [], [], []], RT = rand(7), vis = []; for (let i = 0; i < N; i++) if (!hid[i]) vis.push(i);
-        const nBand = quality.level === 'high' ? 7000 : quality.level === 'mid' ? 4200 : 1800, nFar = quality.level === 'high' ? 5000 : quality.level === 'mid' ? 2800 : 1200;
-        const put = (x, z, y) => { const type = RT() < 0.55 ? (RT() < 0.5 ? 0 : 1) : (RT() < 0.5 ? 2 : 3); items[type].push([x, y - 0.3, z, (type < 2 ? 19 : 12) * (0.7 + RT() * 0.6), RT() * 6.28]); };
+        const dens = photoTex.ready ? 2 : 1, nBand = (quality.level === 'high' ? 7000 : quality.level === 'mid' ? 4200 : 1800) * dens, nFar = (quality.level === 'high' ? 5000 : quality.level === 'mid' ? 2800 : 1200) * dens;
+        const put = (x, z, y) => { const type = RT() < (photoTex.ready ? 0.72 : 0.55) ? (RT() < 0.5 ? 0 : 1) : (RT() < 0.5 ? 2 : 3); items[type].push([x, y - 0.3, z, (type < 2 ? 19 : 12) * (0.7 + RT() * 0.6), RT() * 6.28]); };
         const clear = (x, z) => { const ox = Math.round((x - D.x0) / D.dx), oz = Math.round((z - D.z0) / D.dx); if (ox < 0 || oz < 0 || ox >= NX || oz >= NZ) return false; const o = oz * NX + ox, i = nearI[o]; if (i < 0) return true; const wall = Math.max(track.wallL[i], track.wallR[i]); return nearD[o] > wall + 4.5; };
         for (let n = 0, t = 0; n < nBand && t < nBand * 6; t++) {
           const i = vis[Math.floor(RT() * vis.length)], side = RT() < 0.5 ? 1 : -1, wall = side > 0 ? track.wallL[i] : track.wallR[i];
