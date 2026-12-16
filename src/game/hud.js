@@ -24,6 +24,15 @@ export function tcIndicator(car) {
   return { label, active: cut > 0.05 || brake };
 }
 
+// Front-wheel self-alignment also acts in ordinary corners. Only highlight
+// the drift assist when it is active in a substantial forward sideslip.
+const DRIFT_CHIP_SLIP = Math.tan(Math.PI / 30); // 6 degrees
+export function driftIndicator(car, settings, controls) {
+  const on = !!settings.driftAssist;
+  const {x, z} = car.vLocal;
+  return { on, active: on && !!controls?.driftActive && z > 5 && Math.abs(x) > z * DRIFT_CHIP_SLIP };
+}
+
 export function tempColor(T, opt = 92) {
   // cold blue -> optimum green -> hot red (relative to the tyre's optimum)
   const d = T - opt;
@@ -175,7 +184,8 @@ export class HUD {
     let x = 280 - totalW / 2;
     x = chip(x, 'ABS', car.abs, absOn);
     x = chip(x, tc.label, car.tc, tcOn);
-    x = chip(x, 'DRIFT', !!settings.driftAssist, !!controls?.driftActive);
+    const drift = driftIndicator(car, settings, controls);
+    x = chip(x, 'DRIFT', drift.on, drift.active);
     const lvl = settings.steerAssist === false ? 'off' : settings.assistLevel;
     chip(x, 'STEER ' + ({ strong: 'S', std: 'M', light: 'L', off: '–' })[lvl], lvl !== 'off', false);
   }
