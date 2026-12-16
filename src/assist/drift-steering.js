@@ -5,13 +5,14 @@ const RAD = Math.PI / 180;
 // +X left, +Z forward, +Y yaw. The front-axle velocity is the reference.
 // A bounded, state-dependent under-counter bias retains some front lateral force
 // during a powered slide. It is not a fixed drift-angle target or a chassis force.
-export function driftSteering(car, steer, sens, profile) {
+export function driftSteering(car, steer, sens, profile, reactionAngle) {
   const u = car.vLocal.z, v = car.vLocal.x;
   const beta = u > 1 ? atan2(v, u) : 0;
   const r = car._angVelLocalY();
   const a = car.spec.wheelbase * (1 - car.spec.frontWeight);
-  const align = u > 1 ? atan2(v + a * r, u) : 0;
+  const nominal = u > 1 ? atan2(v + a * r, u) : 0;
   const weight = smoothstep(3, 14, u) * smoothstep(3 * RAD, 12 * RAD, abs(beta));
+  const align = weight > 0 && reactionAngle ? reactionAngle(car, nominal) : nominal;
   let rearLoad = 0, rearFy = 0, driveLoad = 0;
   for (const w of car.wheels) {
     if (w.front || !w.contact) continue;

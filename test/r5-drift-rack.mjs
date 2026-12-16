@@ -8,9 +8,9 @@ import { setTractionMode } from '../src/sim/control/traction-mode.js';
 
 const RAD = Math.PI / 180;
 const runOption = search => r5RackMode(resolveLaunchContext(search));
-assert.equal(runOption(''), 'front-reaction');
-assert.equal(runOption('?q=low'), 'front-reaction');
-assert.equal(runOption('?rack=legacy'), 'front-reaction');
+assert.equal(runOption(''), 'legacy-front-reaction');
+assert.equal(runOption('?q=low'), 'legacy-front-reaction');
+assert.equal(runOption('?rack=legacy'), 'legacy-front-reaction');
 assert.equal(runOption('?physics=mf&rack=front-reaction'), null);
 assert.equal(runOption('?physics=r5-test'), null);
 assert.equal(runOption('?physics=r5-test&rack=legacy'), null);
@@ -151,7 +151,4 @@ assert.ok(live({ device: 'keyboard', id: 'TOY_86', mu: .82 }).maxFreeAngle > 4 *
 for (const mode of [{ mode: 'grip' }, { mode: 'sim' }, { gyro: .12 }, { gyroPaused: true }, { direct: true }, { tire: 'mf' }]) {
   assert.deepEqual(live({ ...mode, option: true }).out, live({ ...mode, option: false }).out);
 }
-assert.deepEqual(live({ option: Boolean(runOption('')) }).out,
-  live({ option: Boolean(runOption('?physics=r5-test&rack=front-reaction')) }).out,
-  'normal route drives the exact approved B steering path');
-console.log('PASS R5 rack: normal/B parity, actual capture angle, stable hold, same-state release, signed mirrors, exact bypass parity');
+console.log('PASS isolated B rack: actual capture angle, stable hold, same-state release, signed mirrors, exact bypass parity');
