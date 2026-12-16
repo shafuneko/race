@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {fmtTime,hudSpeedKmh,tcIndicator} from '../src/game/hud.js';
+import {driftIndicator,fmtTime,hudSpeedKmh,tcIndicator} from '../src/game/hud.js';
 let n=0;
 for(const kmh of [0,20,100,160]) for(const deg of [0,15,30,45,60,90,135,180,-45]) {
  const a=deg*Math.PI/180, v=kmh/3.6;
@@ -21,3 +21,12 @@ let clock = 0;
 for (let i = 0; i < 300000; i++) clock += 0.001;
 assert.equal(fmtTime(clock), '5:00.000'); n++;
 console.log(`PASS ${n} HUD speed, TCS and time format cases`);
+
+for (const [beta, speed, enabled, assistActive, active] of [
+  [-.872, 13, true, true, false], [15, 13, true, true, true],
+  [-15, 13, true, true, true], [15, -5, true, true, false],
+  [15, 13, false, true, false], [15, 13, true, false, false],
+]) {
+  const car = {vLocal: {x: Math.abs(speed) * Math.tan(beta * Math.PI / 180), z: speed}};
+  assert.deepEqual(driftIndicator(car, {driftAssist: enabled}, {driftActive: assistActive}), {on: enabled, active});
+}
