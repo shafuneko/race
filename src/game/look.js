@@ -127,19 +127,37 @@ function skyDome(tex, horizonColor, P, sunDir) {
 
 // CC0 photo surfaces (Poly Haven), shared with scene.js once loaded
 export const photoTex = { ready: false };
-async function loadPhotoTextures(url, renderer) {
+async function loadPhotoTextures(url, renderer, signal) {
   const L = new THREE.TextureLoader(), aniso = Math.min(8, renderer.capabilities.getMaxAnisotropy());
   const get = async (name, srgb) => { const t = await L.loadAsync(url('tex/' + name + '.jpg')); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = aniso; t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; return t; };
   const set = async (n) => ({ map: await get(n + '_diff', true), normal: await get(n + '_nor_gl', false), rough: await get(n + '_rough', false) });
   const [grass, litter, rock, asphalt, track, gravel] = await Promise.all(['leafy_grass', 'forest_leaves_04', 'rocky_terrain_02', 'asphalt_02', 'asphalt_track', 'gravel_floor_02'].map(set));
   const tl = async (n, srgb) => { const t = await L.loadAsync(url('tex/' + n + '.webp')); t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace; t.anisotropy = 4; return t; };
   const [treeA, treeN, underA, underN] = await Promise.all([tl('trees_albedo', true), tl('trees_normal', false), tl('under_albedo', true), tl('under_normal', false)]);
-  Object.assign(photoTex, { grass, litter, rock, asphalt, asphaltMeanR: 0.1118, track, trackMeanR: 0.0135, gravel, trees: { map: treeA, normal: treeN }, under: { map: underA, normal: underN }, ready: true });
+  if (!signal?.aborted) Object.assign(photoTex, { grass, litter, rock, asphalt, asphaltMeanR: 0.1118, track, trackMeanR: 0.0135, gravel, trees: { map: treeA, normal: treeN }, under: { map: underA, normal: underN }, ready: true });
 }
 
-export async function buildPhotoDay(scene, renderer, quality, { weather = 'clear', baseY = 0, url = (p) => p } = {}) {
+// TextureLoader and HDRLoader may finish after the context has been lost.
+function awaitPhotoAssets(pending, signal) {
+  if (!signal) return pending;
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    const finish = (settle, value) => {
+      signal.removeEventListener('abort', abort);
+      settle(value);
+    };
+    pending.then(value => finish(resolve, value), error => finish(reject, error));
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+  });
+}
+
+export async function buildPhotoDay(scene, renderer, quality, { weather = 'clear', baseY = 0, url = (p) => p, signal } = {}) {
+  signal?.throwIfAborted();
   const P = WEATHER[weather] || WEATHER.clear;
-  const [hdr] = await Promise.all([new HDRLoader().setDataType(THREE.FloatType).loadAsync(url(P.hdr)), photoTex.ready ? null : loadPhotoTextures(url, renderer)]);
+  const assets = Promise.all([new HDRLoader().setDataType(THREE.FloatType).loadAsync(url(P.hdr)), photoTex.ready ? null : loadPhotoTextures(url, renderer, signal)]);
+  const [hdr] = await awaitPhotoAssets(assets, signal);
+  signal?.throwIfAborted();
   const A = analyse(hdr);
   groundHemisphere(A, hdr.image.width, hdr.image.height, P.sun);
   // a sky with no visible sun disc (overcast) keeps a high, soft sun for the shading direction
