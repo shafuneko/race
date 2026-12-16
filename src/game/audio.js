@@ -270,11 +270,17 @@ export class CarAudio {
     const ctx = this.ctx = this.pendingContext || new AC();
     this.pendingContext = null;
     const master = this.master = ctx.createGain();
-    master.gain.value = this.volume;
+    master.gain.value = this.muted ? 0 : this.volume;
     const comp = ctx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 4;
     master.connect(comp);
-    this.outputSafety = connectFinalOutput(ctx, comp);
+    // The room and barrier returns can outlive the input mute. Gate all
+    // returns after output safety without changing the ordinary gain staging.
+    const outputMute = this.outputMute = ctx.createGain();
+    this._outputSilent = master.gain.value === 0;
+    outputMute.gain.value = this._outputSilent ? 0 : 1;
+    this.outputSafety = connectFinalOutput(ctx, comp, outputMute);
+    outputMute.connect(ctx.destination);
     this._startSim(ctx);
     // short trackside ambience: a small reverb send gives the engine a space (walls, grandstands) to bounce off
     {
@@ -392,7 +398,19 @@ export class CarAudio {
     this.shaper.curve = c; this._drive = k;
   }
 
-  setVolume(v) { this.volume = v; if (this.master) this.master.gain.value = this.muted ? 0 : v; }
+  setVolume(v) {
+    this.volume = v;
+    const level = this.muted ? 0 : v;
+    if (this.master) this.master.gain.value = level;
+    const silent = level === 0;
+    if (!this.ctx || !this.outputMute || silent === this._outputSilent) return;
+    this._outputSilent = silent;
+    const gain = this.outputMute.gain, t = this.ctx.currentTime, from = gain.value;
+    gain.cancelScheduledValues(t);
+    gain.setValueAtTime(from, t);
+    // A short de-click; no active reverb can bleed through afterwards.
+    gain.linearRampToValueAtTime(silent ? 0 : 1, t + 0.008);
+  }
   toggleMute() { this.muted = !this.muted; this.setVolume(this.volume); }
 
   // opponents: a few light voices (two detuned saw/square oscillators at the firing frequency through a
