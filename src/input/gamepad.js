@@ -33,10 +33,16 @@ export function readGamepads(state, S, B) {
       // binding capture: next button press or axis swing on any pad
       if (this.capture && this.capture.kind !== 'key') {
         const c = this.capture; c.base ||= {};
-        if (!c.base[p.index]) c.base[p.index] = { axes: [...p.axes] };
+        if (!c.base[p.index]) c.base[p.index] = { axes: p.axes.map((v,i) => p.mapping === 'standard' && i < 4 && abs(v) > .15 ? null : v) };
         const base = c.base[p.index].axes;
         for (let i = 0; i < p.buttons.length; i++) if (p.buttons[i].pressed && !(this._padPrev[p.index] || [])[i]) { c.done({ kind: 'pad', b: { t: 'b', i } }); break; }
         if (this.capture) for (let i = 0; i < p.axes.length; i++) {
+          // A standard stick must return to center before it can be captured.
+          // Releasing a stick held when capture began is not a new binding.
+          if (base[i] === null) {
+            if (abs(p.axes[i]) <= .15) base[i] = p.axes[i];
+            continue;
+          }
           const d = p.axes[i] - base[i];
           if (abs(d) > 0.6) { c.done({ kind: 'pad', b: { t: 'a', i, rest: base[i], full: p.axes[i] > base[i] ? 1 : -1, inv: d > 0 } }); break; }
         }
