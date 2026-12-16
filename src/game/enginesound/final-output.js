@@ -16,16 +16,16 @@ function peakCurve() {
 }
 // Native-only factory: create and validate both nodes before touching the
 // route, so unsupported construction leaves the old direct path available.
-export function connectFinalOutput(ctx, source) {
+export function connectFinalOutput(ctx, source, destination = ctx.destination) {
   let scale, limiter;
   try { scale = ctx.createGain(); limiter = ctx.createWaveShaper();
     scale.gain.value = 0.5;
     limiter.curve = peakCurve();
     limiter.oversample = 'none';
   } catch {
-    source.connect(ctx.destination);
+    source.connect(destination);
     return { node: source, status: 'direct' };
   }
-  source.connect(scale).connect(limiter).connect(ctx.destination);
+  source.connect(scale).connect(limiter).connect(destination);
   return { node: limiter, status: 'native-ceiling' };
 }
