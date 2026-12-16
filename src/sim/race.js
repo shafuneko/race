@@ -56,7 +56,10 @@ export class Race {
       const r = this.rel(this.sOf(e, world));
       if (e.prevRel != null && this.sprint && e.cross >= 1) {
         const fr = this.rel(this.sprint.finishS);
-        if (e.finish == null && e.prevRel < fr && r >= fr && r - e.prevRel < 80) {
+        if (e.prevRel < 80 && r > this.L - 80) {
+          // Back over the start line: the wrapped coordinate is behind the grid, not near the finish.
+          e.cross = 0;
+        } else if (e.prevRel < fr && r >= fr && r - e.prevRel < 80) {
           e.finish = raceT; e.lapTimes.push(raceT); e.best = raceT; e.cross = 2;
           world.events.push({ type: 'finish', who: e, player: !!e.player, pos: this.entrants.filter((q) => q.finish != null).length });
         }
