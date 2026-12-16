@@ -229,7 +229,7 @@ export function createUI(ctx) {
   function renderCars() {
     $('cars').innerHTML = CAR_ORDER.map((k) => {
       const c = CARS[k], on = (settings.car || 'KAZE_GT') === k;
-      const b = store.bests[k === 'KAZE_GT' ? ctx.codeOf(settings.engine, settings.drive, settings.motor, k) : k];
+      const b = store.bests[ctx.codeOf(settings.engine, settings.drive, settings.motor, k)];
       return `<button class="carb${on ? ' on' : ''}" data-c="${k}" aria-pressed="${on}"><b>${esc(c.short)}</b><span class="n">${b ? fmtTime(b.time) : '記録なし'}</span></button>`;
     }).join('');
     const C = CARS[settings.car || 'KAZE_GT'];
@@ -304,11 +304,11 @@ export function createUI(ctx) {
   });
   scoped($('setupTabs'), 'click', (ev) => { const b = ev.target.closest('.tab'); if (!b) return; setupGroup = b.dataset.g; for (const t of $('setupTabs').children) t.classList.toggle('on', t === b); renderSetupRows(); });
   $('btnSetupApply').onclick = () => {
-    store.setups[ctx.curCode()] = setupDraft; ctx.saveStore();
+    store.setups[ctx.setupCode()] = setupDraft; ctx.saveStore();
     ctx.applyLayout();
     ctx.startDriving(true);
   };
-  $('btnSetupDef').onclick = () => { delete store.setups[ctx.curCode()]; ctx.saveStore(); ctx.applyLayout(); renderGarage(); };
+  $('btnSetupDef').onclick = () => { delete store.setups[ctx.setupCode()]; ctx.saveStore(); ctx.applyLayout(); renderGarage(); };
 
   // ---------- settings ----------
   let setTab = 'ctl';
