@@ -22,11 +22,11 @@ export function createUI(ctx) {
   let current = 'title';
 
   function show(name, push = true) {
-    // Do not treat the press which opened the menu as a new menu action.
-    if (!isOpen()) syncMenuPad();
     if (push && current && current !== name) stack.push(current);
     current = name;
     for (const [k, el] of Object.entries(screens)) el.classList.toggle('show', k === name);
+    // Do not treat the press which opened the menu as a new menu action.
+    if (!isOpen()) syncMenuPad();
     menu.classList.add('show');
     document.body.classList.toggle('on-title', name === 'title');
     document.body.classList.remove('driving');
