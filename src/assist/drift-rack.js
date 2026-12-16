@@ -30,11 +30,19 @@ export function rackAligningMoment(car) {
   return clamp(torque, -300, 300) * smoothstep(2, 7, car.vLocal.z);
 }
 
-export function stepRack(previous, speed, torque, damping, limit, dt) {
+// Blend back to the existing centred driver command. The grip position
+// servo owns this transition; free-rack stiction must not leave a residual
+// angle when the driver is no longer commanding a turn.
+export function stepRackToGrip(previous, speed, target, limit, dt) {
+  const effort = clamp(HAND_STIFFNESS * (target - previous), -380, 380);
+  return stepRack(previous, speed, effort, HELD_DAMPING, limit, dt, 0);
+}
+
+export function stepRack(previous, speed, torque, damping, limit, dt, friction = DRY_FRICTION) {
   // Implicit viscous damping and a bounded Coulomb impulse. This can stop
   // the rack without flipping its rate. Neither grip nor release resets it.
   const p = INERTIA * speed + dt * torque;
-  const afterFriction = Math.sign(p) * Math.max(0, Math.abs(p) - dt * DRY_FRICTION);
+  const afterFriction = Math.sign(p) * Math.max(0, Math.abs(p) - dt * friction);
   const nextSpeed = clamp(afterFriction / (INERTIA + dt * damping), -RACK_RATE_LIMIT, RACK_RATE_LIMIT);
   const rawAngle = previous + dt * nextSpeed;
   const angle = clamp(rawAngle, -limit, limit);

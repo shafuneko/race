@@ -3,7 +3,8 @@ import { gripSteering } from './grip-steering.js';
 import { driftSteering } from './drift-steering.js';
 import { driftEarlyReturnDamping, driftReturnDamping } from './drift-return.js';
 import { directSteering } from './direct-steering.js';
-import { reactionRackStep } from './drift-rack.js';
+import { reactionRackStep, stepRackToGrip } from './drift-rack.js';
+import { updateRackEngagement } from './drift-rack-engagement.js';
 import { limitSteering } from './steering-limits.js';
 import { steeringState } from './steering-state.js';
 
@@ -29,9 +30,14 @@ export function applySteering(car, dt, gyro) {
   const P = ASSIST[S.assistLevel] || ASSIST.std;
   const previous = steeringState(this, car), mode = Number.isFinite(gyro) ? 'gyro' : steeringMode(S, car);
   inp.steerIntent = mode === 'gyro' ? clamp(gyro, -1, 1) : f.steer;
-  const useReactionRack = mode === 'drift' && car.previewTire === 'r5' && S.driftRack === 'front-reaction'
+  const rackAvailable = mode === 'drift' && car.previewTire === 'r5' && S.driftRack === 'front-reaction'
     && (this.device === 'keyboard' || (this.device === 'gamepad' && this.controllerGyro?.status() === 'off'));
-  let rack = null;
+  const gate = rackAvailable && this.gateDriftRack
+    ? (this._reactionRackGate ||= { active: false, quiet: 0, speed: 0, previousInput: 0, handoff: false }) : null;
+  if (gate) updateRackEngagement(gate, car, dt);
+  else this._reactionRackGate = null;
+  const useReactionRack = rackAvailable && (!gate || gate.active);
+  let rack = null, gripHandoff = null;
   if (!useReactionRack) this._reactionRack = null;
   let base = 0, trim = 0, weight = 0, align = 0, beta = 0, bias = 0, betaRate = 0, returnDamp = 0, target;
   if (mode === 'gyro') {
@@ -44,9 +50,18 @@ export function applySteering(car, dt, gyro) {
     target = directSteering(car, f.steer, sens);
     trim = target;
   } else if (useReactionRack) {
-    const state = this._reactionRack ||= { speed: 0, capture: null, lastFiltered: 0 };
+    const state = this._reactionRack ||= { speed: gate?.speed ?? 0, capture: null, lastFiltered: gate?.previousInput ?? 0 };
     rack = reactionRackStep(state, car, this.raw.steer, f.steer, previous, sens, dt);
     target = rack.angle;
+  } else if (gate) {
+    const ordinaryGrip = gripSteering(car, f.steer, sens, P);
+    target = trim = ordinaryGrip;
+    if (gate.handoff) {
+      gripHandoff = stepRackToGrip(previous, gate.speed, ordinaryGrip, max, dt);
+      target = gripHandoff.angle;
+      const directRate = dt > 0 ? (limitSteering(ordinaryGrip, target, max, dt) - target) / dt : 0;
+      if (Math.abs(ordinaryGrip - target) < .001 && Math.abs(directRate - gripHandoff.speed) < .02) gate.handoff = false;
+    }
   } else if (mode === 'drift') {
     ({ base, trim, weight, align, beta, bias, betaRate, target } = driftSteering(car, f.steer, sens, P));
     returnDamp = driftReturnDamping(car, this.raw, f.steer, beta, betaRate);
@@ -61,6 +76,10 @@ export function applySteering(car, dt, gyro) {
   // driving modes use the final rack limiter, including transitions between them.
   const cmd = mode === 'off' || mode === 'wheel' || mode === 'gyro' ? clamp(target, -max, max) : limitSteering(target, previous, max, dt);
   this._steerCmd = cmd;
+  if (gate) {
+    gate.speed = rack?.speed ?? gripHandoff?.speed ?? (dt > 0 ? (cmd - previous) / dt : gate.speed);
+    gate.previousInput = f.steer;
+  }
   inp.steer = cmd / max;
   // Preserve exact normalized direct-input compatibility (avoid rad round trip).
   if (mode === 'off') inp.steer = clamp(f.steer * sens, -1, 1);
@@ -71,5 +90,7 @@ export function applySteering(car, dt, gyro) {
   const d = this.steeringDebug ||= {};
   Object.assign(d, { mode, base, trim, weight, align, beta, bias, betaRate, returnDamp, rackReleased: rack?.released, rackTorque: rack?.roadTorque,
     rackHandTorque: rack && !rack.released ? rack.appliedTorque : 0, rackGripAngle: rack?.anchor,
-    rackGripTarget: rack && !rack.released ? rack.target : undefined, rackRate: rack?.speed, target, cmd, limited: clamp(target, -max, max) !== target });
+    rackGripTarget: rack && !rack.released ? rack.target : undefined, rackRate: rack?.speed ?? gripHandoff?.speed,
+    rackPhase: gate ? rack ? 'slide' : gripHandoff ? 'handoff' : 'grip' : undefined,
+    target, cmd, limited: clamp(target, -max, max) !== target });
 }
