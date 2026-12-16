@@ -365,6 +365,8 @@ export function createUI(ctx) {
       cancel();
       if (res && kind === 'key' && res.kind === 'key') B.key[act] = [res.code];
       if (res && kind === 'pad' && res.kind === 'pad') {
+        // The press used for binding is not a second press to navigate the menu.
+        syncMenuPad();
         const b = res.b;
         if (act === 'steerL' || act === 'steerR') { if (b.t === 'a') B.pad.steer = { t: 'a', i: b.i, inv: act === 'steerL' ? b.inv : !b.inv }; }
         else if (['throttle', 'brake', 'clutch', 'handbrake'].includes(act)) B.pad[act] = b.t === 'a' ? { t: 'a', i: b.i, rest: b.rest, full: b.full } : b;
