@@ -647,7 +647,13 @@ export function createUI(ctx) {
       knob.style.transform = `translateX(${c}px)`; T.steer = -c / h;
     };
     const center = () => { sid = null; T.steer = 0; knob.style.transform = ''; knob.classList.remove('drag'); update(); };
-    scoped(zone, 'touchstart', (e) => { const t = e.changedTouches[0]; sid = t.identifier; x0 = t.clientX; knob.classList.add('drag'); setK(0); update(); e.preventDefault(); }, { passive: false });
+    scoped(zone, 'touchstart', (e) => {
+      e.preventDefault();
+      // An extra finger must not take over or recenter the active steering drag.
+      if (sid !== null || !e.changedTouches.length) return;
+      const t = e.changedTouches[0];
+      sid = t.identifier; x0 = t.clientX; knob.classList.add('drag'); setK(0); update();
+    }, { passive: false });
     scoped(zone, 'touchmove', (e) => { for (const t of e.changedTouches) if (t.identifier === sid) setK(t.clientX - x0); e.preventDefault(); }, { passive: false });
     const end = (e) => { for (const t of e.changedTouches) if (t.identifier === sid) center(); };
     scoped(zone, 'touchend', end); scoped(zone, 'touchcancel', end);
