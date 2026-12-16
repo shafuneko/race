@@ -42,6 +42,19 @@ function analyse(tex) {
   }
   return { sunDir, sunPeak: best, horizon, env };
 }
+// The photographed lower hemisphere ("puresky" images continue the sky below the horizon) is ~40% as bright
+// as the sky; real ground returns ~10%. Replace it with the radiance of ground lit by this sky and sun
+// (albedo ~0.12), so walls, trunks, guardrails and car sides are not lit from below by a second sky.
+function groundHemisphere(A, w, h, sun, albedo = 0.12) {
+  const env = A.env; let up = [0, 0, 0], n = 0;
+  for (let y = 0; y < h / 2; y++) { const wt = Math.sin((y + 0.5) / h * Math.PI); for (let x = 0; x < w; x += 4) { const i = (y * w + x) * 4; up[0] += env[i] * wt; up[1] += env[i + 1] * wt; up[2] += env[i + 2] * wt; n += wt; } }
+  const sunE = sun * Math.max(0, A.sunDir.y) / Math.PI, tint = [0.9, 1.0, 0.82];
+  const g = up.map((v, c) => albedo * (v / n + sunE) * tint[c]);
+  for (let y = Math.floor(h / 2 - h / 180 * 2); y < h; y++) {
+    const el = (0.5 - (y + 0.5) / h) * 180, k = Math.min(1, Math.max(0, (2 - el) / 4)), t = k * k * (3 - 2 * k);
+    for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; for (let c = 0; c < 3; c++) env[i + c] += (g[c] - env[i + c]) * t; }
+  }
+}
 
 // Height fog with sun in-scatter, compiled into every lit material once.
 // Density (fogDensity) and colour (fogColor) stay live uniforms; falloff, base height
@@ -128,6 +141,7 @@ export async function buildPhotoDay(scene, renderer, quality, { weather = 'clear
   const P = WEATHER[weather] || WEATHER.clear;
   const [hdr] = await Promise.all([new HDRLoader().setDataType(THREE.FloatType).loadAsync(url(P.hdr)), photoTex.ready ? null : loadPhotoTextures(url, renderer)]);
   const A = analyse(hdr);
+  groundHemisphere(A, hdr.image.width, hdr.image.height, P.sun);
   // a sky with no visible sun disc (overcast) keeps a high, soft sun for the shading direction
   const sunDir = A.sunPeak > 200 ? A.sunDir : A.sunDir.clone().setY(Math.max(A.sunDir.y, 0.6)).normalize();
   // background keeps the full photo (halved to save memory); lighting uses the clamped copy

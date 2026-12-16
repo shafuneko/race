@@ -39,6 +39,55 @@ function withWorldPos(sh) {
     .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\n vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz; vWNrm = normalize(mat3(modelMatrix) * objectNormal);');
   sh.fragmentShader = sh.fragmentShader.replace('void main() {', 'varying vec3 vWPos; varying vec3 vWNrm;\n' + GLSL_NOISE + '\nvoid main() {');
 }
+// ---------- photographic road furniture (only with the photo look) ----------
+// Road paint: thermoplastic over the photographed asphalt. The aggregate shows through,
+// the paint is worn in patches and where tyres run, and it is greyer than new.
+function photoPaintMaterial(hex) {
+  const mat = new THREE.MeshStandardMaterial({ color: hex, roughness: 0.62, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  mat.onBeforeCompile = (sh) => {
+    withWorldPos(sh);
+    sh.uniforms.pgAsph = { value: photoTex.asphalt.map };
+    sh.fragmentShader = 'uniform sampler2D pgAsph;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      {
+        vec2 wp = vWPos.xz;
+        vec3 asph = texture2D(pgAsph, wp / 6.45).rgb;
+        float grain = dot(asph, vec3(0.33)) / ${photoTex.asphaltMeanR.toFixed(4)};
+        float wear = rrFbm(wp * 1.7) * 0.55 + rrFbm(wp / 6.0 + 4.0) * 0.45;
+        float cover = smoothstep(0.24, 0.5, wear) * (0.78 + 0.22 * rrNoise(wp * 22.0));
+        vec3 paint = diffuseColor.rgb * (0.72 + 0.28 * clamp(grain, 0.4, 1.6)) * (0.9 + 0.1 * rrFbm(wp / 3.0));
+        diffuseColor.rgb = mix(asph, paint, cover);
+      }`).replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor = mix(0.82, roughnessFactor, 0.7);');
+  };
+  mat.customProgramCacheKey = () => 'photo-paint';
+  return mat;
+}
+// Painted steel (guardrail beam, posts): factory white with road grime splashed from below,
+// rain streaks, and pin-point rust where the paint is chipped.
+function photoSteelMaterial(hex, { galvanised = false, rail = false } = {}) {
+  const mat = new THREE.MeshStandardMaterial({ color: hex, roughness: galvanised ? 0.42 : 0.4, metalness: galvanised ? 0.85 : 0.0 });
+  mat.onBeforeCompile = (sh) => {
+    withWorldPos(sh);
+    // rail: uv.y runs 0..1 up the W-beam profile; posts: height from the instance base
+    sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying float vProf;\nvoid main() {\n vProf = ' + (rail ? 'uv.y' : 'position.y') + ';');
+    sh.fragmentShader = 'varying float vProf;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
+      {
+        vec3 wp = vWPos;
+        float along = wp.x * 0.7 + wp.z * 0.7;
+        float hgt = clamp(vProf, 0.0, 1.0);
+        ${rail ? `// the troughs of the W-beam see less sky and hold the dirt
+        float ridge = pow(sin(hgt * 6.2832), 2.0);
+        diffuseColor.rgb *= mix(0.62, 1.0, ridge) * mix(0.8, 1.0, smoothstep(0.0, 0.25, hgt));` : ''}
+        float n = rrFbm(vec2(along * 0.6, wp.y * 2.0)), streak = rrNoise(vec2(along * 9.0, 0.5)) * rrFbm(vec2(along * 1.3, wp.y * 0.6 + 2.0));
+        float grime = ${galvanised ? '0.15' : '0.32'} * (1.0 - smoothstep(0.0, 0.55, hgt)) * (0.5 + n) + 0.18 * streak;
+        diffuseColor.rgb *= (1.0 - grime) * mix(vec3(1.0), vec3(0.93, 0.92, 0.88), n);
+        float rust = step(0.992, rrHash(floor(vec2(along, wp.y) * 40.0))) * ${galvanised ? '0.0' : '1.0'};
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.16, 0.07, 0.03), rust * 0.85);
+      }`).replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
+        roughnessFactor = clamp(roughnessFactor + 0.25 * rrFbm(vec2(vWPos.x + vWPos.z, vWPos.y) * 3.0) - 0.1, 0.2, 0.9);`);
+  };
+  mat.customProgramCacheKey = () => galvanised ? 'photo-galv' : 'photo-steel';
+  return mat;
+}
 // natural ground: vertex colour = surface type; detail = grass-blade texture sampled at two world scales;
 // macro = dry/lush patches and brightness drift; steep slopes turn to earth. Optional mown stripes.
 // photo ground: grass, needle litter and rock photographs in world space, two scales each, blended by
@@ -394,7 +443,7 @@ export function buildWorld(scene, track, quality, terrain) {
   road.receiveShadow = true;
   scene.add(cullStaticBands(road, 26 * 64));
   // rubbered racing groove (subtle darker band), edge lines
-  const lineMat = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  const lineMat = photoTex.ready ? photoPaintMaterial(0xd8d8d0) : new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   for (const side of [1, -1]) {
     const m = new THREE.Mesh(ribbon(full, 1, (i, f) => side * (track.hw[i] - 0.17 + 0.15 * f), { lift: 0.003, flip: side < 0 }), lineMat);
     m.receiveShadow = true; scene.add(m);
@@ -465,7 +514,21 @@ export function buildWorld(scene, track, quality, terrain) {
 
   // ---------- runoff (grass / gravel / paved) ----------
   const runColor = (t) => t === SURF.GRAVEL ? [0.74, 0.67, 0.53] : t === SURF.PAVED ? [0.33, 0.34, 0.36] : [0.29, 0.44, 0.17];
-  const runMat = groundMaterial(tex.grassDet, true, sugoGround);
+  const allPaved = () => { for (const r of [track.runL, track.runR]) for (let i = 0; i < N; i++) if (r[i] !== SURF.PAVED) return false; return true; };
+  let runMat;
+  if (photoTex.ready && allPaved()) {
+    // paved shoulder: the same photographed asphalt, dustier and without the rubbered line
+    runMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, normalMap: photoTex.asphalt.normal, normalScale: new THREE.Vector2(0.5, 0.5) });
+    runMat.onBeforeCompile = (sh) => {
+      withWorldPos(sh);
+      sh.uniforms.pgAsph = { value: photoTex.asphalt.map };
+      sh.fragmentShader = 'uniform sampler2D pgAsph;\n' + sh.fragmentShader.replace('#include <map_fragment>', `
+        { vec2 wp = vWPos.xz; vec3 a = texture2D(pgAsph, wp / 6.45).rgb, b = texture2D(pgAsph, wp / 15.0 + 0.4).rgb;
+          float dust = rrFbm(wp / 4.0);
+          diffuseColor.rgb = mix(a, b, 0.35) * mix(vec3(1.0), vec3(1.18, 1.12, 1.0), dust * 0.6) / 0.33; }`);
+    };
+    runMat.customProgramCacheKey = () => 'photo-shoulder';
+  } else runMat = groundMaterial(tex.grassDet, true, sugoGround);
   for (const side of [1, -1]) {
     const curb = side > 0 ? track.curbL : track.curbR, wall = side > 0 ? track.wallL : track.wallR, run = side > 0 ? track.runL : track.runR;
     const g = ribbon(full, 8, (i, f) => side * (track.hw[i] + curb[i] + (wall[i] + 1.5 - track.hw[i] - curb[i]) * f), {
@@ -496,24 +559,29 @@ export function buildWorld(scene, track, quality, terrain) {
       const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, '#d9dcd8'); gr.addColorStop(0.3, '#f4f5f2'); gr.addColorStop(0.5, '#9fa39f'); gr.addColorStop(0.7, '#eef0ec'); gr.addColorStop(1, '#a7aba6');
       g.fillStyle = gr; g.fillRect(0, 0, w, h); g.fillStyle = 'rgba(120,90,60,0.12)'; g.fillRect(0, h - 10, w, 10);
     });
-    const railMat = new THREE.MeshStandardMaterial({ map: railTex, roughness: 0.38, metalness: 0.55, side: THREE.DoubleSide });
+    const PH = photoTex.ready;
+    const railMat = PH ? photoSteelMaterial(0xbdbdb5, { rail: true }) : new THREE.MeshStandardMaterial({ map: railTex, roughness: 0.38, metalness: 0.55, side: THREE.DoubleSide });
+    if (PH) railMat.side = THREE.DoubleSide;
     for (const side of [1, -1]) {
       const wall = side > 0 ? track.wallL : track.wallR;
-      const g = ribbon(full, 2, (i, f) => side * (wall[i] + 0.06 * Math.sin(f * Math.PI)), { yAt: (i, d, f) => H(i, side * wall[i]) + 0.48 + f * 0.32, u: (i, d, f) => 0, v: (i, v) => v / 4, flip: side < 0 });
-      const uvA = g.getAttribute('uv'); for (let k = 0; k < uvA.count; k++) uvA.setXY(k, uvA.getY(k), (k % 3) / 2);
+      // W-beam: two rounded ridges toward the road, 0.31 m tall, ~8 cm deep
+      const wb = (f) => 0.085 - 0.075 * Math.pow(Math.sin(f * Math.PI * 2), 2);
+      const g = PH ? ribbon(full, 16, (i, f) => side * (wall[i] + wb(f)), { yAt: (i, d, f) => H(i, side * wall[i]) + 0.48 + f * 0.31, u: (i, d, f) => 0, v: (i, v) => v / 4, flip: side < 0 })
+        : ribbon(full, 2, (i, f) => side * (wall[i] + 0.06 * Math.sin(f * Math.PI)), { yAt: (i, d, f) => H(i, side * wall[i]) + 0.48 + f * 0.32, u: (i, d, f) => 0, v: (i, v) => v / 4, flip: side < 0 });
+      const uvA = g.getAttribute('uv'), cols = PH ? 16 : 2; for (let k = 0; k < uvA.count; k++) uvA.setXY(k, uvA.getY(k), (k % (cols + 1)) / cols);
       const m = new THREE.Mesh(g, railMat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
     }
-    const postGeo = new THREE.BoxGeometry(0.12, 1, 0.12); postGeo.translate(0, 0.5, 0);
+    const postGeo = PH ? new THREE.CylinderGeometry(0.07, 0.07, 1, 14) : new THREE.BoxGeometry(0.12, 1, 0.12); postGeo.translate(0, 0.5, 0);
     const P = [];
     for (const [a, b] of full) for (let i = a; i < b; i += Math.max(1, Math.round(4 / ds))) for (const side of [1, -1]) {
       const wall = side > 0 ? track.wallL[i] : track.wallR[i], d = side * (wall + 0.16);
       P.push([track.x[i] + track.lx[i] * d, H(i, side * wall) - 0.3, track.z[i] + track.lz[i] * d]);
     }
-    const posts = new THREE.InstancedMesh(postGeo, new THREE.MeshStandardMaterial({ color: 0xe8e8e4, roughness: 0.6 }), P.length);
+    const posts = new THREE.InstancedMesh(postGeo, PH ? photoSteelMaterial(0xb8b8b0) : new THREE.MeshStandardMaterial({ color: 0xe8e8e4, roughness: 0.6 }), P.length);
     const m4 = new THREE.Matrix4(); P.forEach((p, k) => { m4.makeScale(1, 1.08, 1).setPosition(p[0], p[1], p[2]); posts.setMatrixAt(k, m4); });
     posts.castShadow = quality.level === 'high'; posts.receiveShadow = true; posts.computeBoundingSphere(); scene.add(posts);
     // centre line (solid yellow: no overtaking on a mountain road)
-    const yel = new THREE.MeshStandardMaterial({ color: 0xe8b21c, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    const yel = photoTex.ready ? photoPaintMaterial(0xd49a12) : new THREE.MeshStandardMaterial({ color: 0xe8b21c, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
     for (const o of [-0.12, 0.12]) { const m = new THREE.Mesh(ribbon(full, 1, (i, f) => o - 0.06 + 0.12 * f, { lift: 0.003 }), yel); m.receiveShadow = true; scene.add(m); }
   }
   for (const side of (touge ? [] : [1, -1])) {
@@ -866,20 +934,34 @@ export function buildWorld(scene, track, quality, terrain) {
     const s0 = track.layout.startS;
     const i = Math.round(s0 / ds);
     const hw = track.hw[i];
-    const mat = new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.5, metalness: 0.6 });
+    const PH = photoTex.ready;
+    const mat = PH ? photoSteelMaterial(0xb4b8ba, { galvanised: true }) : new THREE.MeshStandardMaterial({ color: 0x2a2d33, roughness: 0.5, metalness: 0.6 });
     const pl = poseFrame(s0, hw + 4), pr2 = poseFrame(s0, -hw - 4);
     for (const p of [pl, pr2]) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.6, 8, 0.6), mat);
+      // a sign gantry stands on two galvanised round columns with a concrete footing
+      const m = new THREE.Mesh(PH ? new THREE.CylinderGeometry(0.2, 0.24, 8, 20) : new THREE.BoxGeometry(0.6, 8, 0.6), mat);
       m.position.set(p.x, p.y + 4, p.z); m.castShadow = true; props.add(m);
+      if (PH) { const f = new THREE.Mesh(new THREE.CylinderGeometry(0.5, 0.55, 0.5, 20), new THREE.MeshStandardMaterial({ color: 0x9c9a94, roughness: 0.92 })); f.position.set(p.x, p.y + 0.1, p.z); f.receiveShadow = true; props.add(f); }
     }
     const span = Math.hypot(pl.x - pr2.x, pl.z - pr2.z);
     const sign = canvasTex(1024, 128, (g, w, h) => {
+      if (PH) {
+        // road-sign style: green reflective sheeting, white border and lettering, a little weathering
+        g.fillStyle = '#0f5a3c'; g.fillRect(0, 0, w, h);
+        const R = rand(31); for (let k = 0; k < 900; k++) { g.fillStyle = `rgba(${R() < 0.5 ? '0,0,0' : '255,255,255'},${0.02 + R() * 0.04})`; g.fillRect(R() * w, R() * h, 1 + R() * 3, 1 + R() * 3); }
+        g.strokeStyle = '#f2f2ee'; g.lineWidth = 6; g.strokeRect(10, 10, w - 20, h - 20);
+        g.fillStyle = '#f2f2ee'; g.font = 'bold 64px "Noto Sans JP", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
+        g.fillText(track.layout.name || 'KIRISHIMA RING', w / 2, h / 2 + 3);
+        const gr = g.createLinearGradient(0, 0, 0, h); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(40,30,20,0.18)'); g.fillStyle = gr; g.fillRect(0, 0, w, h);
+        return;
+      }
       g.fillStyle = '#0d1117'; g.fillRect(0, 0, w, h);
       g.fillStyle = '#fff'; g.font = 'bold 72px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle';
       g.fillText(track.layout.name || 'KIRISHIMA RING', w / 2, h / 2 + 4);
       g.fillStyle = '#e11'; g.fillRect(0, 0, w, 8); g.fillRect(0, h - 8, w, 8);
     }, false);
-    const beam = new THREE.Mesh(new THREE.BoxGeometry(span, 1.6, 0.8), [mat, mat, mat, mat, new THREE.MeshStandardMaterial({ map: sign, emissive: 0x222222, emissiveMap: sign }), new THREE.MeshStandardMaterial({ map: sign })]);
+    const face = PH ? new THREE.MeshStandardMaterial({ map: sign, roughness: 0.48, metalness: 0 }) : null;
+    const beam = new THREE.Mesh(new THREE.BoxGeometry(span, 1.6, 0.8), PH ? [mat, mat, mat, mat, face, face] : [mat, mat, mat, mat, new THREE.MeshStandardMaterial({ map: sign, emissive: 0x222222, emissiveMap: sign }), new THREE.MeshStandardMaterial({ map: sign })]);
     beam.position.set((pl.x + pr2.x) / 2, (pl.y + pr2.y) / 2 + 7.5, (pl.z + pr2.z) / 2);
     beam.rotation.y = Math.atan2(pl.x - pr2.x, pl.z - pr2.z) - Math.PI / 2;
     beam.castShadow = true;

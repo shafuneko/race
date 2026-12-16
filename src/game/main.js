@@ -251,7 +251,9 @@ camera.layers.enable(1);   // opponents
 // dynamic reflection probe around the car: paint and glass mirror the real surroundings (sky, trees, fencing, track)
 let probe = null;
 disposers.push(() => probe?.rt.dispose());
-if (quality.level !== 'low') {
+// The photo look lights everything, car included, from the same HDR sky: a separate probe of the
+// scene made the car read darker than the road beside it.
+if (quality.level !== 'low' && !photo) {
   const rt = new THREE.WebGLCubeRenderTarget(quality.level === 'high' ? 256 : 128, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter });
   const cc = new THREE.CubeCamera(0.4, 900, rt);
   probe = { rt, cc, n: 0 };
