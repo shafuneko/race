@@ -650,6 +650,9 @@ function startReplay(kind) {
   const cut = checkReplayCuts(src.cut, curCode(), src.g, src.x, GHOST_HZ);
   const load = checkReplayLoad(src.load, curCode(), src.g, src.x);
   const shaft = checkReplayShaft(src.shaft, curCode(), src.g, src.x);
+  // A replay owns its listener. The live car's barrier and tunnel
+  // snapshot are unrelated to the recorded pose, and are not on the tape.
+  audio.env = null;
   audio.resetCoastSource();
   replay = { ...src, boost, load, shaft, cutPlayback: cut ? {events:cut.events,time:0,loop:0} : null, t: 0, mode: 0, cam: -1, spin: 0, prevP: null, resetAudio: true, firstCutFrame:!!cut, kind };
   ui.close(); paused = false;
