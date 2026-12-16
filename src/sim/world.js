@@ -93,7 +93,10 @@ export class World {
     this.opps.push(o);
     return o;
   }
-  clearOpps() { this.opps.length = 0; }
+  clearOpps() {
+    this.opps.length = 0;
+    this.car.draft = 0; // the race wake cannot carry into solo Time Attack
+  }
   // put any car at (s, d) at rest, facing the track direction, settled on its springs
   place(car, s, d = 0, hint) {
     const p = this.track.poseAt(s, d);
