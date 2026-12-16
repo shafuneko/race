@@ -114,7 +114,7 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
   const input=e=>{
     if (e.device!==active?.device || doc?.hidden || !doc?.hasFocus?.()) return;
     const s=active.ns?switchSample(e,active.padded):parseInput(e,active.cal);
-    if(s){ const before=active.state.status();active.state.update(s,e.timeStamp);if(active.ns&&before!==active.state.status())change(); }
+    if(s){ const before=active.state.status();active.state.update(s,e.timeStamp);if(before!==active.state.status())change(); }
   };
   function disconnect(e) { if (e.device===active?.device) void close(); }
   async function close() {
