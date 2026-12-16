@@ -186,9 +186,17 @@ export class Sparks {
     const fl = this.flash * (0.6 + 0.4 * Math.random());
     this.light.intensity = fl * 45; this.glow.material.opacity = fl; this.glow.scale.setScalar(0.5 + fl * 0.9);
     const SH = 0.045;   // streak = 45 ms of travel (camera shutter)
+    let changed = false;
     for (let i = 0; i < this.max; i++) {
       const b = i * 3, v4 = i * 4;
-      if (this.life[i] <= 0) { if (this.aCol[v4 * 4 + 3] !== 0) for (let k = 0; k < 4; k++) { const c = (v4 + k) * 4; this.aCol[c] = this.aCol[c + 1] = this.aCol[c + 2] = this.aCol[c + 3] = 0; } continue; }
+      if (this.life[i] <= 0) {
+        if (this.aCol[v4 * 4 + 3] !== 0) {
+          for (let k = 0; k < 4; k++) { const c = (v4 + k) * 4; this.aCol[c] = this.aCol[c + 1] = this.aCol[c + 2] = this.aCol[c + 3] = 0; }
+          changed = true;
+        }
+        continue;
+      }
+      changed = true;
       this.life[i] -= dt;
       this.v[b + 1] -= 9.81 * dt; const dr = 1 - dt * 0.6; this.v[b] *= dr; this.v[b + 2] *= dr;
       this.p[b] += this.v[b] * dt; this.p[b + 1] += this.v[b + 1] * dt; this.p[b + 2] += this.v[b + 2] * dt;
@@ -207,6 +215,9 @@ export class Sparks {
         this.aCol[c] = r; this.aCol[c + 1] = gg; this.aCol[c + 2] = bb; this.aCol[c + 3] = this.w[i];
       }
     }
-    const A = this.geo.attributes; A.position.needsUpdate = true; A.aOth.needsUpdate = true; A.aCol.needsUpdate = true;
+    // Expired streaks still need one clearing upload; fully idle buffers do not.
+    if (changed) {
+      const A = this.geo.attributes; A.position.needsUpdate = true; A.aOth.needsUpdate = true; A.aCol.needsUpdate = true;
+    }
   }
 }
