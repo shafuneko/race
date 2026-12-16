@@ -103,7 +103,7 @@ export function steering(fixedNeutral, continuousRoll=false) {
   const rollDegrees=()=>angle/D;
   const sampleDegrees=(stick,time)=>sample(stick,time)===null?null:rollDegrees();
   const peekDegrees=time=>peek(time)===null?null:rollDegrees();
-  return {update,sample,peek,rollDegrees,sampleDegrees,peekDegrees,reset,suspend,status:()=>suspended?'recenter':neutral===undefined?'neutral':'ready'};
+  return {update,sample,peek,rollDegrees,sampleDegrees,peekDegrees,stickOverride:()=>override,reset,suspend,status:()=>suspended?'recenter':neutral===undefined?'neutral':'ready'};
 }
 export function createControllerGyro({nav=globalThis.navigator,win=globalThis.window,doc=globalThis.document,clock=globalThis.performance}={}) {
   const hid=nav?.hid, state=steering();
@@ -166,6 +166,7 @@ export function createControllerGyro({nav=globalThis.navigator,win=globalThis.wi
   },onChange:fn=>{change=fn;},recenter:()=>{active?.state.reset();change();}, capture:()=>{const ok=active?.state.capture?.()||false;if(ok)change();return ok;},
     ownsPad:pads=>!!active&&ownsPad(pads,active.ns?switchFilter:filter),
     isSwitch:()=>!!active?.ns,
+    stickOverride:()=>!!active?.state.stickOverride(),
     preview:(pads,gain,spec)=>{
       if(!active?.device.opened||doc?.hidden||!doc?.hasFocus?.()||!ownsPad(pads,active.ns?switchFilter:filter))return null;
       return active.ns?gyroWheelCommand(active.state.peekDegrees(clock.now()),gain,spec):active.state.peek(clock.now());

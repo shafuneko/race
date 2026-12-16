@@ -382,6 +382,7 @@ export function createUI(ctx) {
   }
   gyro.onChange(rerenderGyro);
   function gyroReadyDescription(ownsPad) {
+    if (ownsPad && gyro.stickOverride()) return 'スティック操作でジャイロ操舵を一時停止中。走行画面でスティックを離し、コントローラーを中央に戻すと再開します。';
     return ownsPad ? '準備完了。走行時にスティックかアクセルを一度操作してから使えます。' : 'センサー調整済みですが、操作用パッドを確認できません。別のパッドを外して対象パッドを操作してください。確認できるまでは通常操作です。';
   }
   function gyroRow(wheel) {
