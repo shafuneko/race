@@ -7,7 +7,7 @@ export class Race {
   constructor(world, { laps = 3, entrants, gridSlot = 'back', seed = 1 }) {
     this.laps = laps; this.t = 0; this.state = 'grid'; this.goT = 0; this.raceT = 0;
     let a = seed >>> 0 || 1; this.rnd = () => { a = (a * 16807) % 2147483647; return a / 2147483647; };
-    this.entrants = entrants.map((e) => ({ ...e, cross: 0, prevRel: null, progress: 0, finish: null, lapStart: 0, lapTimes: [], best: null }));
+    this.entrants = entrants.map((e) => ({ ...e, cross: 0, recordedCross: 0, prevRel: null, progress: 0, finish: null, lapStart: 0, lapTimes: [], best: null }));
     const L = world.track.length, startS = world.track.layout.startS;
     this.L = L; this.startS = startS;
     this.sprint = world.track.sprint; if (this.sprint) this.laps = 1;
@@ -73,13 +73,17 @@ export class Race {
       } else if (e.prevRel != null) {
         if (e.prevRel > this.L - 80 && r < 80) {           // crossed the line forwards
           e.cross++;
-          const lineT = crossingTime(prevRaceT, raceT, this.L - e.prevRel, r);
-          if (e.cross >= 2) { const lt = lineT - e.lapStart; e.lapTimes.push(lt); if (e.best == null || lt < e.best) e.best = lt; }
-          e.lapStart = lineT;
-          if (e.cross > this.laps && e.finish == null) {
-            e.finish = lineT;
-            (finishes ||= []).push(e);
-          } else if (e.player && e.cross >= 2) world.events.push({ type: 'raceLap', lap: e.cross });
+          // Re-crossing a line after reversing restores progress, not a completed lap.
+          if (e.cross > e.recordedCross) {
+            e.recordedCross = e.cross;
+            const lineT = crossingTime(prevRaceT, raceT, this.L - e.prevRel, r);
+            if (e.cross >= 2) { const lt = lineT - e.lapStart; e.lapTimes.push(lt); if (e.best == null || lt < e.best) e.best = lt; }
+            e.lapStart = lineT;
+            if (e.cross > this.laps && e.finish == null) {
+              e.finish = lineT;
+              (finishes ||= []).push(e);
+            } else if (e.player && e.cross >= 2) world.events.push({ type: 'raceLap', lap: e.cross });
+          }
         } else if (e.prevRel < 80 && r > this.L - 80) e.cross--; // backwards over the line
       }
       e.prevRel = r;
