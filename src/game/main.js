@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { World, DT } from '../sim/world.js';
+import { sprintReturnDue } from './sprint-return.js';
 import { Controls } from './input.js';
 import { playRumble, rumbleEffect, rumbleLevel } from '../input/rumble.js';
 import { setTractionMode } from '../sim/control/traction-mode.js';
@@ -483,7 +484,6 @@ function raceResult() {
   const me = ord.findIndex((e) => e.player);
   return { rows, playerPos: R.entrants.find((e) => e.player).finish != null ? me + 1 : 0, course: LAY.jp, laps: R.laps, level: raceMode.level };
 }
-let sprintBackT = 0;
 function resetRun() { skids.clear(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = null; recNext = 0; hud.resetSectors(); camState.init = false; }
 function restart() {
   if (raceMode) clearRace();
@@ -522,7 +522,6 @@ function onEvent(e) {
     resetRun(); hud.message('スタート地点へ戻りました', '', 2);
   } else if (e.type === 'lap') {
     const lap = e.lap;
-    if (e.sprint) sprintBackT = 5;
     lastReplay = { g: new Float32Array(rec), x: new Float32Array(recX), time: lap.time };
     if (car.spec.turbo) lastReplay.boost = recordedReplayBoost(recBoost, curCode(), lastReplay.g, lastReplay.x);
     lastReplay.cut = recordedReplayCuts(recCut, curCode(), lastReplay.g, lastReplay.x, GHOST_HZ);
@@ -819,7 +818,11 @@ function frame(now) {
   }
   if (headL) { headL.position.set(car.pos.x + car.fwd.x * 1.9 + car.up.x * 0.1, car.pos.y + 0.25, car.pos.z + car.fwd.z * 1.9); headL.target.position.set(car.pos.x + car.fwd.x * 30, car.pos.y - 1.2 + car.fwd.y * 30, car.pos.z + car.fwd.z * 30); }
   // sprint (pass): a few seconds after the finish, back to the start for the next run
-  if (sprintBackT > 0 && !paused && !replay && !raceMode) { sprintBackT -= dt; if (sprintBackT <= 0) { world.respawn(track.layout.spawnS); resetRun(); hud.message('スタート地点へ ― ラインを越えると計測開始', '', 2); } }
+  if (!paused && !replay && !raceMode && sprintReturnDue(world.timing, world.t)) {
+    world.respawn(track.layout.spawnS);
+    resetRun();
+    hud.message('スタート地点へ ― ラインを越えると計測開始', '', 2);
+  }
   if (!paused && !replay && !cityPending) {
     acc += dt;
     let n = Math.floor(acc / DT);
