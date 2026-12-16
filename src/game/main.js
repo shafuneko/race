@@ -782,6 +782,7 @@ function frame(now) {
   if (replay) {
     for (const a of controls.take()) {
       if (a === 'pause') { stopReplay(); break; }
+      if (a === 'mute') audio.toggleMute();
       if (a === 'camera') { replay.mode = (replay.mode + 1) % RCAM.length; replay.cam = -1; }
     }
   }
