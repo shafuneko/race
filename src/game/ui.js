@@ -466,7 +466,7 @@ export function createUI(ctx) {
       return;
     }
     $('setBody').innerHTML = rows[setTab].map(([t, s, c, gyroReady]) => `<div class="opt"><p>${t}${s ? `<small${gyroReady ? ' data-gyro-ready' : ''}>${s}</small>` : ''}</p>${c}</div>`).join('');
-    const vol = $('optVol'); if (vol) vol.oninput = () => { settings.volume = +vol.value; ctx.applySettings(); };
+    const vol = $('optVol'); if (vol) vol.oninput = () => { settings.volume = +vol.value; ctx.applySettings(['volume']); };
     for (const el of $('setBody').querySelectorAll('[data-rk]')) el.oninput = () => {
       const k = el.dataset.rk; settings[k] = +el.value;
       const o = $('setBody').querySelector(`[data-ro="${k}"]`); const st = +el.step;
@@ -499,7 +499,7 @@ export function createUI(ctx) {
     if (key === 'tilt' && v) { const ok = await ctx.controls.requestTilt(); if (!ok) return; }
     settings[key] = v;
     if (key === 'assistLevel') settings.steerAssist = v !== 'off';
-    ctx.applySettings();
+    ctx.applySettings([key]);
     if (key === 'line') ctx.buildLineMesh();
     if (key === 'post') ctx.setupPost();
     if (key === 'quality') {
