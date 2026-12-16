@@ -372,7 +372,9 @@ export function createUI(ctx) {
       }
       if (res) { ctx.applySettings(); renderBind(); }
     }
-    ctl.capture = { kind, done: finish };
+    const padType = act === 'steerL' || act === 'steerR' ? 'a'
+      : ['throttle', 'brake', 'clutch', 'handbrake'].includes(act) ? null : 'b';
+    ctl.capture = { kind, padType, done: finish };
     cancelCapture = cancel;
   }
   let gyroError = false;
