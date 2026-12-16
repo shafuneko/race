@@ -32,7 +32,8 @@ export function isR5TestLaunchContext(context) {
   return context === R5_CONTEXT || context === R5_RACK_A_CONTEXT || context === R5_RACK_B_CONTEXT;
 }
 export function r5RackMode(context) {
-  return context === R5_V1_CONTEXT || context === R5_RACK_B_CONTEXT ? 'front-reaction' : null;
+  if (context === R5_V1_CONTEXT) return 'legacy-front-reaction';
+  return context === R5_RACK_B_CONTEXT ? 'front-reaction' : null;
 }
 export function isR5v1LaunchContext(context) { return context === R5_V1_CONTEXT; }
 const qualityValues = ['low', 'mid', 'high'];
