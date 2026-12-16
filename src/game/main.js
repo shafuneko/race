@@ -429,7 +429,7 @@ function applyLayout() {
   car.setSpec(buildSpec(settings.engine, settings.drive, store.setups[setupCode()] || null, settings.motor, settings.car));
   // Garage can change the engine while paused; resolve before resuming.
   if (car.spec?.sound !== previousSound) prepareEngineAudio();
-  setAutomaticTransmission(car, settings.auto); car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
+  car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
   buildViews();
   loadBest();
   medalSet = CITY ? [] : medals(idealLap(track, car.spec).time);
