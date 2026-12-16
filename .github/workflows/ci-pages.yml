@@ -28,12 +28,15 @@ jobs:
             node "test/$test.mjs"
           done
           if [ -f test/r43-controls.mjs ]; then node test/r43-controls.mjs; fi
+          node test/r5-recover-input.mjs
           node test/r44-contact.mjs
           node test/time-attack-timing.mjs
           node test/replay-clock.mjs
+          node test/touge-stations.mjs
           node test/r44-numerics.mjs
           node test/r58-tcs-corner-brake.mjs
           node test/reflection-faces.mjs
+          node test/r5-draft-clear.mjs
           node test/r5-main-optin.mjs
           node test/r5-gyro.mjs
           node test/r49-controller-gyro.mjs

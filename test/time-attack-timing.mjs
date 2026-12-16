@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { Timing } from '../src/sim/timing.js';
 import { World } from '../src/sim/world.js';
-import { buildSpec, layoutCode } from '../src/sim/carspec.js';
+import { buildSpec } from '../src/sim/carspec.js';
+import { courseKeys } from '../src/game/course-keys.js';
 import { setOffTrack } from '../src/sim/track-core.js';
 import SUGO from '../src/data/courses/sugo.json' with { type: 'json' };
 import { resolveLaunchContext, stageR5LaunchStorage } from '../src/game/launch-data.js';
@@ -89,14 +90,14 @@ const body = fragment('const b64 =', 'const settings = Object.assign') +
   fragment('function onEvent(e)', '// ---------- replay:') + `
   const car = world.car;
   loadBest();
-  return { key: curCode(), step() { ${steps} }, best() { return world.timing.best; },
+  return { key: curCode(), setup: setupCode(), step() { ${steps} }, best() { return world.timing.best; },
     ghost() { return bestGhost; }, last() { return lastReplay; }, inspect() { return store; }, history: visibleHistory };
 `;
 const data = Object.create(null);
 const backing = { getItem: k => data[k] ?? null, setItem: (k, v) => { data[k] = v; } };
-function session(world, context) {
+function session(world, context, layout = SUGO) {
   const r5 = context.physics === 'r5', tx = r5 ? stageR5LaunchStorage(context, () => backing) : null;
-  const env = { ...replaySource, ...replayCut, ...replayShaft, layoutCode, world, settings: { course: 'sugo', engine: 'F', drive: 'RWD', motor: 'I6_NA', car: 'TOY_86' },
+  const env = { ...replaySource, ...replayCut, ...replayShaft, courseKeys, LAY: layout, world, settings: { course: 'sugo', engine: 'F', drive: 'RWD', motor: 'I6_NA', car: 'TOY_86' },
     raceMode: null, medalFor: () => null, hud: { resetSectors() {}, message() {}, sector() {}, lapCard() {} },
     r5, storeKey: context.store, sessionStorage: tx?.storage, persistence: tx?.persistence, localStorage: backing };
   const game = new Function(...Object.keys(env), body)(...Object.values(env));
@@ -179,8 +180,32 @@ for (const search of ['', '?physics=mf']) {
   assert.deepEqual(reloaded.inspect().bests['other:TOY_86'], other);
   assert.equal(reloaded.inspect().splits[key].length, 3);
   assert.deepEqual(reloaded.history().map(h => h.time), [retry.best().time]);
+
+  // A station revision changes the record key, not the tuning or stored old record.
+  const oldBlob = data[context.store];
+  const revised = session({ timing: new Timing(world.track), car: world.car }, context, { ...SUGO, timingRevision: 2 });
+  assert.equal(revised.key, 'sugo:v2:TOY_86');
+  assert.equal(revised.setup, reloaded.setup);
+  assert.equal(revised.best(), null);
+  assert.equal(revised.ghost(), null);
+  assert.deepEqual(revised.inspect().incompleteBests[key], short);
+  assert.equal(data[context.store], oldBlob);
 }
 const r5 = JSON.parse(data[resolveLaunchContext('').store]);
 const mf = JSON.parse(data[resolveLaunchContext('?physics=mf').store]);
 assert.notEqual(r5.incompleteBests['sugo:TOY_86'].time, mf.incompleteBests['sugo:TOY_86'].time);
-console.log('Time Attack: full circuit/sprint gates, reversals, track limits, R5/MF repro, and isolated save/reload OK');
+// Exercise the real replay action dispatch without a browser/audio device.
+const replayAction = new Function('replay', 'controls', 'audio', 'RCAM', 'stopReplay',
+  fragment('  if (replay) {\n    for (const a of controls.take()) {', '  for (const a of replay ? [] : controls.take())'));
+const controls = { actions: [], take() { return this.actions.splice(0); } };
+const audio = { muted: true, toggleMute() { this.muted = !this.muted; } };
+const replay = { mode: 0, cam: 1 };
+let stopped = false;
+controls.actions.push('mute', 'camera', 'mute', 'pause');
+const seen = [];
+audio.toggleMute = () => { audio.muted = !audio.muted; seen.push(audio.muted); };
+replayAction(replay, controls, audio, ['TV', 'CHASE'], () => { stopped = true; });
+assert.deepEqual(seen, [false, true]);
+assert.deepEqual(replay, { mode: 1, cam: -1 });
+assert.ok(stopped && audio.muted);
+console.log('Time Attack: full circuit/sprint gates, reversals, track limits, R5/MF repro, and isolated save/reload, course revisions and replay mute dispatch OK');

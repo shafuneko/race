@@ -72,11 +72,18 @@ export class World {
   recover() {
     const pr = this.track.project(this.car.pos.x, this.car.pos.z, this.carHint, this.proj);
     const d = Math.max(-this.track.hw[pr.i] + 2, Math.min(this.track.hw[pr.i] - 2, pr.d));
-    const keepTiming = this.timing;
     const p = this.track.poseAt(pr.s, d);
-    this.car.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw, true);
-    for (const w of this.car.wheels) w.hint.i = p.i;
-    for (let i = 0; i < 600; i++) this.car.step(DT);
+    const car = this.car;
+    car.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw, true);
+    for (const w of car.wheels) w.hint.i = p.i;
+    // Settle off-clock without advancing the driver's held pedals or AT reverse timer.
+    const keep = { ...car.input };
+    Object.assign(car.input, { steer: 0, throttle: 0, brake: 0.3, handbrake: 0, clutch: 0 });
+    try {
+      for (let i = 0; i < 600; i++) car.step(DT);
+    } finally {
+      Object.assign(car.input, keep);
+    }
     this.timing.invalid = true;
   }
   // ---- opponents ----
@@ -93,7 +100,10 @@ export class World {
     this.opps.push(o);
     return o;
   }
-  clearOpps() { this.opps.length = 0; }
+  clearOpps() {
+    this.opps.length = 0;
+    this.car.draft = 0; // the race wake cannot carry into solo Time Attack
+  }
   // put any car at (s, d) at rest, facing the track direction, settled on its springs
   place(car, s, d = 0, hint) {
     const p = this.track.poseAt(s, d);

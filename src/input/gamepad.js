@@ -15,7 +15,19 @@ export function readGamepads(state, S, B) {
     let { steer, thr, brk, hb, clutch, analog, look } = state;
     let viewStick = null, viewMagnitude = 0;
     const dz = S.padDeadzone ?? 0.06, lin = S.padLinearity ?? 1.15, pedalDz = 0.04;
-    for (const p of this.pads()) {
+    const connected = this.pads();
+    const ids = this._padIds ||= [];
+    const previous = this._padPrev;
+    for (const index of Object.keys(previous)) {
+      if (!connected.some(p => p.index === Number(index))) { delete ids[index]; delete previous[index]; }
+    }
+    let primary, active = null, candidate;
+    for (const p of connected) {
+      if (ids[p.index] !== p.id) {
+        delete previous[p.index];
+        if (this._drivePad?.index === p.index) this._drivePad = null;
+      }
+      ids[p.index] = p.id;
       // binding capture: next button press or axis swing on any pad
       if (this.capture && this.capture.kind !== 'key') {
         const c = this.capture; c.base ||= {};
@@ -44,15 +56,13 @@ export function readGamepads(state, S, B) {
       ax = clamp(ax / 0.94, -1, 1);
       const sx = abs(ax) < dz ? 0 : sign(ax) * (abs(ax) - dz) / (1 - dz);
       const pt = this._padVal(p, B.pad.throttle), pb = this._padVal(p, B.pad.brake);
-      if (abs(sx) > 0.03 || pt > 0.08 || pb > 0.08) this.device = 'gamepad';
-      if (this.device === 'gamepad') {
-        steer = -sign(sx) * Math.pow(abs(sx), S.wheelMode ? 1 : lin);
-        thr = pt > pedalDz ? (pt - pedalDz) / (1 - pedalDz) : 0;
-        brk = pb > pedalDz ? (pb - pedalDz) / (1 - pedalDz) : 0;
-        hb = this._padVal(p, B.pad.handbrake) > 0.5 ? 1 : 0;
-        clutch = this._padVal(p, B.pad.clutch);
-        analog = true;
-      }
+      const handbrake = this._padVal(p, B.pad.handbrake) > 0.5 ? 1 : 0;
+      const clutchValue = this._padVal(p, B.pad.clutch);
+      const driving = abs(sx) > 0.03 || pt > 0.08 || pb > 0.08 || handbrake > 0 || clutchValue > 0.08;
+      const frame = { p, sx, pt, pb, handbrake, clutchValue, driving };
+      primary ||= frame;
+      if (this._drivePad?.index === p.index && this._drivePad.id === p.id) active = frame;
+      if (driving) candidate ||= frame;
       for (const b of [].concat(B.pad.look || [])) if (b && b.t === 'b' && p.buttons[b.i] && p.buttons[b.i].pressed) look = true;
       const prev = this._padPrev[p.index] || [];
       const pressed = (b) => b && b.t === 'b' && p.buttons[b.i] && p.buttons[b.i].pressed && !prev[b.i];
@@ -61,6 +71,18 @@ export function readGamepads(state, S, B) {
         for (const b of (Array.isArray(list) ? list : [list])) if (pressed(b)) { this.actions.push(act === 'shiftUp' ? 'padShiftUp' : act === 'shiftDown' ? 'padShiftDown' : act); this.device = 'gamepad'; break; }
       }
       this._padPrev[p.index] = p.buttons.map((b) => b.pressed);
+    }
+    // Keep the active driver while its controls are in use. A neutral pad must
+    // never zero the controls produced by another pad earlier in the same poll.
+    const driver = active?.driving ? active : candidate || active || primary;
+    if (driver?.driving) this.device = 'gamepad';
+    if (driver && this.device === 'gamepad') {
+      const {p, sx, pt, pb, handbrake, clutchValue} = driver;
+      this._drivePad = { index:p.index, id:p.id };
+      steer = -sign(sx) * Math.pow(abs(sx), S.wheelMode ? 1 : lin);
+      thr = pt > pedalDz ? (pt - pedalDz) / (1 - pedalDz) : 0;
+      brk = pb > pedalDz ? (pb - pedalDz) / (1 - pedalDz) : 0;
+      hb = handbrake; clutch = clutchValue; analog = true;
     }
     return { steer, thr, brk, hb, clutch, analog, look, viewStick };
 }

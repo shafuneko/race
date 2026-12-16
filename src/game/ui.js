@@ -19,12 +19,17 @@ export function createUI(ctx) {
   const menu = $('menu');
   const screens = { title: $('scrTitle'), garage: $('scrGarage'), settings: $('scrSettings'), pause: $('scrPause'), race: $('scrRace'), course: $('scrCourse'), result: $('scrResult'), map: $('scrMap') };
   const stack = [];
+  let cancelCapture = () => {};
+  ctx.signal?.addEventListener('abort', () => cancelCapture(), { once: true });
   let current = 'title';
 
   function show(name, push = true) {
+    cancelCapture();
     if (push && current && current !== name) stack.push(current);
     current = name;
     for (const [k, el] of Object.entries(screens)) el.classList.toggle('show', k === name);
+    // Do not treat the press which opened the menu as a new menu action.
+    if (!isOpen()) syncMenuPad();
     menu.classList.add('show');
     document.body.classList.toggle('on-title', name === 'title');
     document.body.classList.remove('driving');
@@ -45,6 +50,7 @@ export function createUI(ctx) {
     else if (ctx.isStarted()) close(); else show('title', false);
   }
   function close() {
+    cancelCapture();
     menu.classList.remove('show'); stack.length = 0; current = null;
     document.body.classList.remove('on-title');
     document.body.classList.add('driving');
@@ -229,7 +235,7 @@ export function createUI(ctx) {
   function renderCars() {
     $('cars').innerHTML = CAR_ORDER.map((k) => {
       const c = CARS[k], on = (settings.car || 'KAZE_GT') === k;
-      const b = store.bests[k === 'KAZE_GT' ? ctx.codeOf(settings.engine, settings.drive, settings.motor, k) : k];
+      const b = store.bests[ctx.codeOf(settings.engine, settings.drive, settings.motor, k)];
       return `<button class="carb${on ? ' on' : ''}" data-c="${k}" aria-pressed="${on}"><b>${esc(c.short)}</b><span class="n">${b ? fmtTime(b.time) : '記録なし'}</span></button>`;
     }).join('');
     const C = CARS[settings.car || 'KAZE_GT'];
@@ -304,11 +310,11 @@ export function createUI(ctx) {
   });
   scoped($('setupTabs'), 'click', (ev) => { const b = ev.target.closest('.tab'); if (!b) return; setupGroup = b.dataset.g; for (const t of $('setupTabs').children) t.classList.toggle('on', t === b); renderSetupRows(); });
   $('btnSetupApply').onclick = () => {
-    store.setups[ctx.curCode()] = setupDraft; ctx.saveStore();
+    store.setups[ctx.setupCode()] = setupDraft; ctx.saveStore();
     ctx.applyLayout();
     ctx.startDriving(true);
   };
-  $('btnSetupDef').onclick = () => { delete store.setups[ctx.curCode()]; ctx.saveStore(); ctx.applyLayout(); renderGarage(); };
+  $('btnSetupDef').onclick = () => { delete store.setups[ctx.setupCode()]; ctx.saveStore(); ctx.applyLayout(); renderGarage(); };
 
   // ---------- settings ----------
   let setTab = 'ctl';
@@ -340,12 +346,21 @@ export function createUI(ctx) {
       </div><div class="gbtns"><button class="ghost" id="bindReset">標準に戻す</button><span class="sub" style="color:var(--mute);font-size:13px">ボタンを押してから、割り当てたいキー・ボタン・軸（ペダルやハンドル）を操作。Escで取り消し</span></div>`;
   }
   function startCapture(kind, act, btn) {
+    cancelCapture();
     const B = settings.bindings;
+    const oldLabel = btn.textContent;
     btn.textContent = '入力待ち…'; btn.classList.add('wait');
     const ctl = ctx.controls;
     const timer = setTimeout(() => finish(null), 8000);
+    function cancel() {
+      clearTimeout(timer);
+      ctl.capture = null;
+      cancelCapture = () => {};
+      btn.textContent = oldLabel; btn.classList.remove('wait');
+    }
     function finish(res) {
-      clearTimeout(timer); ctl.capture = null;
+      if (ctl.capture?.done !== finish) return;
+      cancel();
       if (res && kind === 'key' && res.kind === 'key') B.key[act] = [res.code];
       if (res && kind === 'pad' && res.kind === 'pad') {
         const b = res.b;
@@ -353,9 +368,10 @@ export function createUI(ctx) {
         else if (['throttle', 'brake', 'clutch', 'handbrake'].includes(act)) B.pad[act] = b.t === 'a' ? { t: 'a', i: b.i, rest: b.rest, full: b.full } : b;
         else if (b.t === 'b') B.pad[act] = [b];
       }
-      ctx.applySettings(); renderBind();
+      if (res) { ctx.applySettings(); renderBind(); }
     }
     ctl.capture = { kind, done: finish };
+    cancelCapture = cancel;
   }
   let gyroError = false;
   const gyro = ctx.controls.controllerGyro;
@@ -452,7 +468,7 @@ export function createUI(ctx) {
       ctx.applySettings();
     };
   }
-  scoped($('setTabs'), 'click', (ev) => { const b = ev.target.closest('.tab'); if (!b) return; setTab = b.dataset.tab; for (const t of $('setTabs').children) t.classList.toggle('on', t === b); renderSettings(); });
+  scoped($('setTabs'), 'click', (ev) => { const b = ev.target.closest('.tab'); if (!b) return; cancelCapture(); setTab = b.dataset.tab; for (const t of $('setTabs').children) t.classList.toggle('on', t === b); renderSettings(); });
   scoped($('setBody'), 'click', async (ev) => {
     const gyroButton = ev.target.closest('[data-gyro]');
     if (gyroButton) {
@@ -470,7 +486,7 @@ export function createUI(ctx) {
     const bk = ev.target.closest('[data-bk]'), bp = ev.target.closest('[data-bp]');
     if (bk) { startCapture('key', bk.dataset.bk, bk); return; }
     if (bp) { startCapture('pad', bp.dataset.bp, bp); return; }
-    if (ev.target.closest('#bindReset')) { settings.bindings = defaultBindings(); ctx.applySettings(); renderBind(); return; }
+    if (ev.target.closest('#bindReset')) { cancelCapture(); settings.bindings = defaultBindings(); ctx.applySettings(); renderBind(); return; }
     const b = ev.target.closest('.segc button'); if (!b) return;
     const key = b.parentElement.dataset.key;
     let v = b.dataset.v; if (v === 'true') v = true; else if (v === 'false') v = false; else if (/^\d+$/.test(v)) v = +v;
@@ -496,7 +512,7 @@ export function createUI(ctx) {
   // ---------- pause ----------
   function renderPause() {
     const sp = ctx.car.spec;
-    $('pauseSub').textContent = `KAZE GT ${codeName(sp.engine, sp.drive)}`;
+    $('pauseSub').textContent = `${sp.carName} ${codeName(sp.engine, sp.drive)}`;
     const valid = ctx.history().filter((h) => !h.invalid && (h.code || 'FR') === ctx.curCode()).sort((a, b) => a.time - b.time).slice(0, 5);
     $('board').innerHTML = valid.length ? valid.map((h, i) => `<li><i>${i + 1}</i><span>${fmtTime(h.time)}</span><em>${new Date(h.date).toLocaleDateString()}</em></li>`).join('') : '<li class="empty">まだ計測ラップがありません。スタートラインを越えると計測が始まります。</li>';
   }
@@ -549,7 +565,7 @@ export function createUI(ctx) {
     if (best) { best.focus(); best.scrollIntoView({ block: 'nearest' }); }
   }
   scoped(window, 'keydown', (e) => {
-    if (!isOpen()) return;
+    if (!isOpen() || e.defaultPrevented) return;
     if (e.code === 'Enter' && document.activeElement?.dataset.gyro === 'connect') return;
     if (e.code === 'Enter' && document.activeElement?.tagName === 'BUTTON') { e.preventDefault(); document.activeElement.click(); return; }
     const map = { ArrowDown: 'down', ArrowUp: 'up', ArrowLeft: 'left', ArrowRight: 'right' };
@@ -557,6 +573,16 @@ export function createUI(ctx) {
     if (e.code === 'Escape' || e.code === 'Backspace') { e.preventDefault(); if (current === 'pause') close(); else if (current !== 'title') back(); }
   });
   let padPrev = [];
+  const readMenuStick = p => ({
+    up: (p.axes[1] || 0) < -0.6, down: (p.axes[1] || 0) > 0.6,
+    left: (p.axes[0] || 0) < -0.6, right: (p.axes[0] || 0) > 0.6,
+  });
+  function syncMenuPad() {
+    padPrev = [];
+    for (const p of navigator.getGamepads?.() || []) {
+      if (p?.connected) padPrev[p.index] = Object.assign(p.buttons.map(b => b.pressed), { st:readMenuStick(p) });
+    }
+  }
   function pollPad() {
     if (!isOpen()) return;
     const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -588,8 +614,7 @@ export function createUI(ctx) {
       if (!p) continue;
       const btn = (i) => p.buttons[i] && p.buttons[i].pressed, prev = padPrev[p.index] || [];
       const edge = (i) => btn(i) && !prev[i];
-      const ax = p.axes[1] || 0, axx = p.axes[0] || 0;
-      const st = { up: ax < -0.6, down: ax > 0.6, left: axx < -0.6, right: axx > 0.6 };
+      const st = readMenuStick(p);
       const pst = prev.st || {};
       if (edge(12) || (st.up && !pst.up)) move('up');
       if (edge(13) || (st.down && !pst.down)) move('down');
