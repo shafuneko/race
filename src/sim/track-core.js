@@ -96,6 +96,41 @@ function periodicCurve(keys, L) {
   };
 }
 
+// On compact, single-level tracks opposite straights can be closer together
+// than their generated runoffs. Keep a gap between their walls, not just
+// between the road edges. Overpasses and hidden return roads must not opt in.
+function separateRunoffs(track, gap) {
+  const { N, ds, x, z, lx, lz, hw, wallL, wallR, cell, grid } = track;
+  for (let i = 0; i < N; i++) {
+    const cx = floor(x[i] / cell), cz = floor(z[i] / cell);
+    const radius = 2 * max(wallL[i], wallR[i]) + gap, reach = Math.ceil(radius / cell);
+    for (let a = cx - reach; a <= cx + reach; a++) for (let b = cz - reach; b <= cz + reach; b++) {
+      const list = grid.get(a + ',' + b);
+      if (!list) continue;
+      for (const j of list) {
+        const steps = abs(i - j);
+        if (min(steps, N - steps) * ds < 40) continue; // exclude the same local bend
+        const dx = x[j] - x[i], dz = z[j] - z[i], rr = dx * dx + dz * dz;
+        if (rr > radius * radius) continue;
+        const lateral = dx * lx[i] + dz * lz[i];
+        const wall = lateral > 0 ? wallL : wallR;
+        // For the wall point p = center[i] + d * outward, require
+        // |p - center[j]| >= d + gap. Squaring cancels the d² terms.
+        const cap = (rr - gap * gap) / (2 * (abs(lateral) + gap));
+        wall[i] = min(wall[i], max(hw[i] + 3.5, cap));
+      }
+    }
+  }
+  // Taper both sides of a narrowing without averaging a cap back out.
+  // Two laps propagate the limit across the seam in either direction.
+  for (const wall of [wallL, wallR]) for (const dir of [1, -1]) {
+    for (let k = 0; k < 2 * N; k++) {
+      const i = (dir * k + 2 * N) % N, prev = (i - dir + N) % N;
+      wall[i] = min(wall[i], wall[prev] + ds / 3);
+    }
+  }
+}
+
 export class Track {
   constructor(layout = LAYOUT) {
     this.layout = layout;
@@ -275,6 +310,7 @@ export class Track {
       if (!this.grid.has(key)) this.grid.set(key, []);
       this.grid.get(key).push(i);
     }
+    if (lay.infieldGap) separateRunoffs(this, lay.infieldGap);
     // deterministic micro-bumps (value noise table)
     const r = rng(1234);
     this.noise = new Float32Array(N);
