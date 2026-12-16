@@ -495,7 +495,9 @@ function raceResult() {
     let time;
     if (e.finish != null) time = i === 0 || lead.finish == null ? fmtTime(e.finish) : '+' + (e.finish - lead.finish).toFixed(3);
     else {
-      const left = R.laps * R.L - e.progress, avg = Math.max(10, e.progress / Math.max(1, R.raceT));
+      // A sprint ends before the hidden connector that closes the track loop.
+      const finishProgress = R.sprint ? R.rel(R.sprint.finishS) : R.laps * R.L;
+      const left = finishProgress - e.progress, avg = Math.max(10, e.progress / Math.max(1, R.raceT));
       const est = R.raceT + left / avg;
       time = lead.finish != null ? `+${(est - lead.finish).toFixed(1)}（走行中）` : '走行中';
     }
