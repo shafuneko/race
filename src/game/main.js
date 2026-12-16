@@ -790,7 +790,7 @@ const ui = createUI({
   settings, store, fmtTime, ENGINE_POS, DRIVE, SETUP_FIELDS, engines: ENGINE_LIB, cars: { CARS, CAR_ORDER }, isTouch, controls, car, world,
   saveStore: () => saveStore(store), applySettings, applyLayout, setupPost, buildLineMesh,
   effectiveQuality: qLevel,
-  engineAudioMode: () => audio.sim && !audio.mech ? 'classic' : audio.synth,
+  engineAudioMode: () => !audio.ctx ? null : !audio.sim ? 'fallback' : audio.mech ? audio._simSynth : 'classic',
   curCode, codeOf, setupCode, medalSet: () => medalSet,
   history: visibleHistory,
   isStarted: () => started, startDriving,
