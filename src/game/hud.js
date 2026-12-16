@@ -3,7 +3,8 @@
 export function fmtTime(t, sign = false) {
   if (t == null || !isFinite(t)) return '-:--.---';
   const neg = t < 0; t = Math.abs(t);
-  const m = Math.floor(t / 60), s = t - m * 60;
+  // Round before splitting into minutes, including accumulated 1 ms tick error.
+  const ms = Math.round(t * 1000), m = Math.floor(ms / 60000), s = (ms % 60000) / 1000;
   const str = m > 0 ? `${m}:${s.toFixed(3).padStart(6, '0')}` : s.toFixed(3);
   return (sign ? (neg ? '−' : '+') : neg ? '-' : '') + str;
 }
