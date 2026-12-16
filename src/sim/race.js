@@ -51,6 +51,8 @@ export class Race {
     const raceT = this.state === 'grid' ? 0 : this.t - this.goT;
     this.raceT = raceT;
     for (const e of this.entrants) {
+      // Cars keep moving after the flag; don't reopen a classified lap.
+      if (e.finish != null) continue;
       const r = this.rel(this.sOf(e, world));
       if (e.prevRel != null && this.sprint && e.cross >= 1) {
         const fr = this.rel(this.sprint.finishS);
