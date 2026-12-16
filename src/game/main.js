@@ -205,10 +205,21 @@ const GradeShader = {
     }`,
 };
 let composer = null, bloom = null, grade = null;
-disposers.push(() => { composer?.dispose(); bloom?.dispose(); grade?.dispose(); });
+function disposePost() {
+  if (!composer) return;
+  // EffectComposer only owns its two targets and copy pass. Release the added
+  // passes too, including the bright filter omitted by UnrealBloomPass r187.
+  bloom.materialHighPassFilter.dispose();
+  for (const pass of composer.passes) pass.dispose();
+  composer.dispose();
+  composer = bloom = grade = null;
+}
+disposers.push(disposePost);
 function setupPost() {
+  const enabled = !!settings.post && quality.level === 'high';
+  if (enabled === !!composer) return;
   sceneNeedsFrame = true;
-  if (!settings.post || quality.level !== 'high') { composer = null; return; }
+  if (!enabled) { disposePost(); return; }
   const rt = new THREE.WebGLRenderTarget(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio(), { type: THREE.HalfFloatType, samples: 4 });
   composer = new EffectComposer(renderer, rt);
   composer.addPass(new RenderPass(scene, camera));
