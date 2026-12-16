@@ -303,7 +303,7 @@ function buildViews() {
 const skids = new SkidMarks(scene);
 const smoke = new Smoke(scene);
 const sparks = new Sparks(scene); window.__sparks = sparks;
-const controls = new Controls(signal);
+const controls = new Controls(signal, { gateDriftRack: Boolean(rackMode) });
 controls.settings = settings;
 const audio = new CarAudio(audioContext);
 disposers.push(() => audio.dispose());

@@ -9,8 +9,9 @@ export { ACTIONS, defaultBindings, keyLabel, padLabel } from '../input/bindings.
 export { ASSIST } from '../assist/steering.js';
 
 export class Controls {
-  constructor(signal) {
+  constructor(signal, { gateDriftRack = false } = {}) {
     this.signal = signal;
+    this.gateDriftRack = gateDriftRack;
     this.controllerGyro = createControllerGyro();
     signal?.addEventListener('abort', () => { void this.controllerGyro.close(); }, { once: true });
     this.keys = new Set();
