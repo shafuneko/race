@@ -7,9 +7,10 @@ const read = file => readFileSync(new URL('../src/game/' + file, import.meta.url
 const init = read('main.js');
 const launch = read('launch-ui.js');
 const draft = init.match(/^const currentDraft = [\s\S]*?^\}\);/m)?.[0];
+const early = init.match(/^let contextLossDraft = .*;$/m)?.[0];
 const lost = init.match(/renderer\.domElement\.addEventListener\('webglcontextlost', [\s\S]*?\}, \{ signal \}\);/)?.[0];
 const home = launch.match(/window\.addEventListener\('rr:home',[\s\S]*?^\}\);/m)?.[0];
-assert.ok(draft && lost && home, 'fixture must exercise the live runtime and launch handlers');
+assert.ok(early && draft && lost && home, 'fixture must exercise the live runtime and launch handlers');
 
 const listeners = {};
 const addEventListener = (name, fn) => { listeners[name] = fn; };
@@ -24,7 +25,14 @@ const context = {
   onExit(detail) { listeners['rr:home']({ detail }); },
   render() {}, error: false, step: 0, task: null, showSettings: false,
 };
-runInNewContext([draft, home, lost].join('\n'), context);
+runInNewContext([early, home, lost].join('\n'), context);
+listeners.webglcontextlost({ preventDefault() {} });
+assert.equal(context.step, 2);
+assert.equal(context.error, true);
+assert.equal(context.draft.car, 'TOY_86');
+assert.equal(context.draft.mode, 'race');
+
+runInNewContext(draft + '\ncontextLossDraft = currentDraft;', context);
 let prevented = 0;
 listeners.webglcontextlost({ preventDefault() { prevented++; } });
 assert.equal(prevented, 1);

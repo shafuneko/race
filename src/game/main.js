@@ -126,9 +126,11 @@ registerCleanup(() => {
   document.getElementById('menu').classList.remove('show');
   document.body.classList.remove('driving', 'racing', 'replay', 'on-title');
 });
+// The Photo load awaits assets before the live garage state exists.
+let contextLossDraft = () => draft;
 renderer.domElement.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
-  onExit({ draft: currentDraft(), error: '描画が途切れました。設定を選び直して再試行してください。' });
+  onExit({ draft: contextLossDraft(), error: '描画が途切れました。設定を選び直して再試行してください。' });
 }, { signal });
 scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 8000);
@@ -147,7 +149,7 @@ restoreFog();
 if (PHOTO && !NIGHT) {
   const weather = WEATHER[params.get('sky')] ? params.get('sky') : 'clear';
   let baseY = Infinity; for (let i = 0; i < track.y.length; i++) baseY = Math.min(baseY, track.y[i]);
-  photo = await buildPhotoDay(scene, renderer, quality, { weather, baseY: Number.isFinite(baseY) ? baseY : 0 });
+  photo = await buildPhotoDay(scene, renderer, quality, { weather, baseY: Number.isFinite(baseY) ? baseY : 0, signal });
   renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = photo.exposure;
 }
 const { sun, sunDir } = photo || buildSkyAndLights(scene, renderer, quality, NIGHT);
@@ -786,6 +788,7 @@ const currentDraft = (course = settings.course) => ({
   mode: raceMode ? 'race' : 'timeattack', course, car: settings.car,
   race: { rOpps: settings.rOpps, rLaps: settings.rLaps, rLevel: settings.rLevel, rGrid: settings.rGrid },
 });
+contextLossDraft = currentDraft;
 const ui = createUI({
   settings, store, fmtTime, ENGINE_POS, DRIVE, SETUP_FIELDS, engines: ENGINE_LIB, cars: { CARS, CAR_ORDER }, isTouch, controls, car, world,
   saveStore: () => saveStore(store), applySettings, applyLayout, setupPost, buildLineMesh,
