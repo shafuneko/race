@@ -1,5 +1,11 @@
 import { abs, min, max, sqrt } from '../dmath.js';
 
+// Ignore partial pedal holds from the previous transmission mode.
+export function setAutomaticTransmission(car, enabled) {
+    if (car.auto !== enabled) car._revTimer = 0;
+    car.auto = enabled;
+}
+
 export function autoGearbox(dt) {
     this._atCool = max(0, (this._atCool || 0) - dt);
     if (!this.auto || this.shiftTimer > 0) return;
