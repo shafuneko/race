@@ -40,6 +40,8 @@ jobs:
           node test/camera-start-dt.mjs
           node test/r5-draft-clear.mjs
           node test/r5-main-optin.mjs
+          node test/r5-drift-rack.mjs
+          node test/r5-launch-storage.mjs
           node test/r5-gyro.mjs
           node test/r49-controller-gyro.mjs
       - name: Build browser game

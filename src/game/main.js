@@ -42,7 +42,7 @@ import { updateDrivingCamera } from './camera/driving.js';
 import { positionSun } from './camera/sun.js';
 import { updateAttractCamera } from './camera/attract.js';
 
-import { STORE, modelFor, isR5LaunchContext, isR5TestLaunchContext, r5RackTrial, validateLaunchContext, launchPreferences } from './launch-data.js';
+import { STORE, modelFor, isR5LaunchContext, isR5TestLaunchContext, r5RackMode, validateLaunchContext, launchPreferences } from './launch-data.js';
 const inletRxP = new THREE.Vector3(), tailRxP = new THREE.Vector3();
 const listenerLocal = new THREE.Vector3(), receiverInvQ = new THREE.Quaternion();
 const audioHeading = new THREE.Vector3();
@@ -84,8 +84,8 @@ function saveStore(o, optionalBoostRecord) {
 }
 const store = loadStore();
 const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, engineSynth: 'auto', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, preRace, draft.race, { course: draft.course, car: draft.car, quality: preferredQuality ?? '' });
-const rackTrial = r5RackTrial(launchContext, params);
-if (rackTrial) settings.driftRack = rackTrial;
+const rackMode = r5RackMode(launchContext);
+if (rackMode) settings.driftRack = rackMode;
 else delete settings.driftRack;
 
 // ---------- renderer ----------

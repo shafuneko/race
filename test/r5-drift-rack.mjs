@@ -1,17 +1,19 @@
 import assert from 'node:assert/strict';
 import { Controls } from '../src/game/input.js';
-import { r5RackTrial, resolveLaunchContext } from '../src/game/launch-data.js';
+import { r5RackMode, resolveLaunchContext } from '../src/game/launch-data.js';
 import { patchAligningMoment, rackAligningMoment, reactionRackStep, RACK_RATE_LIMIT, stepRack } from '../src/assist/drift-rack.js';
 import { buildSpec } from '../src/sim/carspec.js';
 import { World, DT } from '../src/sim/world.js';
 import { setTractionMode } from '../src/sim/control/traction-mode.js';
 
 const RAD = Math.PI / 180;
-const runOption = search => r5RackTrial(resolveLaunchContext(search), new URLSearchParams(search));
-assert.equal(runOption(''), null);
-assert.equal(runOption('?rack=front-reaction'), null);
+const runOption = search => r5RackMode(resolveLaunchContext(search));
+assert.equal(runOption(''), 'front-reaction');
+assert.equal(runOption('?q=low'), 'front-reaction');
+assert.equal(runOption('?rack=legacy'), 'front-reaction');
 assert.equal(runOption('?physics=mf&rack=front-reaction'), null);
 assert.equal(runOption('?physics=r5-test'), null);
+assert.equal(runOption('?physics=r5-test&rack=legacy'), null);
 assert.equal(runOption('?physics=r5-test&rack=CURRENT'), null);
 assert.equal(runOption('?physics=r5-test&rack=front-reaction'), 'front-reaction');
 
@@ -149,4 +151,7 @@ assert.ok(live({ device: 'keyboard', id: 'TOY_86', mu: .82 }).maxFreeAngle > 4 *
 for (const mode of [{ mode: 'grip' }, { mode: 'sim' }, { gyro: .12 }, { gyroPaused: true }, { direct: true }, { tire: 'mf' }]) {
   assert.deepEqual(live({ ...mode, option: true }).out, live({ ...mode, option: false }).out);
 }
-console.log('PASS isolated R5 rack trial: actual capture angle, stable hold, same-state release, signed mirrors, bypass parity');
+assert.deepEqual(live({ option: Boolean(runOption('')) }).out,
+  live({ option: Boolean(runOption('?physics=r5-test&rack=front-reaction')) }).out,
+  'normal route drives the exact approved B steering path');
+console.log('PASS R5 rack: normal/B parity, actual capture angle, stable hold, same-state release, signed mirrors, exact bypass parity');

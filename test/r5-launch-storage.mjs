@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { resolveLaunchContext, stageR5LaunchStorage } from '../src/game/launch-data.js';
+import { isR5TestLaunchContext, resolveLaunchContext, stageR5LaunchStorage } from '../src/game/launch-data.js';
 import { writeReplayStore } from '../src/game/enginesound/replay-source.js';
 
 const V1 = resolveLaunchContext(''), MF = resolveLaunchContext('?physics=mf'), preview = resolveLaunchContext('?physics=r5-test');
@@ -81,4 +81,35 @@ assert.deepEqual(terminal.warnings,['volatile']);
 assert.deepEqual(terminal.log,['QuotaExceededError','TypeError']);
 terminal.unchanged();
 
-console.log('R5 launch storage: namespaces, abort, native quota retries and volatile fallback OK');
+const A = resolveLaunchContext('?physics=r5-test&rack=legacy');
+const B = resolveLaunchContext('?physics=r5-test&rack=front-reaction');
+const cases = [V1, MF, preview, A, B];
+assert.equal(new Set(cases.flatMap(c => [c.store, c.lastSession])).size, 10);
+assert.deepEqual(cases.map(isR5TestLaunchContext), [false, false, true, true, true]);
+const code = 'sugo:TOY_86';
+const best = { time: 58.321, sectors: [18, 38, 58.321], trace: 'AAAAAAAAgD8=', ghost: 'AAAgQQAAAAA=', xr: 'AAAAAAAAgD8=' };
+const normal = JSON.stringify({ settings: { style: 'drift' }, bests: { [code]: best }, history: [{ time: best.time, code }] });
+const normalLast = JSON.stringify({ mode: 'timeattack', course: 'sugo', car: 'TOY_86' });
+const records = new Map([...Object.entries(seed), [V1.store, normal], [V1.lastSession, normalLast]]);
+const backing = { getItem: key => records.get(key) ?? null, setItem: (key, value) => records.set(key, value) };
+const normalTx = stageR5LaunchStorage(V1, () => backing, 'low');
+const retained = JSON.parse(normalTx.storage.getItem(V1.store));
+assert.deepEqual(retained.bests[code], best);
+assert.deepEqual(retained.history, JSON.parse(normal).history);
+writeReplayStore(normalTx.storage, V1.store, retained);
+normalTx.commit();
+const normalAfter = records.get(V1.store);
+for (const [context, time] of [[A, 41.1], [B, 42.2]]) {
+  const trial = stageR5LaunchStorage(context, () => backing);
+  assert.equal(trial.storage.getItem(context.store), null, 'do not import old normal or mixed trial laps');
+  assert.throws(() => trial.storage.getItem(V1.store), /Unexpected R5 storage key/);
+  writeReplayStore(trial.storage, context.store, { bests: { [code]: {time} } });
+  trial.commit();
+  assert.equal(JSON.parse(records.get(context.store)).bests[code].time, time);
+}
+assert.equal(JSON.parse(records.get(A.store)).bests[code].time, 41.1, 'B must not overwrite A');
+assert.equal(records.get(V1.store), normalAfter);
+assert.equal(records.get(V1.lastSession), normalLast);
+assert.deepEqual(JSON.parse(normalAfter).bests[code], best, 'normal lap/ghost/replay bytes remain');
+for (const [key, value] of Object.entries(seed)) assert.equal(records.get(key), value);
+console.log('R5 launch storage: normal and A/B separation, old records/replay bytes, abort and quota fallbacks OK');
