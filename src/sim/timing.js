@@ -59,6 +59,11 @@ export class Timing {
     events.push(sprint ? { type: 'lap', lap, sprint: true } : { type: 'lap', lap });
     if (!lap.invalid && (!this.best || lapT < this.best.time)) { this.best = lap; events.push({ type: 'best', lap }); }
   }
+  recoverAt(s) {
+    this.invalid = true;
+    // The first real tick can still cross a gate; never compare it to the old position.
+    this.prevRel = this.rel_ = this.rel(s);
+  }
   rel(s) { let r = s - this.startS; r -= this.L * Math.floor(r / this.L); return r; }
   // called every sim step with car arc-length s and whether all wheels off track
   update(t, s, allOff, events) {
