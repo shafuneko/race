@@ -29,6 +29,17 @@ let requests=0;hid.requestDevice=async x=>{requests++;assert.deepEqual(x.filters
 const p=createControllerGyro({nav:{hid},win,doc,clock:{now:()=>n}});
 assert.equal(p.status(),'off');assert.equal(requests,0);assert.equal(p.sample(0),null);
 assert.equal(await p.connect(),true);assert.equal(p.status(),'neutral');assert.equal(p.sample(0),null);
+const updates=[];
+p.onChange(() => updates.push(p.status()));
+const still = new DataView(new ArrayBuffer(63)); still.setInt16(21,8192,true);
+for (let frame=0; frame<20; frame++) {
+  n+=10; still.setUint16(9,frame,true);
+  const report=new Event('inputreport');
+  Object.defineProperties(report,{device:{value:dev},reportId:{value:1},data:{value:still},timeStamp:{value:n}});
+  dev.dispatchEvent(report);
+}
+assert.equal(p.status(),'ready');
+assert.deepEqual(updates,['ready'], 'DS4 calibration completion notifies the settings listener once');
 const gone=new Event('disconnect');Object.defineProperty(gone,'device',{value:dev});hid.dispatchEvent(gone);
 assert.equal(p.sample(0),null);assert.equal(p.status(),'off');assert.equal(dev.opened,false);
 hid.requestDevice=async()=>{throw Error('denied')};
