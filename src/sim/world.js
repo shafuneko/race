@@ -84,7 +84,9 @@ export class World {
     } finally {
       Object.assign(car.input, keep);
     }
-    this.timing.invalid = true;
+    // Off-clock relocation is not a driven crossing. Rebase after the car settles.
+    const settled = this.track.project(car.pos.x, car.pos.z, this.carHint, this.proj);
+    this.timing.recoverAt(settled.s);
   }
   // ---- opponents ----
   #createCar(spec) {
