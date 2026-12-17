@@ -145,10 +145,12 @@ document.addEventListener('keydown',e=>{if(e.target.matches('select,input,summar
 const map={0:'Enter',1:'Escape',12:'ArrowUp',13:'ArrowDown',14:'ArrowLeft',15:'ArrowRight'};let ticks={};
 function pads(now){
  if(document.body.classList.contains('rr-shell')){
- const p=Array.from(gamepadSlots()).find(Boolean);
- if(p)for(const [i,key] of Object.entries(map)){
-  const stick={12:p.axes[1]<-.55,13:p.axes[1]>.55,14:p.axes[0]<-.55,15:p.axes[0]>.55};
-  const pressed=p.buttons[i]?.pressed||stick[i];
+ const connected=Array.from(gamepadSlots()).filter(p=>p?.connected);
+ for(const [i,key] of Object.entries(map)){
+  const pressed=connected.some(p=>{
+   const stick={12:p.axes[1]<-.55,13:p.axes[1]>.55,14:p.axes[0]<-.55,15:p.axes[0]>.55};
+   return p.buttons[i]?.pressed||stick[i];
+  });
   if(pressed&&!ticks[i]){controls(key,true);ticks[i]=now+360}
   else if(pressed&&+i>=12&&ticks[i]<now){controls(key,true);ticks[i]=now+155}
   else if(!pressed)ticks[i]=0;
