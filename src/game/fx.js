@@ -12,6 +12,10 @@ export class SkidMarks {
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('alpha', new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage));
     g.setIndex(new THREE.BufferAttribute(idx, 1));
+    // A new WebGL buffer uploads the full array, including queued ranges.
+    for (const attribute of [g.attributes.position, g.attributes.alpha]) {
+      attribute.onUpload(function () { this.clearUpdateRanges(); });
+    }
     const mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
       vertexShader: 'attribute float alpha; varying float va; void main(){ va = alpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
@@ -25,7 +29,8 @@ export class SkidMarks {
     this.geo = g;
   }
   update(car) {
-    let changed = false;
+    const first = this.head;
+    let written = 0;
     for (const w of car.wheels) {
       const on = w.contact && (w.surf === 0 || w.surf === 5 || w.surf === 4 || w.surf === 1);
       const inten = Math.min(1, Math.max(0, (w.slipVel - 2.2) / 6)) * Math.min(1, w.Fz / 2500);
@@ -45,13 +50,28 @@ export class SkidMarks {
         P[b + 6] = cur.x + cur.lx; P[b + 7] = cur.y; P[b + 8] = cur.z + cur.lz;
         P[b + 9] = cur.x - cur.lx; P[b + 10] = cur.y; P[b + 11] = cur.z - cur.lz;
         const A = this.alpha; A[i * 4] = A[i * 4 + 1] = L.a; A[i * 4 + 2] = A[i * 4 + 3] = cur.a;
-        changed = true;
+        written++;
       }
       this.last[w.i] = cur;
     }
-    if (changed) { this.geo.attributes.position.needsUpdate = true; this.geo.attributes.alpha.needsUpdate = true; }
+    if (!written) return;
+    const count = Math.min(written, this.max), tail = Math.min(count, this.max - first);
+    for (const attribute of [this.geo.attributes.position, this.geo.attributes.alpha]) {
+      const stride = 4 * attribute.itemSize;
+      attribute.addUpdateRange(first * stride, tail * stride);
+      if (count > tail) attribute.addUpdateRange(0, (count - tail) * stride);
+      attribute.needsUpdate = true;
+    }
   }
-  clear() { this.alpha.fill(0); this.geo.attributes.alpha.needsUpdate = true; this.last = [null, null, null, null]; }
+  clear() {
+    this.alpha.fill(0);
+    const attribute = this.geo.attributes.alpha;
+    attribute.clearUpdateRanges();
+    // Keep this as an explicit full range: new marks may be queued before upload.
+    attribute.addUpdateRange(0, this.alpha.length);
+    attribute.needsUpdate = true;
+    this.last = [null, null, null, null];
+  }
 }
 
 export class Smoke {
@@ -74,12 +94,13 @@ export class Smoke {
     this.mat = mat;
     this.pts = new THREE.Points(g, mat); this.pts.frustumCulled = false;
     scene.add(this.pts);
-    this.geo = g; this.head = 0;
+    this.geo = g; this.head = 0; this.colorChanged = false;
   }
   emit(x, y, z, vx, vy, vz, size, r, gcol, b, alpha) {
     const i = this.head; this.head = (this.head + 1) % this.max;
     this.p.set([x, y, z], i * 3); this.v.set([vx, vy, vz], i * 3);
     this.life[i] = 1; this.size[i] = size; this.col.set([r, gcol, b], i * 3); this.a[i] = alpha;
+    this.colorChanged = true;
     this._a0 = this._a0 || new Float32Array(this.max); this._a0[i] = alpha;
     this._s0 = this._s0 || new Float32Array(this.max); this._s0[i] = size;
   }
@@ -103,8 +124,13 @@ export class Smoke {
         }
       }
     }
+    let moving = false, cleared = false;
     for (let i = 0; i < this.max; i++) {
-      if (this.life[i] <= 0) { this.a[i] = 0; continue; }
+      if (this.life[i] <= 0) {
+        if (this.a[i] !== 0) { this.a[i] = 0; cleared = true; }
+        continue;
+      }
+      moving = true;
       this.life[i] -= dt / 2.2;
       const b = i * 3;
       this.v[b] *= 1 - dt * 1.5; this.v[b + 2] *= 1 - dt * 1.5; this.v[b + 1] = this.v[b + 1] * (1 - dt) + dt * 0.3;
@@ -114,7 +140,10 @@ export class Smoke {
       this.a[i] = this._a0[i] * l;
     }
     const at = this.geo.attributes;
-    at.position.needsUpdate = at.psize.needsUpdate = at.pcol.needsUpdate = at.palpha.needsUpdate = true;
+    if (moving) at.position.needsUpdate = at.psize.needsUpdate = true;
+    if (moving || cleared) at.palpha.needsUpdate = true;
+    // RGB changes only on emission; fading particles only change alpha.
+    if (this.colorChanged) { at.pcol.needsUpdate = true; this.colorChanged = false; }
   }
 }
 
@@ -186,9 +215,17 @@ export class Sparks {
     const fl = this.flash * (0.6 + 0.4 * Math.random());
     this.light.intensity = fl * 45; this.glow.material.opacity = fl; this.glow.scale.setScalar(0.5 + fl * 0.9);
     const SH = 0.045;   // streak = 45 ms of travel (camera shutter)
+    let changed = false;
     for (let i = 0; i < this.max; i++) {
       const b = i * 3, v4 = i * 4;
-      if (this.life[i] <= 0) { if (this.aCol[v4 * 4 + 3] !== 0) for (let k = 0; k < 4; k++) { const c = (v4 + k) * 4; this.aCol[c] = this.aCol[c + 1] = this.aCol[c + 2] = this.aCol[c + 3] = 0; } continue; }
+      if (this.life[i] <= 0) {
+        if (this.aCol[v4 * 4 + 3] !== 0) {
+          for (let k = 0; k < 4; k++) { const c = (v4 + k) * 4; this.aCol[c] = this.aCol[c + 1] = this.aCol[c + 2] = this.aCol[c + 3] = 0; }
+          changed = true;
+        }
+        continue;
+      }
+      changed = true;
       this.life[i] -= dt;
       this.v[b + 1] -= 9.81 * dt; const dr = 1 - dt * 0.6; this.v[b] *= dr; this.v[b + 2] *= dr;
       this.p[b] += this.v[b] * dt; this.p[b + 1] += this.v[b + 1] * dt; this.p[b + 2] += this.v[b + 2] * dt;
@@ -207,6 +244,9 @@ export class Sparks {
         this.aCol[c] = r; this.aCol[c + 1] = gg; this.aCol[c + 2] = bb; this.aCol[c + 3] = this.w[i];
       }
     }
-    const A = this.geo.attributes; A.position.needsUpdate = true; A.aOth.needsUpdate = true; A.aCol.needsUpdate = true;
+    // Expired streaks still need one clearing upload; fully idle buffers do not.
+    if (changed) {
+      const A = this.geo.attributes; A.position.needsUpdate = true; A.aOth.needsUpdate = true; A.aCol.needsUpdate = true;
+    }
   }
 }

@@ -69,16 +69,27 @@ const b64 = {
   dec(str) { const s = atob(str); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); },
 };
 function loadStore() { try { return JSON.parse((r5 ? sessionStorage : localStorage).getItem(storeKey)) || {}; } catch { return {}; } }
-function saveStore(o, optionalBoostRecord) {
+function saveStore(o, optionalBoostRecord, changedSettings = []) {
+  let payload = o;
+  if (o.settings) {
+    // The active tab keeps its own mix. Persist this tab's explicit audio
+    // edits, but don't copy stale volume/mode over another tab's choices.
+    const latest = launchPreferences(loadStore().settings);
+    for (const key of ['volume', 'engineSynth']) {
+      if (changedSettings.includes(key) || latest[key] === undefined || latest[key] === o.settings[key]) continue;
+      if (payload === o) payload = { ...o, settings: { ...o.settings } };
+      payload.settings[key] = latest[key];
+    }
+  }
   try {
     persistence?.beginWrite();
-    writeReplayStore(r5 ? sessionStorage : localStorage, storeKey, o, optionalBoostRecord);
+    writeReplayStore(r5 ? sessionStorage : localStorage, storeKey, payload, optionalBoostRecord);
     return !persistence?.isVolatile();
   } catch (error) {
     console.warn(error);
     // Serialization/program errors are not storage failures. Let native quota retry first.
     if (persistence?.isBackingWriteError(error) && persistence.enterVolatile()) {
-      try { writeReplayStore(sessionStorage, storeKey, o, optionalBoostRecord); }
+      try { writeReplayStore(sessionStorage, storeKey, payload, optionalBoostRecord); }
       catch (retryError) { console.warn(retryError); }
     }
     return false;
@@ -332,7 +343,7 @@ function prepareEngineAudio() {
   engineAudioChoice = settings.engineSynth;
   audio.setSynth(requestedEngineAudio());
 }
-function applySettings() {
+function applySettings(changedSettings = []) {
   if (STYLES[settings.style]) Object.assign(settings, STYLES[settings.style]);
   settings.steerAssist = settings.assistLevel !== 'off';
   document.body.classList.toggle('at', !!settings.auto);
@@ -343,7 +354,7 @@ function applySettings() {
   // Automatic mode is latched while driving. Only an explicit menu choice
   // can change it mid-session; graphics/camera updates cannot restart audio.
   if (settings.engineSynth !== engineAudioChoice) prepareEngineAudio();
-  if (launchReady) { store.settings = settings; saveStore(store); }
+  if (launchReady) { store.settings = settings; saveStore(store, undefined, changedSettings); }
 }
 let launchReady = false;
 applySettings();
@@ -1122,7 +1133,7 @@ const viewReady = (v) => v.ready || Promise.resolve();
   if (composer) composer.render(0); else renderer.render(scene, camera);
   last = performance.now();
   launchReady = true;
-  applySettings();
+  applySettings(Object.keys(preRace));
   frameId = requestAnimationFrame(frame);
 window.__tone = (v) => {
   const T = { base: [THREE.AgXToneMapping, 0.72, 1.14, 1.06], aces: [THREE.ACESFilmicToneMapping, 0.62, 1.05, 1.04], agxg: [THREE.AgXToneMapping, 0.74, 1.32, 1.16], neutral: [THREE.NeutralToneMapping, 0.62, 1.12, 1.1] }[v];

@@ -31,7 +31,7 @@ export class World {
   }
   respawn(s, d = 0) {
     const p = this.track.poseAt(s, d);
-    this.car.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw);
+    this.car.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw, false, p.i);
     for (const w of this.car.wheels) w.hint.i = p.i;
     this.carHint.i = p.i;
     // settle
@@ -49,7 +49,7 @@ export class World {
     const i0 = Math.round(L.quickS / this.track.ds) % this.track.N;
     const p = this.track.poseAt(L.quickS, rl[i0]);
     const car = this.car;
-    car.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw);
+    car.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw, false, p.i);
     for (const w of car.wheels) w.hint.i = p.i;
     this.carHint.i = p.i;
     const keep = { ...car.input };
@@ -74,7 +74,7 @@ export class World {
     const d = Math.max(-this.track.hw[pr.i] + 2, Math.min(this.track.hw[pr.i] - 2, pr.d));
     const p = this.track.poseAt(pr.s, d);
     const car = this.car;
-    car.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw, true);
+    car.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw, true, p.i);
     for (const w of car.wheels) w.hint.i = p.i;
     // Settle off-clock without advancing the driver's held pedals or AT reverse timer.
     const keep = { ...car.input };
@@ -84,7 +84,9 @@ export class World {
     } finally {
       Object.assign(car.input, keep);
     }
-    this.timing.invalid = true;
+    // Off-clock relocation is not a driven crossing. Rebase after the car settles.
+    const settled = this.track.project(car.pos.x, car.pos.z, this.carHint, this.proj);
+    this.timing.recoverAt(settled.s);
   }
   // ---- opponents ----
   #createCar(spec) {
@@ -107,7 +109,7 @@ export class World {
   // put any car at (s, d) at rest, facing the track direction, settled on its springs
   place(car, s, d = 0, hint) {
     const p = this.track.poseAt(s, d);
-    car.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw);
+    car.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw, false, p.i);
     for (const w of car.wheels) w.hint.i = p.i;
     if (hint) hint.i = p.i;
     const keep = { ...car.input };
@@ -128,7 +130,7 @@ export class World {
     }
     const d = rl[Math.floor(((s % this.track.length) + this.track.length) % this.track.length / this.track.ds) % this.track.N];
     const p = this.track.poseAt(s, d);
-    o.car.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw, true);
+    o.car.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw, true, p.i);
     for (const w of o.car.wheels) w.hint.i = p.i;
     o.hint.i = p.i;
     for (let i = 0; i < 400; i++) o.car.step(DT);
@@ -137,7 +139,7 @@ export class World {
   _guard(c, s) {
     if (isFinite(c.pos.x) && isFinite(c.pos.y) && isFinite(c.pos.z) && isFinite(c.vel.x) && isFinite(c.q.w) && isFinite(c.engineW)) return true;
     const p = this.track.poseAt(s || this.track.layout.spawnS, 0);
-    c.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw, true);
+    c.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw, true, p.i);
     for (const w of c.wheels) w.hint.i = p.i;
     return false;
   }
@@ -179,7 +181,7 @@ export class World {
     const c = this.car;
     if (!(isFinite(c.pos.x) && isFinite(c.pos.y) && isFinite(c.pos.z) && isFinite(c.vel.x) && isFinite(c.q.w) && isFinite(c.engineW))) {
       const p = this.track.poseAt(this.s || this.track.layout.spawnS, 0);
-      c.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw, true);
+      c.reset(new V3(p.x, p.y + 0.5, p.z), p.yaw, true, p.i);
       for (const w of c.wheels) w.hint.i = p.i;
       this.timing.invalid = true;
       this.events.push({ type: 'recovered' });
