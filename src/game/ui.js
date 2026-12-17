@@ -362,6 +362,14 @@ export function createUI(ctx) {
     }
     function finish(res) {
       if (ctl.capture?.done !== finish) return;
+      if (kind === 'key' && res?.kind === 'key') {
+        const opposite = act === 'steerL' ? 'steerR' : act === 'steerR' ? 'steerL' : null;
+        // The keyboard subtracts right from left. One shared key would do nothing.
+        if (opposite && B.key[opposite]?.includes(res.code)) {
+          btn.textContent = `${keyLabel(res.code)} は反対方向に割り当て済み。別のキーを押してください`;
+          return;
+        }
+      }
       cancel();
       if (res && kind === 'key' && res.kind === 'key') B.key[act] = [res.code];
       if (res && kind === 'pad' && res.kind === 'pad') {
