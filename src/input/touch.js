@@ -1,8 +1,16 @@
 import { clamp } from '../sim/dmath.js';
 
 export function bindTilt() {
+    const clearTilt = () => { this.tiltVal = undefined; };
+    const options = { signal: this.signal };
+    addEventListener('blur', clearTilt, options);
+    addEventListener('orientationchange', clearTilt, options);
+    globalThis.screen?.orientation?.addEventListener?.('change', clearTilt, options);
+    globalThis.document?.addEventListener('visibilitychange', () => {
+      if (document.hidden) clearTilt();
+    }, options);
     addEventListener('deviceorientation', (e) => {
-      if (e.gamma == null) return;
+      if (globalThis.document?.hidden || e.gamma == null) return;
       const ang = (screen.orientation && screen.orientation.angle) || window.orientation || 0;
       let tilt;
       if (ang === 90) tilt = e.beta; else if (ang === -90 || ang === 270) tilt = -e.beta; else tilt = e.gamma;
