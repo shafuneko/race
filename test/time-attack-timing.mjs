@@ -87,7 +87,7 @@ const steps = fragment('const tm = world.timing, recordCut', 'const trace=deferr
 const body = fragment('const b64 =', 'const settings = Object.assign') +
   fragment('store.bests = store.bests || {}', 'store.setups = store.setups') +
   fragment('const GHOST_HZ =', 'function ghostSample') +
-  fragment('function onEvent(e)', '// ---------- replay:') + `
+  fragment('function restart()', '// ---------- replay:') + `
   const car = world.car;
   loadBest();
   return { key: curCode(), setup: setupCode(), step() { ${steps} }, best() { return world.timing.best; },
@@ -95,11 +95,17 @@ const body = fragment('const b64 =', 'const settings = Object.assign') +
 `;
 const data = Object.create(null);
 const backing = { getItem: k => data[k] ?? null, setItem: (k, v) => { data[k] = v; } };
-function session(world, context, layout = SUGO) {
-  const r5 = context.physics === 'r5', tx = r5 ? stageR5LaunchStorage(context, () => backing) : null;
+function session(world, context, layout = SUGO, storage = backing, notices = []) {
+  const r5 = context.physics === 'r5', tx = r5 ? stageR5LaunchStorage(context, () => storage) : null;
+  const hud = {
+    resetSectors() {}, sector() {},
+    message(text) { notices.push(['toast', text]); },
+    lapCard(lap, prev, medal, persisted) { notices.push(['card', lap.time, persisted]); },
+  };
+  tx?.persistence?.onVolatile(() => hud.message('記録を保存できません'));
   const env = { ...replaySource, ...replayCut, ...replayShaft, courseKeys, LAY: layout, world, settings: { course: 'sugo', engine: 'F', drive: 'RWD', motor: 'I6_NA', car: 'TOY_86' },
-    raceMode: null, medalFor: () => null, hud: { resetSectors() {}, message() {}, sector() {}, lapCard() {} },
-    r5, storeKey: context.store, sessionStorage: tx?.storage, persistence: tx?.persistence, localStorage: backing };
+    raceMode: null, medalFor: () => null, hud, console: { warn() {} },
+    r5, storeKey: context.store, sessionStorage: tx?.storage, persistence: tx?.persistence, localStorage: storage };
   const game = new Function(...Object.keys(env), body)(...Object.values(env));
   tx?.commit();
   return game;
@@ -191,6 +197,81 @@ for (const search of ['', '?physics=mf']) {
   assert.deepEqual(revised.inspect().incompleteBests[key], short);
   assert.equal(data[context.store], oldBlob);
 }
+// Finish a faster, valid lap with a previously saved PB. A failed write must
+// leave the old durable PB intact and must not be announced as saved.
+for (const scenario of ['quota', 'best-only', 'optional-pruned', 'durable', 'denied']) {
+  const context = resolveLaunchContext('');
+  const world = new World(buildSpec('F', 'RWD', null, 'I6_NA', 'TOY_86'), SUGO, undefined, { tireMode: context.physics });
+  const tm = world.timing, key = 'sugo:TOY_86';
+  const old = { time: 200, sectors: [60, 125, 200], trace: encode(new Float32Array([0, 1])), ghost: encode(new Float32Array(16)) };
+  const other = { ...old, time: 230, ...(scenario === 'optional-pruned' ? {xs1: {data:'optional'}} : {}) };
+  const seed = JSON.stringify({ bests: { [key]: old, 'other:TOY_86': other } });
+  let persisted = seed;
+  const notices = [];
+  const storage = {
+    getItem() {
+      if (scenario === 'denied') throw new DOMException('synthetic denial', 'SecurityError');
+      return persisted;
+    },
+    setItem(_, value) {
+      if (scenario === 'denied') throw new DOMException('synthetic denial', 'SecurityError');
+      const rejectBest = scenario === 'best-only' && JSON.parse(value).bests[key].time < old.time;
+      if (scenario === 'quota' || rejectBest || scenario === 'optional-pruned' && value.includes('"xs1"')) {
+        throw new DOMException('synthetic capacity', 'QuotaExceededError');
+      }
+      persisted = value;
+    },
+  };
+  const game = session(world, context, SUGO, storage, notices);
+  let r = -2;
+  world.step = () => {
+    const s = SUGO.startS + r, p = world.track.poseAt(s);
+    world.car.pos.set(p.x, p.y, p.z);
+    tm.update(world.t += .5, s, false, world.events);
+    r += 24;
+  };
+  for (let i = 0; i < 180 && !game.last(); i++) game.step();
+  const lap = game.last(), durable = scenario === 'durable' || scenario === 'optional-pruned';
+  assert.ok(lap?.time > 0 && lap.time < old.time, scenario);
+  assert.equal(game.best().time, lap.time, 'session can use the new PB whether durable or not');
+  const saveState = durable ? 'saved' : scenario === 'best-only' ? 'history' : 'session';
+  assert.deepEqual(notices.filter(([kind]) => kind === 'card'), [['card', lap.time, saveState]], scenario);
+  assert.equal(notices.some(([kind, text]) => kind === 'toast' && text === '自己ベスト更新'), durable, scenario);
+  if (durable) {
+    const savedBests = JSON.parse(persisted).bests;
+    assert.equal(savedBests[key].time, lap.time);
+    assert.deepEqual(savedBests['other:TOY_86'], {...old, time:230});
+  } else {
+    assert.ok(notices.some(([kind, text]) => kind === 'toast' && text === '記録を保存できません'), scenario);
+    if (scenario === 'best-only') {
+      const value = JSON.parse(persisted);
+      assert.equal(value.history[0].time, lap.time, 'history already saved before the PB write');
+      assert.deepEqual(value.bests[key], old);
+      assert.deepEqual(value.bests['other:TOY_86'], other);
+      // The same live session still has the new (volatile) PB. A new session
+      // uses the old durable PB and ghost without erasing the saved history.
+      const reloaded = session({ timing: new Timing(world.track), car: world.car }, context, SUGO, storage);
+      assert.equal(game.best().time, lap.time);
+      assert.equal(reloaded.best().time, old.time);
+      assert.equal(encode(reloaded.ghost()), old.ghost);
+      assert.equal(reloaded.history()[0].time, lap.time);
+      // Complete another (slower) lap in the same volatile session.
+      const durableSnapshot = persisted;
+      tm.reset(); r = -2;
+      const savedStep = world.step;
+      world.step = () => {
+        world.t += .12; // make this lap slower than the freshly measured PB
+        savedStep();
+      };
+      for (let i = 0; i < 180 && game.last() === lap; i++) game.step();
+      assert.ok(game.last().time > lap.time);
+      assert.equal(game.best().time, lap.time);
+      assert.deepEqual(notices.at(-1), ['card', game.last().time, 'session']);
+      assert.equal(persisted, durableSnapshot, 'subsequent laps must not erase the durable records');
+    } else assert.equal(persisted, seed, 'failure never replaces the old durable record');
+  }
+}
+
 const r5 = JSON.parse(data[resolveLaunchContext('').store]);
 const mf = JSON.parse(data[resolveLaunchContext('?physics=mf').store]);
 assert.notEqual(r5.incompleteBests['sugo:TOY_86'].time, mf.incompleteBests['sugo:TOY_86'].time);
@@ -208,4 +289,4 @@ replayAction(replay, controls, audio, ['TV', 'CHASE'], () => { stopped = true; }
 assert.deepEqual(seen, [false, true]);
 assert.deepEqual(replay, { mode: 1, cam: -1 });
 assert.ok(stopped && audio.muted);
-console.log('Time Attack: full circuit/sprint gates, reversals, track limits, R5/MF repro, and isolated save/reload, course revisions and replay mute dispatch OK');
+console.log('Time Attack: lap gates, replay, record isolation, complete/partial storage failures and reload OK');

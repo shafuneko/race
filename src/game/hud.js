@@ -307,7 +307,7 @@ export class HUD {
     this.toastEl.textContent = text; this.toastEl.className = 'show ' + cls; this.toastT = dur;
   }
 
-  lapCard(lap, pbBefore, medal) {
+  lapCard(lap, pbBefore, medal, saveState = 'saved') {
     $('lcTime').textContent = fmtTime(lap.time);
     const sub = $('lcSub');
     if (lap.invalid) sub.innerHTML = 'トラックリミット違反のため記録されません';
@@ -316,6 +316,8 @@ export class HUD {
       const d = lap.time - pbBefore;
       sub.innerHTML = `${d < 0 ? '自己ベスト更新' : 'ベストとの差'} <b class="${d < 0 ? 'neg' : 'pos'}">${fmtTime(d, true)}</b>` + (medal ? `<span class="medal ${medal.toLowerCase()}">${medal}</span>` : '');
     }
+    if (!lap.invalid && saveState === 'session') sub.append(' ／ この走行のみ（保存できません）');
+    if (!lap.invalid && saveState === 'history') sub.append(' ／ 自己ベスト・ゴーストは保存できません');
     this.card.classList.add('show'); this.cardT = 5;
   }
 
