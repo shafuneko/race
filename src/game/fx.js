@@ -12,6 +12,10 @@ export class SkidMarks {
     g.setAttribute('position', new THREE.BufferAttribute(this.pos, 3).setUsage(THREE.DynamicDrawUsage));
     g.setAttribute('alpha', new THREE.BufferAttribute(this.alpha, 1).setUsage(THREE.DynamicDrawUsage));
     g.setIndex(new THREE.BufferAttribute(idx, 1));
+    // A new WebGL buffer uploads the full array, including queued ranges.
+    for (const attribute of [g.attributes.position, g.attributes.alpha]) {
+      attribute.onUpload(function () { this.clearUpdateRanges(); });
+    }
     const mat = new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
       vertexShader: 'attribute float alpha; varying float va; void main(){ va = alpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
@@ -25,7 +29,8 @@ export class SkidMarks {
     this.geo = g;
   }
   update(car) {
-    let changed = false;
+    const first = this.head;
+    let written = 0;
     for (const w of car.wheels) {
       const on = w.contact && (w.surf === 0 || w.surf === 5 || w.surf === 4 || w.surf === 1);
       const inten = Math.min(1, Math.max(0, (w.slipVel - 2.2) / 6)) * Math.min(1, w.Fz / 2500);
@@ -45,13 +50,28 @@ export class SkidMarks {
         P[b + 6] = cur.x + cur.lx; P[b + 7] = cur.y; P[b + 8] = cur.z + cur.lz;
         P[b + 9] = cur.x - cur.lx; P[b + 10] = cur.y; P[b + 11] = cur.z - cur.lz;
         const A = this.alpha; A[i * 4] = A[i * 4 + 1] = L.a; A[i * 4 + 2] = A[i * 4 + 3] = cur.a;
-        changed = true;
+        written++;
       }
       this.last[w.i] = cur;
     }
-    if (changed) { this.geo.attributes.position.needsUpdate = true; this.geo.attributes.alpha.needsUpdate = true; }
+    if (!written) return;
+    const count = Math.min(written, this.max), tail = Math.min(count, this.max - first);
+    for (const attribute of [this.geo.attributes.position, this.geo.attributes.alpha]) {
+      const stride = 4 * attribute.itemSize;
+      attribute.addUpdateRange(first * stride, tail * stride);
+      if (count > tail) attribute.addUpdateRange(0, (count - tail) * stride);
+      attribute.needsUpdate = true;
+    }
   }
-  clear() { this.alpha.fill(0); this.geo.attributes.alpha.needsUpdate = true; this.last = [null, null, null, null]; }
+  clear() {
+    this.alpha.fill(0);
+    const attribute = this.geo.attributes.alpha;
+    attribute.clearUpdateRanges();
+    // Keep this as an explicit full range: new marks may be queued before upload.
+    attribute.addUpdateRange(0, this.alpha.length);
+    attribute.needsUpdate = true;
+    this.last = [null, null, null, null];
+  }
 }
 
 export class Smoke {
