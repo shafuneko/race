@@ -13,12 +13,12 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 const src = readFileSync(new URL('../src/game/main.js', import.meta.url), 'utf8');
 const from = src.indexOf('const GradeShader ='), to = src.indexOf('let carView, ghostView;');
 assert.ok(from >= 0 && to > from);
-function mount(level, post) {
+function mount(level, post, photo = null) {
   const settings = { post }, disposers = [];
   const fx = runInNewContext(src.slice(from, to) + '\n({ setupPost, read: () => composer })', {
     THREE, EffectComposer, RenderPass, UnrealBloomPass, OutputPass, ShaderPass,
     renderer: { getPixelRatio: () => 1.5 }, scene: new THREE.Scene(), camera: new THREE.PerspectiveCamera(),
-    innerWidth: 480, innerHeight: 320, settings, quality: { level }, sceneNeedsFrame: true, disposers,
+    innerWidth: 480, innerHeight: 320, settings, photo, quality: { level }, sceneNeedsFrame: true, disposers,
   });
   return {
     read: fx.read,
@@ -45,11 +45,34 @@ for (const level of ['mid', 'low']) {
   assert.equal(game.select(true), null);
   game.exit();
 }
+const photo = { grade: { sat: .93, con: 1.06, lift: .023, toe: .1 } };
+function checkTargets(composer) {
+  const [geometry, bloom, output, grade] = composer.passes;
+  assert.deepEqual([geometry.needsSwap, bloom.needsSwap, output.needsSwap, grade.needsSwap], [false, false, true, true]);
+  assert.ok(composer.renderToScreen);
+  const [scene, intermediate] = [composer.readBuffer, composer.writeBuffer];
+  const options = () => {
+    assert.equal(scene.samples, 4);
+    assert.equal(scene.depthBuffer, true);
+    assert.equal(intermediate.samples, 0);
+    assert.equal(intermediate.depthBuffer, false);
+    assert.equal(scene.texture.type, intermediate.texture.type);
+    assert.equal(scene.texture.type, THREE.HalfFloatType);
+  };
+  options();
+  composer.setPixelRatio(1.75);
+  composer.setSize(511, 301);
+  options();
+  assert.equal(intermediate.width, scene.width);
+  assert.equal(intermediate.height, scene.height);
+}
+
 for (const initial of [true, false]) {
-  const game = mount('high', initial);
+  const game = mount('high', initial, initial ? photo : null);
   assert.equal(!!game.read(), initial);
   const first = game.select(true);
   assert.ok(first);
+  checkTargets(first);
   const checkFirst = track(first);
   assert.equal(game.select(true) === first, true, 'pressing the active ON must reuse the chain');
   checkFirst(0);
@@ -58,6 +81,7 @@ for (const initial of [true, false]) {
   assert.equal(game.select(false), null);
   const next = game.select(true);
   assert.notEqual(next, first);
+  checkTargets(next);
   const checkNext = track(next);
   checkNext(0);
   game.exit();
