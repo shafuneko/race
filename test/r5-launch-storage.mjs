@@ -12,7 +12,7 @@ const old = JSON.stringify({settings:{quality:'mid',volume:.45,tc:false},bests:{
 const seed = {[MF.store]:old,[preview.store]:'{"test":"kept"}',[MF.lastSession]:'"old-last"',[preview.lastSession]:'"test-last"'};
 const quota = () => Object.assign(new Error('test capacity'), {name:'QuotaExceededError'});
 const source = readFileSync(new URL('../src/game/main.js',import.meta.url),'utf8');
-const a = source.indexOf('function saveStore('), b = source.indexOf('\nconst store = loadStore();',a);
+const a = source.indexOf('function loadStore()'), b = source.indexOf('\nconst store = loadStore();',a);
 assert(a >= 0 && b > a, 'production saveStore extraction anchors');
 const exactSave = new Function('persistence','writeReplayStore','r5','sessionStorage','localStorage','storeKey','console',
   source.slice(a,b)+'\nreturn saveStore;');
