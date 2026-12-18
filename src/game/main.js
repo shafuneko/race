@@ -69,7 +69,7 @@ const b64 = {
   dec(str) { const s = atob(str); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); },
 };
 function loadStore() { try { return JSON.parse((r5 ? sessionStorage : localStorage).getItem(storeKey)) || {}; } catch { return {}; } }
-function saveStore(o, optionalBoostRecord, changedSettings = [], removedBestKey = null) {
+function saveStore(o, optionalBoostRecord, changedSettings = [], removedBestKey = null, lapUpdate = null) {
   let payload = o;
   const latestStore = loadStore();
   if (o.settings) {
@@ -103,6 +103,30 @@ function saveStore(o, optionalBoostRecord, changedSettings = [], removedBestKey 
     }
     payload = { ...payload, bests };
     if (Object.keys(archived).length || latestStore.incompleteBests || o.incompleteBests) payload.incompleteBests = archived;
+  }
+  // Merge only this action into the saved history and sector minima. A tab
+  // changing settings has no timing changes to write back.
+  if (Array.isArray(latestStore.history) || Array.isArray(o.history) || lapUpdate?.row || removedBestKey !== null) {
+    let rows = latestStore.history || o.history || [];
+    if (removedBestKey !== null) rows = rows.filter(h => (h.code || 'FR') !== removedBestKey);
+    if (lapUpdate?.row) rows = [lapUpdate.row, ...rows].slice(0, 50);
+    o.history = rows;
+  }
+  if (latestStore.splits || o.splits || lapUpdate?.splits || removedBestKey !== null) {
+    const splits = { ...(latestStore.splits || o.splits) };
+    if (removedBestKey !== null) delete splits[removedBestKey];
+    if (lapUpdate?.splits) {
+      const { key, values } = lapUpdate.splits;
+      let previous = splits[key];
+      const archived = o.incompleteBests?.[key] || latestStore.incompleteBests?.[key];
+      if (archived && previous?.length === 1 && previous[0] === archived.time) previous = null;
+      splits[key] = values.map((v, i) => previous?.[i] == null ? v : Math.min(previous[i], v));
+    }
+    o.splits = splits;
+  }
+  if (payload !== o) {
+    if (o.history) payload.history = o.history;
+    if (o.splits) payload.splits = o.splits;
   }
   try {
     persistence?.beginWrite();
@@ -386,10 +410,9 @@ applySettings();
 store.bests = store.bests || {};
 if (store.best) { store.bests.FR = store.best; delete store.best; for (const h of store.history || []) h.code = h.code || 'FR'; saveStore(store); }
 let bestGhost = null;
-let history = store.history || [];
 const { curCode, codeOf, setupCode } = courseKeys(LAY, settings);
 function visibleHistory() {
-  return history.filter(h => h.time !== store.incompleteBests?.[h.code || 'FR']?.time);
+  return (store.history || []).filter(h => h.time !== store.incompleteBests?.[h.code || 'FR']?.time);
 }
 function bestSplits() {
   const key = curCode(), splits = store.splits?.[key], incomplete = store.incompleteBests?.[key];
@@ -652,16 +675,11 @@ function onEvent(e) {
     hud.sector(2, lap.time, lap.prevBest, bestSplits());
     if (!lap.invalid) {
       // all-time best split per sector (purple)
-      store.splits = store.splits || {};
-      const prev = bestSplits() || [];
-      const sp = lap.sectors.map((t, k) => t - (k > 0 ? lap.sectors[k - 1] : 0));
-      store.splits[curCode()] = sp.map((v, k) => (prev[k] == null || v < prev[k] ? v : prev[k]));
-      saveStore(store);
+      const values = lap.sectors.map((t, k) => t - (k > 0 ? lap.sectors[k - 1] : 0));
+      saveStore(store, undefined, [], null, { splits: { key: curCode(), values } });
     }
-    history.unshift({ time: lap.time, invalid: lap.invalid, date: Date.now(), code: curCode() });
-    history = history.slice(0, 50);
-    store.history = history;
-    const historySaved = saveStore(store);
+    const row = { time: lap.time, invalid: lap.invalid, date: Date.now(), code: curCode() };
+    const historySaved = saveStore(store, undefined, [], null, { row });
     if (tm.best === lap) {
       // Timing emits 'best' just after this 'lap'. Wait for its replay write
       // before telling the driver what survived.
@@ -853,7 +871,7 @@ const ui = createUI({
   quick: () => { if (CITY) return restart(); world.quickStart(); resetRun(); },
   restart: () => { restart(); },
   startReplay, stopReplay, cycleReplayCam: () => { if (replay) { replay.mode = (replay.mode + 1) % RCAM.length; replay.cam = -1; } },
-  deleteRecords: () => { delete store.bests[curCode()]; if (store.incompleteBests) delete store.incompleteBests[curCode()]; if (store.splits) delete store.splits[curCode()]; history = history.filter((h) => (h.code || 'FR') !== curCode()); store.history = history; saveStore(store, undefined, [], curCode()); bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; bestReplayShaft = null; world.timing.best = null; },
+  deleteRecords: () => { delete store.bests[curCode()]; if (store.incompleteBests) delete store.incompleteBests[curCode()]; saveStore(store, undefined, [], curCode()); bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; bestReplayShaft = null; world.timing.best = null; },
   toTitle: () => onExit({ draft: currentDraft() }),
   startRace, quitRace: () => quitRace(), isRacing: () => !!raceMode, raceResult,
   course: () => ({ id: settings.course, name: LAY.name, jp: LAY.jp, length: track.raceLength, tag: catalog.find((c) => c.id === LAY.id)?.tag || '' }),
