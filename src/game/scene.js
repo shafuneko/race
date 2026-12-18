@@ -393,6 +393,19 @@ function makeTextures(venue = 'KIRISHIMA RING', sugo = false, printed = false) {
 }
 
 export const grassTime = { value: 0 };
+export function makeGrandstandStep(crowdMat, standMat) {
+  const geometry = new THREE.BoxGeometry(56, 0.9, 1.6);
+  const faces = geometry.groups;
+  // Box faces are ordered +X/-X, +Y/-Y, +Z/-Z. Join just the
+  // adjacent index ranges that already share a material on this mesh.
+  geometry.groups = [0, 2, 4].map((i, pair) => ({
+    start: faces[i].start,
+    count: faces[i].count + faces[i + 1].count,
+    materialIndex: pair === 1 ? 1 : 0,
+  }));
+  return new THREE.Mesh(geometry, [crowdMat, standMat]);
+}
+
 export function buildWorld(scene, track, quality, terrain) {
   const sugoGround = track.layout.id === 'sugo';
   const suzukaFull = track.layout.id === 'suzuka';
@@ -1360,7 +1373,7 @@ export function buildWorld(scene, track, quality, terrain) {
       if (real && !clearOfRoad(p.x, p.z, p.yaw - stSide * Math.PI / 2, 29, -14, 2)) continue;
       const grp = new THREE.Group();
       for (let k = 0; k < 8; k++) {
-        const step = new THREE.Mesh(new THREE.BoxGeometry(56, 0.9, 1.6), [crowdMat, crowdMat, standMat, standMat, crowdMat, crowdMat]);
+        const step = makeGrandstandStep(crowdMat, standMat);
         step.position.set(0, 0.45 + k * 0.9, -k * 1.6);
         step.castShadow = k === 7; step.receiveShadow = true;
         grp.add(step);
