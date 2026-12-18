@@ -39,7 +39,8 @@ const fixture = new Function('env', `
 for (const search of ['', '?physics=mf']) {
   const context = resolveLaunchContext(search), other = resolveLaunchContext(search ? '' : '?physics=mf');
   const key = 'sugo:TOY_86', otherKey = 'sugo:NIS_S15', row = (time, code = key) => ({time, code, date:time});
-  const original = JSON.stringify({ bests: {}, settings:{volume:.8}, history:[row(110),row(90,otherKey)],
+  const oldBest = {time:110, ghost:'saved-86'}, otherBest = {time:90, ghost:'saved-s15'};
+  const original = JSON.stringify({ bests: {[key]:oldBest, [otherKey]:otherBest}, settings:{volume:.8}, history:[row(110),row(90,otherKey)],
     splits:{[key]:[36,37,37], [otherKey]:[30,31,29]} });
   const values = new Map([[context.store, original],[other.store, original]]);
   const localStorage = {getItem: k => values.get(k) ?? null, setItem: (k,v) => { values.set(k,v); }};
@@ -59,6 +60,8 @@ for (const search of ['', '?physics=mf']) {
   a.settingsSave();
   const emptied = read();
   assert.equal(emptied.splits[key], undefined);
+  assert.equal(emptied.bests[key], undefined);
+  assert.deepEqual(emptied.bests[otherKey], otherBest);
   assert.deepEqual(emptied.splits[otherKey], [30,31,29]);
   assert.deepEqual(emptied.history.map(h => h.time), [90]);
   assert.match(open().board(), /class="empty"/);

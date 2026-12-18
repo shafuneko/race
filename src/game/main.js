@@ -69,7 +69,7 @@ const b64 = {
   dec(str) { const s = atob(str); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); },
 };
 function loadStore() { try { return JSON.parse((r5 ? sessionStorage : localStorage).getItem(storeKey)) || {}; } catch { return {}; } }
-function saveStore(o, optionalBoostRecord, changedSettings = [], removedRecordsKey = null, lapUpdate = null) {
+function saveStore(o, optionalBoostRecord, changedSettings = [], removedBestKey = null, lapUpdate = null) {
   let payload = o;
   const latestStore = loadStore();
   if (o.settings) {
@@ -82,17 +82,39 @@ function saveStore(o, optionalBoostRecord, changedSettings = [], removedRecordsK
       payload.settings[key] = latest[key];
     }
   }
+  if (!persistence?.isVolatile() && latestStore.bests && o.bests) {
+    // History/settings writes must not republish this tab's stale PBs.
+    const bests = { ...latestStore.bests };
+    const archived = { ...latestStore.incompleteBests, ...o.incompleteBests };
+    if (latestStore.best && o.bests.FR && !bests.FR) bests.FR = o.bests.FR;
+    for (const [key, old] of Object.entries(archived)) {
+      const current = bests[key];
+      if (old && current?.time === old.time && current?.ghost === old.ghost) delete bests[key];
+    }
+    const incoming = optionalBoostRecord && Object.entries(o.bests).find(([, r]) => r === optionalBoostRecord);
+    if (incoming) {
+      const [key, record] = incoming;
+      if (!Number.isFinite(bests[key]?.time) || record.time < bests[key].time) bests[key] = record;
+      else o.bests[key] = bests[key];
+    }
+    if (removedBestKey !== null) {
+      delete bests[removedBestKey];
+      delete archived[removedBestKey];
+    }
+    payload = { ...payload, bests };
+    if (Object.keys(archived).length || latestStore.incompleteBests || o.incompleteBests) payload.incompleteBests = archived;
+  }
   // Merge only this action into the saved history and sector minima. A tab
   // changing settings has no timing changes to write back.
-  if (Array.isArray(latestStore.history) || Array.isArray(o.history) || lapUpdate?.row || removedRecordsKey !== null) {
+  if (Array.isArray(latestStore.history) || Array.isArray(o.history) || lapUpdate?.row || removedBestKey !== null) {
     let rows = latestStore.history || o.history || [];
-    if (removedRecordsKey !== null) rows = rows.filter(h => (h.code || 'FR') !== removedRecordsKey);
+    if (removedBestKey !== null) rows = rows.filter(h => (h.code || 'FR') !== removedBestKey);
     if (lapUpdate?.row) rows = [lapUpdate.row, ...rows].slice(0, 50);
     o.history = rows;
   }
-  if (latestStore.splits || o.splits || lapUpdate?.splits || removedRecordsKey !== null) {
+  if (latestStore.splits || o.splits || lapUpdate?.splits || removedBestKey !== null) {
     const splits = { ...(latestStore.splits || o.splits) };
-    if (removedRecordsKey !== null) delete splits[removedRecordsKey];
+    if (removedBestKey !== null) delete splits[removedBestKey];
     if (lapUpdate?.splits) {
       const { key, values } = lapUpdate.splits;
       let previous = splits[key];
@@ -679,9 +701,14 @@ function onEvent(e) {
     if (bestReplayLoad) saved.xl1 = { key, data: b64.enc(bestReplayLoad.samples), savedAt: Date.now() };
     if (bestReplayShaft) saved.xs1 = { key, data: writeReplayShaft(bestReplayShaft) };
     const persisted = saveStore(store, saved);
+    const newBest = store.bests[key] === saved;
+    if (!newBest) {
+      loadBest();
+      lap.prevBest = tm.best;
+    }
     showLapResult(lap, persisted ? 'saved' : lapWithSavedHistory === lap ? 'history' : 'session');
     lapWithSavedHistory = null;
-    if (prev && persisted) hud.message('自己ベスト更新', 'best', 2.5);
+    if (prev && persisted && newBest) hud.message('自己ベスト更新', 'best', 2.5);
   } else if (e.type === 'invalid') {
     hud.message('トラックリミット違反 ― このラップは無効', 'bad', 2.5);
   }
@@ -882,7 +909,10 @@ addEventListener('keydown', (e) => {
     } });
     disposers.push(() => inspector.destroy());
   }
-  if(paused||ui.isOpen()){showInspector(lastTrace?.t===world.t?lastTrace.trace:null);}
+  if(paused||ui.isOpen()){
+    const sameState=lastTrace?.t===world.t&&lastTrace.epoch===car.controlEpoch;
+    showInspector(sameState?lastTrace.trace:null);
+  }
   else deferredInspector=true;
 }, { capture: true, signal });
 function showInspector(trace){
@@ -981,6 +1011,7 @@ function frame(now) {
       const beforeCut = recordCut ? engineCutFlags(car) : 0;
       if (recordCut && recShaft && recShaft.epoch !== cutEpoch) captureReplayShaftEdge(recShaft, from, car);
       const trace=deferredInspector?makeForceTrace():null;
+      const traceEpoch=trace?car.controlEpoch:null;
       if(trace){car.forceTrace=trace;try{world.step();}finally{car.forceTrace=null;}}
       else world.step();
       // Capture a completed tick before lap/Best/start events can replace
@@ -996,7 +1027,10 @@ function frame(now) {
         recordReplaySample();
       }
       if (world.events.length) { for (const e of world.events) onEvent(e); world.events.length = 0; }
-      if(trace){lastTrace={t:world.t,trace};acc=0;showInspector(trace);return;}
+      // Recovering or restarting can reset the car during or between ticks.
+      if(trace){lastTrace=traceEpoch===car.controlEpoch?{t:world.t,epoch:traceEpoch,trace}:null;
+        acc=0;showInspector(lastTrace?.trace??null);return;
+      }
     }
     // A respawn can also pick the requested gear, but is not a shift.
     if (car.gear !== gearBefore && (car.auto ||

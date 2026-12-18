@@ -73,6 +73,7 @@ jobs:
           set -e
           npm ci
           node test/r5-preview-smoke.mjs
+          node test/grandstand-groups.mjs
           bash build.sh
           test -s dist/index.html
           test -s dist/game.js
