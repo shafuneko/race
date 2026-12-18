@@ -38,6 +38,7 @@ jobs:
           node test/replay-clock.mjs
           node test/replay-vehicle-context.mjs
           node test/touge-stations.mjs
+          node test/shared-tab-lap-stats.mjs
           node test/r44-numerics.mjs
           node test/r58-tcs-corner-brake.mjs
           node test/reflection-faces.mjs
