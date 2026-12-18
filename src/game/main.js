@@ -981,9 +981,8 @@ function frame(now) {
         recordReplaySample();
       }
       if (world.events.length) { for (const e of world.events) onEvent(e); world.events.length = 0; }
-      if(trace){
-        // Recovering or restarting can reset the car during or between ticks.
-        lastTrace=traceEpoch===car.controlEpoch?{t:world.t,epoch:traceEpoch,trace}:null;
+      // Recovering or restarting can reset the car during or between ticks.
+      if(trace){lastTrace=traceEpoch===car.controlEpoch?{t:world.t,epoch:traceEpoch,trace}:null;
         acc=0;showInspector(lastTrace?.trace??null);return;
       }
     }
