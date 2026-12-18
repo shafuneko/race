@@ -69,17 +69,40 @@ const b64 = {
   dec(str) { const s = atob(str); const u = new Uint8Array(s.length); for (let i = 0; i < s.length; i++) u[i] = s.charCodeAt(i); return new Float32Array(u.buffer); },
 };
 function loadStore() { try { return JSON.parse((r5 ? sessionStorage : localStorage).getItem(storeKey)) || {}; } catch { return {}; } }
-function saveStore(o, optionalBoostRecord, changedSettings = []) {
+function saveStore(o, optionalBoostRecord, changedSettings = [], removedBestKey = null) {
   let payload = o;
+  const latestStore = loadStore();
   if (o.settings) {
     // The active tab keeps its own mix. Persist this tab's explicit audio
     // edits, but don't copy stale volume/mode over another tab's choices.
-    const latest = launchPreferences(loadStore().settings);
+    const latest = launchPreferences(latestStore.settings);
     for (const key of ['volume', 'engineSynth']) {
       if (changedSettings.includes(key) || latest[key] === undefined || latest[key] === o.settings[key]) continue;
       if (payload === o) payload = { ...o, settings: { ...o.settings } };
       payload.settings[key] = latest[key];
     }
+  }
+  if (!persistence?.isVolatile() && latestStore.bests && o.bests) {
+    // History/settings writes must not republish this tab's stale PBs.
+    const bests = { ...latestStore.bests };
+    const archived = { ...latestStore.incompleteBests, ...o.incompleteBests };
+    if (latestStore.best && o.bests.FR && !bests.FR) bests.FR = o.bests.FR;
+    for (const [key, old] of Object.entries(archived)) {
+      const current = bests[key];
+      if (old && current?.time === old.time && current?.ghost === old.ghost) delete bests[key];
+    }
+    const incoming = optionalBoostRecord && Object.entries(o.bests).find(([, r]) => r === optionalBoostRecord);
+    if (incoming) {
+      const [key, record] = incoming;
+      if (!Number.isFinite(bests[key]?.time) || record.time < bests[key].time) bests[key] = record;
+      else o.bests[key] = bests[key];
+    }
+    if (removedBestKey !== null) {
+      delete bests[removedBestKey];
+      delete archived[removedBestKey];
+    }
+    payload = { ...payload, bests };
+    if (Object.keys(archived).length || latestStore.incompleteBests || o.incompleteBests) payload.incompleteBests = archived;
   }
   try {
     persistence?.beginWrite();
@@ -660,9 +683,14 @@ function onEvent(e) {
     if (bestReplayLoad) saved.xl1 = { key, data: b64.enc(bestReplayLoad.samples), savedAt: Date.now() };
     if (bestReplayShaft) saved.xs1 = { key, data: writeReplayShaft(bestReplayShaft) };
     const persisted = saveStore(store, saved);
+    const newBest = store.bests[key] === saved;
+    if (!newBest) {
+      loadBest();
+      lap.prevBest = tm.best;
+    }
     showLapResult(lap, persisted ? 'saved' : lapWithSavedHistory === lap ? 'history' : 'session');
     lapWithSavedHistory = null;
-    if (prev && persisted) hud.message('自己ベスト更新', 'best', 2.5);
+    if (prev && persisted && newBest) hud.message('自己ベスト更新', 'best', 2.5);
   } else if (e.type === 'invalid') {
     hud.message('トラックリミット違反 ― このラップは無効', 'bad', 2.5);
   }
@@ -825,7 +853,7 @@ const ui = createUI({
   quick: () => { if (CITY) return restart(); world.quickStart(); resetRun(); },
   restart: () => { restart(); },
   startReplay, stopReplay, cycleReplayCam: () => { if (replay) { replay.mode = (replay.mode + 1) % RCAM.length; replay.cam = -1; } },
-  deleteRecords: () => { delete store.bests[curCode()]; if (store.incompleteBests) delete store.incompleteBests[curCode()]; if (store.splits) delete store.splits[curCode()]; history = history.filter((h) => (h.code || 'FR') !== curCode()); store.history = history; saveStore(store); bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; bestReplayShaft = null; world.timing.best = null; },
+  deleteRecords: () => { delete store.bests[curCode()]; if (store.incompleteBests) delete store.incompleteBests[curCode()]; if (store.splits) delete store.splits[curCode()]; history = history.filter((h) => (h.code || 'FR') !== curCode()); store.history = history; saveStore(store, undefined, [], curCode()); bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; bestReplayShaft = null; world.timing.best = null; },
   toTitle: () => onExit({ draft: currentDraft() }),
   startRace, quitRace: () => quitRace(), isRacing: () => !!raceMode, raceResult,
   course: () => ({ id: settings.course, name: LAY.name, jp: LAY.jp, length: track.raceLength, tag: catalog.find((c) => c.id === LAY.id)?.tag || '' }),
