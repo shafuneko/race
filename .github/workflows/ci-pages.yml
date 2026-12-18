@@ -41,6 +41,7 @@ jobs:
           node test/r44-numerics.mjs
           node test/r58-tcs-corner-brake.mjs
           node test/reflection-faces.mjs
+          node test/grandstand-groups.mjs
           node test/camera-start-dt.mjs
           node test/r5-draft-clear.mjs
           node test/r5-main-optin.mjs
@@ -72,7 +73,6 @@ jobs:
           set -e
           npm ci
           node test/r5-preview-smoke.mjs
-          node test/grandstand-groups.mjs
           bash build.sh
           test -s dist/index.html
           test -s dist/game.js
