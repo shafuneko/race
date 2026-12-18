@@ -863,7 +863,10 @@ addEventListener('keydown', (e) => {
     } });
     disposers.push(() => inspector.destroy());
   }
-  if(paused||ui.isOpen()){showInspector(lastTrace?.t===world.t?lastTrace.trace:null);}
+  if(paused||ui.isOpen()){
+    const sameState=lastTrace?.t===world.t&&lastTrace.epoch===car.controlEpoch;
+    showInspector(sameState?lastTrace.trace:null);
+  }
   else deferredInspector=true;
 }, { capture: true, signal });
 function showInspector(trace){
@@ -962,6 +965,7 @@ function frame(now) {
       const beforeCut = recordCut ? engineCutFlags(car) : 0;
       if (recordCut && recShaft && recShaft.epoch !== cutEpoch) captureReplayShaftEdge(recShaft, from, car);
       const trace=deferredInspector?makeForceTrace():null;
+      const traceEpoch=trace?car.controlEpoch:null;
       if(trace){car.forceTrace=trace;try{world.step();}finally{car.forceTrace=null;}}
       else world.step();
       // Capture a completed tick before lap/Best/start events can replace
@@ -977,7 +981,11 @@ function frame(now) {
         recordReplaySample();
       }
       if (world.events.length) { for (const e of world.events) onEvent(e); world.events.length = 0; }
-      if(trace){lastTrace={t:world.t,trace};acc=0;showInspector(trace);return;}
+      if(trace){
+        // Recovering or restarting can reset the car during or between ticks.
+        lastTrace=traceEpoch===car.controlEpoch?{t:world.t,epoch:traceEpoch,trace}:null;
+        acc=0;showInspector(lastTrace?.trace??null);return;
+      }
     }
     // A respawn can also pick the requested gear, but is not a shift.
     if (car.gear !== gearBefore && (car.auto ||
