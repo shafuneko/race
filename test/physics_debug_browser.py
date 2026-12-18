@@ -119,9 +119,36 @@ with sync_playwright() as p:
     page.screenshot(path=str(out/"top-view.png"),animations="disabled")
     h,w=count_pixels(page)
     assert max(h,w)>20, (h,w)
+    # A pit restart can settle the car without advancing the world clock.
+    # Batch menu actions inside one browser task so no physics tick can hide the stale trace.
+    restarted=page.evaluate("""() => {
+      const game=window.__game;
+      const before=[game.world.t,game.car.controlEpoch];
+      document.querySelector('.rr-pdbg [data-exit]').click();
+      game.ui.show('pause');
+      document.querySelector('#scrPause [data-act=restart]').click();
+      game.ui.show('pause');
+      document.activeElement?.blur();
+      window.dispatchEvent(new KeyboardEvent('keydown',{code:'F8',bubbles:true,cancelable:true}));
+      const d=document.querySelector('.rr-pdbg');
+      return {before,after:[game.world.t,game.car.controlEpoch],open:d.open,closure:d.dataset.closure};
+    }""")
+    assert restarted["open"]
+    assert restarted["before"][0]==restarted["after"][0]
+    assert restarted["before"][1]!=restarted["after"][1]
+    assert restarted["closure"]=="", restarted
+    dialog.get_by_role("button",name="車体・空力").click()
+    dialog.get_by_role("button",name="数値を見る").click()
+    expect(dialog.get_by_text("走行中にF8を押すと、この項目も計測できます。")).to_be_visible()
+    dialog.get_by_role("button",name="終了 · F8 / Esc").click()
+    page.locator("#scrPause [data-act=resume]:visible").click()
+    page.evaluate("document.activeElement?.blur()")
+    page.wait_for_function("(t) => window.__game.world.t>t",arg=restarted["after"][0])
+    page.keyboard.press("F8")
+    expect(dialog).to_be_visible()
+    assert float(dialog.get_attribute("data-closure")) < 1e-7, "new trace was not captured after restart"
     page.keyboard.press("F8")
     expect(dialog).to_have_count(0)
-    page.wait_for_function("window.__game.world.t>"+str(t))
     assert not errors, errors
     print("PASS real launcher, F8 in run/pause, world clock freeze/resume, aligned 4-row loads, force modes and rendered force colors",json.dumps(rows,ensure_ascii=False))
     browser.close()
