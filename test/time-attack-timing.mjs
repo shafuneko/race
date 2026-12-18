@@ -290,3 +290,45 @@ assert.deepEqual(seen, [false, true]);
 assert.deepEqual(replay, { mode: 1, cam: -1 });
 assert.ok(stopped && audio.muted);
 console.log('Time Attack: lap gates, replay, record isolation, complete/partial storage failures and reload OK');
+
+for (const search of ['', '?physics=mf']) {
+  const context = resolveLaunchContext(search);
+  const other = resolveLaunchContext(search ? '' : '?physics=mf');
+  const otherBefore = data[other.store];
+  const nativeWorld = new World(buildSpec('F', 'RWD', null, 'I6_NA', 'TOY_86'), SUGO,
+    undefined, { tireMode: context.physics });
+  const key = 'sugo:TOY_86', old = { time: 110, sectors: [36, 74, 110],
+    trace: encode(new Float32Array(2)), ghost: encode(new Float32Array(16)) };
+  data[context.store] = JSON.stringify({ bests: { [key]: old } });
+  function makeTab(lapTime, lateral) {
+    const track = nativeWorld.track, timing = new Timing(track);
+    const world = { track, timing, t: 0, events: [], car: nativeWorld.car };
+    let r = -2;
+    const steps = Math.ceil((timing.L - 3) / 5), dt = lapTime / steps;
+    world.step = () => {
+      const s = SUGO.startS + r, p = track.poseAt(s, lateral);
+      world.car.pos.set(p.x, p.y, p.z);
+      timing.update(world.t += dt, s, false, world.events);
+      r += 5;
+    };
+    const tab = session(world, context);
+    return { tab, finish() { for (let n = 0; n < steps + 5 && !timing.lastLap; n++) tab.step(); assert.equal(timing.lastLap?.sectors.length, 3); } };
+  }
+  const a = makeTab(105, 1), b = makeTab(100, -1);
+  assert.equal(a.tab.best().time, 110);
+  assert.equal(b.tab.best().time, 110);
+  b.finish();
+  const winner = JSON.parse(data[context.store]).bests[key];
+  assert.ok(Math.abs(winner.time - 100) < 1e-8);
+  assert.equal(winner.ghost, encode(b.tab.ghost()));
+  a.finish();
+  assert.deepEqual(JSON.parse(data[context.store]).bests[key], winner);
+  assert.equal(a.tab.best().time, winner.time);
+  assert.equal(encode(a.tab.ghost()), winner.ghost);
+  assert.ok(Math.abs(a.tab.last().time - 105) < 1e-8);
+  const reload = session({ timing: new Timing(nativeWorld.track), car: nativeWorld.car }, context);
+  assert.equal(reload.best().time, winner.time);
+  assert.equal(encode(reload.ghost()), winner.ghost);
+  assert.equal(data[other.store], otherBefore);
+  console.log('Shared ' + context.physics + ' save: 100 s and its ghost survive the stale tab’s 105 s');
+}
