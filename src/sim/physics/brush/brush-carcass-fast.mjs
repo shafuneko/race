@@ -1,9 +1,18 @@
 // Research only: same interface equations as R5h, damped Newton with warm start.
 import {CarcassBrush} from './brush-carcass.mjs';
 export class FastCarcassBrush extends CarcassBrush {
+  #saved;
   constructor(...args){super(...args);this.lastUx=0;this.lastUy=0;this.fallbacks=0;}
   step(dt,vx,vy,tread,D){
-    const b=this.brush,x=b.x.slice(),y=b.y.slice(),z=b.z?.slice();
+    const b=this.brush;
+    let saved=this.#saved;
+    // Reuse the trial rollback buffers; retain the same beginning-of-step state.
+    if(!saved||saved.brush!==b||saved.x.length!==b.x.length||saved.y.length!==b.y.length||saved.z?.length!==b.z?.length){
+      saved=this.#saved={brush:b,x:b.x.slice(),y:b.y.slice(),z:b.z?.slice()};
+    }else{
+      saved.x.set(b.x);saved.y.set(b.y);if(saved.z)saved.z.set(b.z);
+    }
+    const {x,y,z}=saved;
     const ox=this.qx,oy=this.qy,dx=this.Cx+dt*this.Kx,dy=this.Cy+dt*this.Ky;
     let evaluations=0;
     const restore=()=>{b.x.set(x);b.y.set(y);if(z)b.z.set(z);};
