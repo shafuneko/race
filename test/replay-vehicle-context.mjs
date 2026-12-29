@@ -18,7 +18,7 @@ const exercise = new Function('courseKeys', `
   const store={bests:{},setups:{}};
   const buildSpec=(a,b,c,d,e)=>({carId:e,gears:[]});
   const setTractionMode=noop, tyreStart=noop, buildViews=noop, buildLineMesh=noop, respawnHome=noop, resetRun=noop;
-  const hud={message:noop}, ui={close:noop,refresh:noop}, ghostView={root:{}}, skids={clear:noop}, audio={resetCoastSource:noop};
+  const hud={message:noop}, ui={close:noop,refresh:noop}, ghostView={root:{}}, skids={clear:noop}, audio={resetCoastSource:noop}, effects={reset:noop};
   const document={body:{classList:{add:noop,remove:noop}}};
   const checkReplayCuts=noop,checkReplayLoad=noop,checkReplayShaft=noop,readReplayCuts=noop,readReplayLoad=noop,readReplayShaft=noop;
   ${fragment('const b64 =','function loadStore()')}
