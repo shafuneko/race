@@ -73,7 +73,7 @@ for (const sprint of [false, true]) {
   timing.reset(); tick(-1); tick(0); check('start');
 }
 
-const source = readFileSync(new URL('../src/game/main.js', import.meta.url), 'utf8');
+const source = readFileSync(new URL('../src/game/main.js', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
 function fragment(from, to) {
   const i = source.indexOf(from), j = source.indexOf(to, i + 1);
   assert.ok(i >= 0 && j > i, from + ' production source anchors');
@@ -104,7 +104,7 @@ function session(world, context, layout = SUGO, storage = backing, notices = [])
   };
   tx?.persistence?.onVolatile(() => hud.message('記録を保存できません'));
   const env = { ...replaySource, ...replayCut, ...replayShaft, courseKeys, LAY: layout, world, settings: { course: 'sugo', engine: 'F', drive: 'RWD', motor: 'I6_NA', car: 'TOY_86' },
-    raceMode: null, medalFor: () => null, hud, console: { warn() {} },
+    raceMode: null, traffic: null, medalFor: () => null, hud, console: { warn() {} },
     r5, storeKey: context.store, sessionStorage: tx?.storage, persistence: tx?.persistence, localStorage: storage };
   const game = new Function(...Object.keys(env), body)(...Object.values(env));
   tx?.commit();
