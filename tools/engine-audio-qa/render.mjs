@@ -1,4 +1,6 @@
-import { writeFileSync,mkdirSync,existsSync } from 'node:fs';
+import { firingOrderMain, firingPreset } from '../../src/game/enginesound/firing-order.js';
+import { buildSpec } from '../../src/sim/carspec.js';
+import { readFileSync,writeFileSync,mkdirSync,existsSync } from 'node:fs';
 import { performance } from 'node:perf_hooks';
 import { engineWorkletMain } from '../../src/game/enginesound/worklet.js';
 import { mechWorkletMain } from '../../src/game/enginesound/mech.js';
@@ -23,8 +25,10 @@ function hist(t,e){
  if(t<7.55){const f=(t-6.65)/.9;return [interp(3200,5200,f),.86,.94,0,e.turbo?.85*f:0];}
  return [interp(5200,3000,(t-7.55)/.45),0,0,0,0];
 }
+const module = new WebAssembly.Module(readFileSync(new URL('../firing-order/firing-order.wasm', import.meta.url)));
+const ids = { S15:'NIS_S15', GT86:'TOY_86', '720S':'MCL_720S' };
 const report={sr, block:B, variants:[], exterior:1, cockpit:0, duration:N/sr, steady:[2.1,3.0,3600]};
-for(const [model,fn,div,nc] of [['classic',engineWorkletMain,1,2],['mech',mechWorkletMain,1,3],['lite',mechWorkletMain,2,3]]){
+for(const [model,fn,div,nc] of [['classic',engineWorkletMain,1,2],['mech',firingOrderMain,1,2],['lite',mechWorkletMain,2,3]]){
  if(process.env.MODELS&&!process.env.MODELS.split(',').includes(model))continue;
  for(const [label,[key,cyl]] of Object.entries(engines)){
   if(process.env.ENGINES&&!process.env.ENGINES.split(',').includes(label))continue;
@@ -34,11 +38,22 @@ for(const [model,fn,div,nc] of [['classic',engineWorkletMain,1,2],['mech',mechWo
    if(process.env.SELECTION&&!process.env.SELECTION.split(',').includes(label+':'+view))continue;
    // A fresh worklet scope resets its internal noise seed for every clip.
    new Function('return ('+fn.toString()+')();')();
-   const p=new Proc({processorOptions:{div}});
-   const preset=model==='classic'?{...ENGINE_SOUNDS[key],redline:e.redline}:{...MECH[key](),redline:e.redline,idle:e.idle,levelMax:24};
-   p.port.onmessage({data:{type:'preset',p:structuredClone(preset)}});
+   const fo = model==='mech';
+   const p=new Proc({processorOptions:{div,module}});
+   if (fo) {
+    const motor=Object.keys(ENGINES).find(k=>ENGINES[k].sound===key);
+    const spec=buildSpec('F','RWD',null,motor,ids[label]??'KAZE_GT');
+    p.port.onmessage({data:firingPreset(spec)});
+   } else {
+    const preset=model==='classic'?{...ENGINE_SOUNDS[key],redline:e.redline}:{...MECH[key](),redline:e.redline,idle:e.idle,levelMax:24};
+    p.port.onmessage({data:{type:'preset',p:structuredClone(preset)}});
+   }
    const render=new Float32Array(N*nc),ch=Array.from({length:nc},()=>new Float32Array(B));
    const names=['rpm','load','throttle','cut','boost'], params=Object.fromEntries([...names,'ext'].map(k=>[k,[0]]));params.ext[0]=ext;
+   if (fo) {
+    for (const {name} of Proc.parameterDescriptors) params[name] ??= [0];
+    params.mic[0]=ext?0:2;
+   }
    const times=[]; const usageStart=process.cpuUsage(); let pk=0, power=0, maxStep=0;const prev=new Array(nc).fill(0);
    for(let i=0;i<N;i+=B){
     const h=hist(i/sr,e);for(let j=0;j<names.length;j++)params[names[j]][0]=h[j];
@@ -51,9 +66,10 @@ for(const [model,fn,div,nc] of [['classic',engineWorkletMain,1,2],['mech',mechWo
    const file=[label,model,view].join('-');writeFileSync(out+'/'+file+'.f32',Buffer.from(render.buffer));
    const cpu=process.cpuUsage(usageStart); const elapsed=times.reduce((a,b)=>a+b,0),sorted=times.slice(10).sort((a,b)=>a-b), rms=Math.sqrt(power/render.length);
    if(!(pk<4&&rms>1e-4))throw Error(file+' peak/RMS invalid');
-   report.variants.push({file,label,key,cyl,model,view,nc,pk,rms,maxStep,realtimePct:elapsed/(N/sr*10),p95ms:sorted[Math.floor(sorted.length*.95)],cpuPct:(cpu.user+cpu.system)/(N/sr*10000),bad:p.dsp.bad, ...(model!=='classic'&&cabin?{transfer:cabin(carSpec[label],ext===0)}:{})});
+   report.variants.push({file,label,key,cyl,model,view,nc,pk,rms,maxStep,realtimePct:elapsed/(N/sr*10),p95ms:sorted[Math.floor(sorted.length*.95)],cpuPct:(cpu.user+cpu.system)/(N/sr*10000),bad:p.dsp?.bad??0, studio:fo, ...(model==='lite'&&cabin?{transfer:cabin(carSpec[label],ext===0)}:{})});
   }
  }
 }
 writeFileSync(out+'/metrics.json',JSON.stringify(report,null,2));
 writeFileSync(out+'/ir-D.json',JSON.stringify(EXHAUST_IRS.D));
+if(EXHAUST_IRS.D_DRY)writeFileSync(out+'/ir-D_DRY.json',JSON.stringify(EXHAUST_IRS.D_DRY));

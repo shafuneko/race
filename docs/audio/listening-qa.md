@@ -7,7 +7,7 @@ OUTPUT=/tmp/rr-audio-raw node tools/engine-audio-qa/render.mjs
 OUTPUT=/tmp/rr-audio-raw MIX_OUTPUT=/tmp/rr-audio-listen python tools/engine-audio-qa/mix.py
 ```
 
-The first tool runs the actual stringified Classic, Mechanism, and Lite worklet
+The first tool runs the actual stringified Classic, Firing Order (mech), and Lite worklet
 implementations through the AudioWorkletProcessor interface at 48 kHz in 128-frame
 blocks. Each model and listening view gets the same 8 s control history for
 that engine: idle, 3,600 rpm hold, full-load rise, limiter cut, lift and
@@ -16,7 +16,9 @@ The tests fail on non-finite samples, silence or runaway amplitude. Reported
 Node process CPU and block wall times describe this host and are not device or
 browser real-time guarantees.
 
-The second tool approximates the game graph offline using IR D and its source
+Firing Order uses the stereo Studio output directly, without an exhaust IR.
+For the other modes the second tool approximates the game graph offline using IR D for Classic and
+its dry colour D_DRY for Lite with the source
 gain, settled exterior/cockpit transfer parameters, then the near-listener
 low-pass. It omits game master gain, Doppler/TV, tyres, ambience and FX. These
 are game-engine synth samples, not real vehicle recordings or captures of the

@@ -25,6 +25,8 @@ const vehicles = CAR_ORDER.map((id) => {
 });
 const source = 'export const COURSES=' + JSON.stringify(courses) + ';\nexport const VEHICLES=' + JSON.stringify(vehicles) + ';';
 await mkdir('dist/layouts', { recursive: true });
+await copyFile('tools/firing-order/firing-order.wasm', 'dist/firing-order.wasm');
+await copyFile('tools/firing-order/LICENSE', 'dist/firing-order.LICENSE.txt');
 await Promise.all(courses.map(({ id }) => writeFile('dist/layouts/' + id + '.json', JSON.stringify(LAYOUTS[id]))));
 const result = await build({
   metafile: true,

@@ -27,9 +27,9 @@ export function makeLiveCutOutput() {
     // Keep observation identity: resuming an already active shift must not
     // restart the prior pulse even if the source still has an open clutch.
   }
-  function apply(param, car, now, running, step) {
+  function apply(param, car, now, running, step, cutOnShift = true) {
     const same = car === car0 && car.controlEpoch === epoch;
-    const on = engineShiftCut(car);
+    const on = cutOnShift && engineShiftCut(car);
     const fresh = same && (!eligible || gear !== car.gear || target !== car.shiftTarget);
     if (lane && (lane.param !== param || !same || !running || now < lane.last)) stop(now);
     const activeLane = !!lane;                  // no late start on owner/transport re-entry

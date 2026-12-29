@@ -34,9 +34,16 @@ export function updatePowertrain(dt, throttle, brake) {
       if (this.postShift > -0.12 && this.postShift <= 0.09) { this.postShift -= this.postShift <= 0 ? dt : 0; clutchCap = min(clutchCap, abs(this.engineT || 0) * 1.25 + 60 + max(0, -this.postShift) * 3000); }
       if (this.gear === 0) clutchCap = 0;
     }
+    // launch control (as in firing-order): the player holds the brake and full throttle in first gear at a standstill with the
+    // normal traction control on. The clutch waits open and the revs hold at launch speed until the brake goes. With traction
+    // control off or in sport / drift the same pedals still make a burnout; the race grid presses the clutch itself.
+    this.launchHold = !!(this.isPlayer && this.tc && !this.tcLegacy && !this.tcSport && !this.tcDrift && this.gear === 1 && !(this.shiftTimer > 0)
+      && brake > 0.35 && this.input.throttle > 0.75 && !(this.input.clutch > 0.1) && this.speed < 1);
+    if (this.launchHold) clutchCap = 0;
+    const revLimit = this.launchHold ? sp.idleRpm + 0.42 * (sp.limiterRpm - sp.idleRpm) : sp.limiterRpm;
     // rev limiter
-    if (rpm > sp.limiterRpm) this.limiterCut = true;
-    else if (rpm < sp.limiterRpm - 250) this.limiterCut = false;
+    if (rpm > revLimit) this.limiterCut = true;
+    else if (rpm < revLimit - 250) this.limiterCut = false;
     if (this.limiterCut) throttle = 0;
     // idle control
     if (rpm < sp.idleRpm + 100) throttle = max(throttle, clamp((sp.idleRpm + 100 - rpm) / 300, 0, 0.35));

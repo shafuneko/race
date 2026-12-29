@@ -411,7 +411,7 @@ export function createUI(ctx) {
     if (status === 'ready') return [name, gyroReadyDescription(gyro.ownsPad(ctx.controls.pads())), (gyro.isSwitch()?restart:'<button type="button" data-gyro="recenter">再調整</button>')+close, true];
     return [name, desc + ' 中央を合わせてから走行してください。', '<button type="button" data-gyro="recenter">中央合わせ</button> <button type="button" data-gyro="close">オフ</button>'];
   }
-  const engineAudioModeLabel = () => ({mech:'通常', lite:'軽量', classic:'従来版', fallback:'簡易音声'}[ctx.engineAudioMode?.()] ?? '未選択');
+  const engineAudioModeLabel = () => ({mech:'Firing Order', lite:'軽量', classic:'従来版', fallback:'簡易音声'}[ctx.engineAudioMode?.()] ?? '未選択');
   function renderSettings() {
     if (setTab === 'bind') { renderBind(); return; }
     const rows = {
@@ -458,7 +458,7 @@ export function createUI(ctx) {
       ],
       snd: [
         ['音量', '', `<input type="range" id="optVol" min="0" max="1" step="0.05" value="${settings.volume}">`],
-        ['エンジン音の方式', '自動は走行開始時に端末・車種で通常／軽量を選択。現在：<span id="engineAudioCurrent">' + engineAudioModeLabel() + '</span>', seg('engineSynth', [['auto', '自動'], ['mech', '通常'], ['lite', '軽量'], ['classic', '従来版']])],
+        ['エンジン音の方式', '自動は Firing Order を優先し、利用できない場合は軽量版に切り替えます。現在：<span id="engineAudioCurrent">' + engineAudioModeLabel() + '</span>', seg('engineSynth', [['auto', '自動'], ['mech', 'Firing Order'], ['lite', '軽量'], ['classic', '従来版']])],
       ],
     };
     if (setTab === 'help') {
@@ -472,7 +472,7 @@ export function createUI(ctx) {
         <kbd>パッド</kbd><span>RT アクセル / LT ブレーキ / 左スティックで操舵 / RB シフトアップ・LB シフトダウン（AT 維持） / B サイドブレーキ / 右スティックを右へ倒すと右、手前へ倒すと後方（離すと戻る） / Y カメラ切替 / ↓ リトライ / START ポーズ</span>
         <kbd>変更</kbd><span>設定 → 割り当て で、キー・ボタン・軸（ハンドルコントローラーやペダル）を自由に割り当てられます</span>
       </div>
-      <p style="margin-top:22px;font-size:12px;color:var(--mute);line-height:1.6">エンジン音は燃焼と排気の流れを物理計算して生成しています。手法と排気のインパルス応答は engine-sim（AngeTheGreat, MIT License）に基づきます。</p>`;
+      <p style="margin-top:22px;font-size:12px;color:var(--mute);line-height:1.6">エンジン音は燃焼と排気の流れを物理計算して生成しています。標準音源は <a href="firing-order.LICENSE.txt" target="_blank" rel="noopener">firing-order（Meenic, MIT License）</a> を使用しています。予備音源の手法と排気のインパルス応答は engine-sim（AngeTheGreat, MIT License）に基づきます。</p>`;
       return;
     }
     $('setBody').innerHTML = rows[setTab].map(([t, s, c, gyroReady]) => `<div class="opt"><p>${t}${s ? `<small${gyroReady ? ' data-gyro-ready' : ''}>${s}</small>` : ''}</p>${c}</div>`).join('');

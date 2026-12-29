@@ -22,10 +22,11 @@ function net() {
     },
     // mufflers. reactive: 2 chambers + connecting tube + quarter-wave side resonator (cancels its own band)
     //           straight: perforated straight-through core in packing (no area step, HF absorbed)
+    //           sport: one wide chamber, as in firing-order's cars
     //           valved: reactive path always, plus a bypass whose valve opens at high rpm / load, both into one chamber
     reactive(p, inp, o, nm) {
-      b.pipe(p + 'm1', 0.22, o.cd ?? 0.16, 't', { loss: 0.3, fc: 1600 }); b.pipe(p + 'tu', 0.2, o.td * 0.8, 't', { loss: 0.2 });
-      b.pipe(p + 'm2', 0.26, o.cd ?? 0.16, 't', { loss: 0.3, fc: 1600 });
+      b.pipe(p + 'm1', 0.22, o.cd ?? 0.16, 't', { loss: 0.3, fc: 2800 }); b.pipe(p + 'tu', 0.2, o.td * 0.8, 't', { loss: 0.2 });
+      b.pipe(p + 'm2', 0.26, o.cd ?? 0.16, 't', { loss: 0.3, fc: 2800 });
       // Helmholtz side resonator (neck + closed volume) tuned to the cruise drone: V = An / ((2 pi f / c)^2 Leff)
       const fz = o.rzHz ?? 100, cT = 425, Ln = 0.08, dn = 0.035, An = Math.PI * dn * dn / 4, Leff = Ln + 0.85 * dn, dv = 0.12, Av = Math.PI * dv * dv / 4;
       const Lv = Math.min(0.5, An / (Math.pow(2 * Math.PI * fz / cT, 2) * Leff) / Av);
@@ -38,7 +39,11 @@ function net() {
       const td = o.td ?? 0.06, ty = globalThis.FORCE_MUF || o.type || 'reactive', pans = o.pans || [pan], nm = !!o.first;
       const inlet = nodes.length; // first junction of this silencer, before any bypass split
       if (ty === 'chamber') {   // single expansion chamber (the earlier prototype's muffler; kept for timing audits)
-        b.pipe(p + 'm', o.len ?? 0.42, 0.15, 't', { loss: 0.3, fc: 1600 }); nodes.push({ t: 'junc', name: nm ? 'mufIn' : undefined, ports: [[inp, 'b'], [p + 'm', 'a']] }); b.tails(p, p + 'm', pans, td, o.tail, nm ? 'mufOut' : undefined, true);
+        b.pipe(p + 'm', o.len ?? 0.42, 0.15, 't', { loss: 0.3, fc: 2800 }); nodes.push({ t: 'junc', name: nm ? 'mufIn' : undefined, ports: [[inp, 'b'], [p + 'm', 'a']] }); b.tails(p, p + 'm', pans, td, o.tail, nm ? 'mufOut' : undefined, true);
+      } else if (ty === 'sport') {   // 0.45 m long, a perforated baffle halfway
+        for (const k of ['m1', 'm2']) b.pipe(p + k, (o.len ?? 0.45) / 2, o.cd ?? 0.155, 't', { loss: 0.14, fc: 4200 });
+        nodes.push({ t: 'junc', name: nm ? 'mufIn' : undefined, ports: [[inp, 'b'], [p + 'm1', 'a']] }); nodes.push({ t: 'junc', ports: [[p + 'm1', 'b'], [p + 'm2', 'a']] });
+        b.tails(p, p + 'm2', pans, o.outletTd ?? td, o.tail, nm ? 'mufOut' : undefined, true);
       } else if (ty === 'straight') {
         b.pipe(p + 'm', o.len ?? 0.5, td * 1.05, 't', { loss: 0.15, fc: o.fc ?? 700 });
         nodes.push({ t: 'junc', name: nm ? 'mufIn' : undefined, ports: [[inp, 'b'], [p + 'm', 'a']] }); b.tails(p, p + 'm', pans, td, o.tail, nm ? 'mufOut' : undefined, true);
@@ -68,7 +73,7 @@ function intake(nPorts, o) {
     const ts = rs.map((r, k) => { const t = ib.pipe('t' + k, 0.05, o.rd, 'i', { throttle: true }); ib.join([r], t); const bm = ib.pipe('bm' + k, 0.08, o.rd * 1.3, 'i'); ib.join([t], bm); return bm; });
     ib.pipe('ab', o.abL ?? 0.35, o.abd ?? 0.3, 'i', { loss: 0.4, fc: 2500 }); ib.join(ts, 'ab'); up = 'ab';
   } else {
-    ib.pipe('pl', o.plL ?? 0.3, o.pld ?? 0.12, 'i', { loss: 0.2 }); ib.join(rs, 'pl', o.isg ? 'isgPlenum' : undefined);
+    ib.pipe('pl', o.plL ?? 0.3, o.pld ?? 0.12, 'i', { loss: 0.2 }); ib.join(rs, 'pl', o.isg ? 'isgPlenum' : undefined); ib.nodes.at(-1).plenum = true;
     ib.pipe('th', 0.03, o.thd ?? 0.065, 'i', { throttle: true }); ib.join(['pl'], 'th');
     if (o.turbo) {   // charge pipe -> intercooler -> compressor wheel (passes the mean flow, blocks most pulses) -> inlet
       ib.pipe('cp', 1.2, 0.055, 'i'); ib.join(['th'], 'cp'); ib.pipe('ic', 0.6, 0.13, 'i', { loss: 0.5, fc: 1200 }); ib.join(['cp'], 'ic');
@@ -82,8 +87,8 @@ function intake(nPorts, o) {
 }
 // cam events as full sin^2 valve windows from duration and centre line (deg after / before overlap TDC)
 const camC = (icl, ecl, din, dex) => ({ ivo: 360 + icl - din / 2, ivc: (360 + icl + din / 2) % 720, evo: 360 - ecl - dex / 2, evc: 360 - ecl + dex / 2 });
-// durations quoted at a checking lift (fraction f of peak lift) widened to the full sin^2 window
-const atLift = (dur, f) => dur / (1 - 2 * Math.asin(Math.sqrt(f)) / Math.PI);
+// durations quoted at a checking lift (fraction f of peak lift) widened to the full window of the lift curve y (1.35 - 0.35 y), y = sin^2
+const atLift = (dur, f) => dur / (1 - 2 * Math.asin(Math.sqrt((1.35 - Math.sqrt(1.35 * 1.35 - 1.4 * f)) / 0.7)) / Math.PI);
 const CAMS = {
   // LS3: 204/211 deg @0.050", lift .551/.525", ~117 deg LSA, intake centre ~120 deg ATDC (GM cam card as quoted on corvetteforum)
   V8_CROSS: camC(120, 234 - 120, atLift(204, 0.050 / 0.551), atLift(211, 0.050 / 0.525)),
@@ -106,7 +111,8 @@ const P4 = (k, gas = k) => ({ ...S[gas], ...(CAMS[k] || {}), ...(VVT[k] ? { vvt:
 
 const B = {};
 // stock-type mufflers; valve opening points are estimates except the LFA (opens above 3000 rpm)
-const R4 = { type: 'reactive' };
+// one-chamber sports silencer (firing-order); the stricter two-chamber type stays behind the valves and in V8_CROSS_REACT
+const R4 = { type: 'sport' };
 // intake radiation to the rear microphone: equal-strength scale 6.8 (matches the exhaust path incl. its IR gain),
 //   minus distance + body shielding: front engine bay ~ -20 dB, mid/rear engine ~ -11 dB (estimates)
 const IR_F = 6.8 * Math.pow(10, -20 / 20), IR_M = 6.8 * Math.pow(10, -11 / 20);
@@ -184,7 +190,7 @@ function bankInduction(n, o) {
       } else ports.push(r);
     }
     const p = b.pipe('pl' + side, o.plL[side], o.pld, 'i', { loss: 0.27, fc: o.itb ? 2600 : 3200 });
-    b.join(ports, p);
+    b.join(ports, p); b.nodes.at(-1).plenum = !o.itb;
     if (o.itb) ends.push(p);
     else {
       const t = b.pipe('th' + side, o.thL ?? 0.06, o.thd, 'i', { throttle: true });
@@ -268,8 +274,8 @@ B.V12 = () => { const b = net(); b.headers(Array(12).fill(0.6), 0.04);
     // The collector is the entrance neck: don't allocate the common model's
     // two extra adapter tubes as well as the new staged branch collectors.
     const tube = (id, L, d, extra) => b.pipe(side + id, L, d, 't', extra);
-    const m1 = tube('m1', 0.22, 0.16, { loss: 0.3, fc: 1600 });
-    const m2 = tube('m2', 0.26, 0.16, { loss: 0.3, fc: 1600 });
+    const m1 = tube('m1', 0.22, 0.16, { loss: 0.3, fc: 2800 });
+    const m2 = tube('m2', 0.26, 0.16, { loss: 0.3, fc: 2800 });
     const link = tube('ln', 0.20, 0.052, { loss: 0.2 });
     const neck = tube('rn', 0.08, 0.035, { loss: 0.5 });
     const cavity = tube('rv', 0.069, 0.12, { loss: 0.3 });  // approx. 0.78 L side volume
@@ -323,8 +329,8 @@ B.R2_BRIDGE = () => rotary(true);
 
 
 // 直4 VTEC (B16A型 1.6L, DOHC VTEC on intake and exhaust): two cam profiles, switched by oil-pressure lock pins.
-// cam events are given at 1 mm lift and widened to the sin^2 window so that the 1 mm points land where given.
-const at1mm = (o, c) => { const d = (c - o) / 0.795, m = (o + c) / 2; return [m - d / 2, m + d / 2]; };
+// cam events are given at 1 mm lift (of 10) and widened to the full window so that the 1 mm points land where given.
+const at1mm = (o, c) => { const d = atLift(c - o, 0.1), m = (o + c) / 2; return [m - d / 2, m + d / 2]; };
 const cam = (ivo, ivc, evo, evc, inA, exA) => { const [i0, i1] = at1mm(ivo, ivc), [e0, e1] = at1mm(evo, evc); return { ivo: (i0 + 720) % 720, ivc: i1 % 720, evo: e0, evc: e1, inValveArea: inA, exValveArea: exA }; };
 B.I4_VTEC = () => { const b = net(); b.headers([0.42, 0.44, 0.44, 0.42], 0.038);
   b.pipe('s14', 0.4, 0.045, 's'); b.pipe('s23', 0.4, 0.045, 's'); b.join(['h0', 'h3'], 's14'); b.join(['h1', 'h2'], 's23');
@@ -334,5 +340,33 @@ B.I4_VTEC = () => { const b = net(); b.headers([0.42, 0.44, 0.44, 0.42], 0.038);
     ...low, vtec: { on: 5200, off: 4900, minLoad: 0.45, tau: 0.06, low, high }, red: 8200, idleRpm: 800,
     topo: b.topo([[1], [2], [3], [4]]), itopo: intake(4, { rl: 0.32, rd: 0.042, pld: 0.11, plL: 0.25, thd: 0.06, tbd: 0.06, abd: 0.18, snd: 0.065 }), intakeRad: IR_F, intakeLP: LP_F }; };
 B.I4_VTEC_LOCKLO = () => { const e = B.I4_VTEC(); return { ...e, name: e.name + '（VTEC切替なし）', vtec: { ...e.vtec, on: 1e9 } }; };
+
+// Levels measured on each engine with a virtual dyno run: trim of the exhaust, so that the lighter silencers and the steeper waves
+// leave the balance with the induction as it was; noise of the engine block (knock, valves, gears going in) as firing-order sets it
+// (18 % of the exhaust at 70 % of the redline and full load, times 0.8 outside the car; flat-six 30 %, V10 14 %, rotary 10 %);
+// the three resonances of the structure [Hz].
+const LEVELS = {
+  F4_EJ: [0.288, 0.0032],
+  F4_NA: [0.168, 0.0022],
+  F6_NA: [0.181, 0.0022, [1100, 2400, 4300]],
+  I4_NA: [0.098, 0.0017],
+  I4_TURBO: [0.4, 0.0055],
+  I4_VTEC: [0.094, 0.0011],
+  I4_VTEC_LOCKLO: [0.094, 0.0012],
+  I6_NA: [0.111, 0.0008],
+  I6_TURBO: [0.657, 0.0036],
+  R2_BRIDGE: [0.033, 0.0123],
+  R2_ROTARY: [0.036, 0.0033],
+  V10: [0.338, 0.0006, [1100, 2400, 4400]],
+  V12: [0.528, 0.0015, [1100, 2400, 4400]],
+  V6_60: [0.095, 0.0014],
+  V8_CROSS: [1.01, 0.0062],
+  V8_CROSS_REACT: [0.775, 0.0034],
+  V8_CROSS_STRAIGHT: [0.597, 0.0050],
+  V8_CROSS_X: [0.295, 0.0019],
+  V8_FLAT: [0.334, 0.0013],
+  V8_FLAT_TT: [0.721, 0.0018],
+};
+for (const [k, [exTrim, mechGain, block]] of Object.entries(LEVELS)) { const make = B[k]; B[k] = (...a) => ({ exTrim, mechGain, ...(block ? { block } : {}), ...make(...a) }); }
 
 export const MECH = B;

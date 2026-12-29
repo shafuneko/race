@@ -436,7 +436,7 @@ if (!settings.style) settings.style = Object.keys(STYLES).find((k) => Object.ent
 const strictTiming = () => LAY.theme !== 'highway' && LAY.theme !== 'touge';
 const tyreStart = () => (car.spec && car.spec.slick ? 85 : 45);
 let engineAudioChoice;
-const requestedEngineAudio = () => resolveEngineAudioMode(settings.engineSynth, car.spec?.sound, isTouch, navigator.hardwareConcurrency);
+const requestedEngineAudio = () => resolveEngineAudioMode(settings.engineSynth);
 function prepareEngineAudio() {
   engineAudioChoice = settings.engineSynth;
   audio.setSynth(requestedEngineAudio());
@@ -893,8 +893,8 @@ function replayFrame(dt) {
     const tv = delay == null ? null : {delay, replayTime:r.t, cut:r.cam!==oldCamera, reset:wrapped || r.resetAudio};
     audio.listen = { dist, doppler: r.dop, tv };
     audio.ext = r.mode === 2 ? 0.25 : 1;
-    // This layer goes straight to master, outside the TV distance/delay path.
-    rpProxy.replayShaft = replayShaftAt(r.shaft, r.t, GHOST_HZ, r.mode !== 0, rpShaftFrame);
+    // Studio includes the shaft in the delayed stereo pair. Legacy whine is direct only.
+    rpProxy.replayShaft = replayShaftAt(r.shaft, r.t, GHOST_HZ, audio.fo || r.mode !== 0, rpShaftFrame);
     rpProxy.spec = car.spec; audio.update(rpProxy, false);
     if (tv) r.resetAudio = false;
   }
@@ -925,7 +925,7 @@ const ui = createUI({
   settings, store, fmtTime, ENGINE_POS, DRIVE, SETUP_FIELDS, engines: ENGINE_LIB, cars: { CARS, CAR_ORDER }, isTouch, controls, car, world,
   saveStore: () => saveStore(store), applySettings, applyLayout, setupPost, buildLineMesh,
   effectiveQuality: qLevel,
-  engineAudioMode: () => !audio.ctx ? null : !audio.sim ? 'fallback' : audio.mech ? audio._simSynth : 'classic',
+  engineAudioMode: () => !audio.ctx ? null : !audio.sim ? 'fallback' : audio.fo ? 'mech' : audio.mech ? 'lite' : 'classic',
   curCode, codeOf, setupCode, medalSet: () => medalSet,
   history: visibleHistory,
   isStarted: () => started, startDriving,

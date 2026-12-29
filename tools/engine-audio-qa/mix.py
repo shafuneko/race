@@ -5,10 +5,12 @@ from scipy import signal
 from scipy.io import wavfile
 raw=Path(os.getenv('OUTPUT','qa-audio/raw')); out=Path(os.getenv('MIX_OUTPUT','qa-audio/files')); out.mkdir(exist_ok=True)
 meta=json.loads((raw/'metrics.json').read_text()); sr=meta['sr']; eps=1e-12
-ir=json.loads((raw/'ir-D.json').read_text())
 import base64
-buf=np.frombuffer(base64.b64decode(ir['b64']),'<i2').astype(float)/32767*ir['scale']*.8
-kernel=signal.resample_poly(buf,sr//300,ir['sr']//300)
+def response(folder,mech):
+ # as audio.js setIR: the mechanism takes D without its reverberation; renders of older checkouts have only D
+ dry=folder/'ir-D_DRY.json'; use=mech and dry.exists(); ir=json.loads((dry if use else folder/'ir-D.json').read_text())
+ buf=np.frombuffer(base64.b64decode(ir['b64']),'<i2').astype(float)/32767*ir['scale']*.8*(.85 if use else 1)
+ return signal.resample_poly(buf,sr//300,ir['sr']//300)
 db=lambda x:float(20*np.log10(max(eps,x)))
 def shelf(x):
  # Web Audio lowshelf, slope S=1, fixed 5 dB.
@@ -36,15 +38,18 @@ for folder in (Path(d) for d in os.getenv('BASELINE_OUTPUT','').split(os.pathsep
    rows.append((folder,dict(v,model='base-mech')))
 for folder,v in rows:
  sig=np.fromfile(folder/(v['file']+'.f32'),'<f4').reshape((-1,v['nc'])); outside=v['view']=='outside'
- mech=v['nc']==3; ex=sig[:,:2] if mech else np.repeat(sig[:,:1],2,axis=1)
- ex=signal.fftconvolve(ex,kernel[:,None],mode='full',axes=0)[:len(ex)]
- if 'transfer' in v:
-  h=v['transfer']; dry=sig[:,-1:]
-  x=lp(ex,h['exCut'])*h['exLevel']+dry*h['outsideDry']+lp(dry,h['dryCut'],.45)*h['insideDry']
-  if h['modeGain']: x=peak(x,h['mode'],1.45,h['modeGain'])
+ if v.get('studio'):
+  x=sig.astype(float)
  else:
-  x=lp(ex,16000 if outside else 1700)*(1 if outside else .75) + sig[:,-1:]*(1 if outside else (1.8 if mech else 3.2))
-  if not outside:x=shelf(x)
+  mech=v['nc']==3; ex=sig[:,:2] if mech else np.repeat(sig[:,:1],2,axis=1)
+  ex=signal.fftconvolve(ex,response(folder,mech)[:,None],mode='full',axes=0)[:len(ex)]
+  if 'transfer' in v:
+   h=v['transfer']; dry=sig[:,-1:]
+   x=lp(ex,h['exCut'])*h['exLevel']+dry*h['outsideDry']+lp(dry,h['dryCut'],.45)*h['insideDry']
+   if h['modeGain']: x=peak(x,h['mode'],1.45,h['modeGain'])
+  else:
+   x=lp(ex,16000 if outside else 1700)*(1 if outside else .75) + sig[:,-1:]*(1 if outside else (1.8 if mech else 3.2))
+   if not outside:x=shelf(x)
  x=lp(x,18000)
  x[:960]*=np.linspace(0,1,960)[:,None];x[-1920:]*=np.linspace(1,0,1920)[:,None]
  v['lufs'],v['truePeakDbtp']=measure(x)

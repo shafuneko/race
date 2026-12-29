@@ -57,7 +57,7 @@ function settings(){
  return panelHead('設定・操作','次の出走に使う設定。読み込みを中止しても、保存済みの設定は書き換えません。')+
  '<div class="l-advanced">'+opts('quality','描画品質',[['','端末に合わせる'],['low','低'],['mid','中'],['high','高']])+
  opts('volume','音量',scalars(0,1,.05,p.volume).map(v=>[v,Math.round(v*100)+'%']))+
- opts('engineSynth','エンジン音の方式',[['auto','自動'],['mech','通常'],['lite','軽量'],['classic','従来版']])+
+ opts('engineSynth','エンジン音の方式',[['auto','自動'],['mech', 'Firing Order'],['lite','軽量'],['classic','従来版']])+
  opts('auto','変速',[['true','AT'],['false','MT']])+
  opts('steerSens','ステア感度',scalars(.6,1.5,.05,p.steerSens).map(v=>[v,v.toFixed(2)+'×']))+
  '<p class="l-nohint">操作割り当てや車両の詳細設定は、出走後のポーズメニューから変更できます。</p><p class="l-nohint">方向キーで移動、Enterで決定、Escで戻る。ゲームパッドは十字キー、左右で項目の値を変更、Aで決定、Bで戻る。</p></div><div class="l-actions">'+button('settings','戻る','ghost')+'</div>'

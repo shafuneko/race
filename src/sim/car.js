@@ -58,7 +58,7 @@ export class Car {
     // drivetrain
     this.engineW = spec.idleRpm * Math.PI / 30;
     this.gear = 1; // -1 R, 0 N, 1..6
-    this.shiftTimer = 0; this.shiftTarget = 1; this.limiterCut = false;
+    this.shiftTimer = 0; this.shiftTarget = 1; this.limiterCut = this.launchHold = false;
     this.clutch = 1; this.clutchT = 0; this.postShift = -1; this.engineT = 0;
     this.throttleEff = 0; this.boost = 0;
     // driven axles: k = torque fraction
@@ -105,7 +105,7 @@ export class Car {
   // Set the surface hint before _settle so stacked roads use the selected deck.
   reset(pos, yaw, keepThermal = false, trackHint = -1) {
     this._resetControlHistory();
-    this.boost = 0; this.limiterCut = false; this.postShift = -1; this.clutch = 1; this.clutchT = 0;
+    this.boost = 0; this.limiterCut = this.launchHold = false; this.postShift = -1; this.clutch = 1; this.clutchT = 0;
     this.engineT = this.throttleEff = 0; this.shiftTarget = 1; this.shiftDir = 0;
     if (!keepThermal) for (const w of this.wheels) { w.therm.reset(this.tireStartT); w.brk.reset(this.tireStartT > 50 ? 320 : 60); }
     this.pos.copy(pos);

@@ -1,3 +1,4 @@
+import { firingOrderMain, firingPreset, driveFiringOrder } from './enginesound/firing-order.js';
 import { connectFinalOutput } from './enginesound/final-output.js';
 import { engineWorkletMain } from './enginesound/worklet.js';
 import { ENGINE_SOUNDS, DEFAULT_ENGINE_SOUND } from './enginesound/presets.js';
@@ -11,6 +12,22 @@ import { engineAudioCut, makeReplayCutOutput } from './enginesound/replay-cut.js
 import { makeLiveCutOutput } from './enginesound/live-cut.js';
 import { audioPeakTorque, engineAudioLoad } from './enginesound/replay-source.js';
 import { cabinTransfer, connectCabinTransfer, mechanismCabinListener } from './enginesound/cabin.js';
+const smooth01 = (x) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
+
+// The space around the car as firing-order (MIT, (c) 2026 Meenic) mixes its outside microphone: the bounce off the ground, 3.6 / 4 ms
+// behind the direct sound, and a small diffuse field of four crossed delays that lose their upper notes first.
+const WIND = 3.5;   // firing-order's wind against this mix
+function spaceResponse(ctx) {
+  const sr = ctx.sampleRate, n = Math.floor(sr * 1.2), ir = ctx.createBuffer(2, n, sr), L = ir.getChannelData(0), R = ir.getChannelData(1);
+  const d = [0.0297, 0.0371, 0.0411, 0.0437].map((s) => Math.round(s * sr)), line = d.map((k) => new Float32Array(k)), lp = [0, 0, 0, 0], f = [0, 0, 0, 0], k = 1 - Math.exp(-2 * Math.PI * 2600 / sr);
+  for (let i = 0; i < n; i++) {
+    let sum = 0;
+    for (let j = 0; j < 4; j++) { lp[j] += (line[j][i % d[j]] - lp[j]) * k; f[j] = lp[j] * 0.8; sum += f[j]; }
+    for (let j = 0; j < 4; j++) line[j][i % d[j]] = (i === 0 ? 0.5 : 0) + f[j] - 0.5 * sum;
+    L[i] = 0.16 * 1.4 * (f[0] + f[2] - f[3]); R[i] = 0.16 * 1.4 * (f[1] + f[3] - f[2]);
+  }
+  return ir;
+}
 const PAUSE_FADE = 0.05, TITLE_ENGINE_TAIL = 10 * PAUSE_FADE;
 
 // A rendered mechanical source can be stale if the game keeps moving
@@ -58,7 +75,7 @@ class LiveEngineThaw {
 // Procedural car audio (WebAudio): engine (firing-order harmonics + load-dependent distortion),
 // intake, tire squeal, road/curb rumble, surface crunch, wind, impacts, gear shifts.
 export class CarAudio {
-  constructor(context) { this.pendingContext = context; this.ctx = null; this.volume = 0.8; this.muted = false; this.sim = null; this.simKey = ''; this.ext = 1; this.onPop = null; this.synth = 'mech'; this._driveAudio = false; }
+  constructor(context) { this.pendingContext = context; this.ctx = null; this.volume = 0.8; this.muted = false; this.sim = null; this.simKey = ''; this.ext = 1; this.onPop = null; this.synth = 'mech'; this._driveAudio = false; this._ignite = false; }
 
   // physical engine sound (AudioWorklet). Falls back to the additive synth if worklets are unavailable.
   _startSim(ctx) {
@@ -69,13 +86,28 @@ export class CarAudio {
         const url = URL.createObjectURL(new Blob(['(' + fn.toString() + ')();'], { type: 'application/javascript' }));
         return ctx.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
       };
-      this._simModules = add(engineWorkletMain).then(() => {
+      const original = add(engineWorkletMain).then(() => {
         return add(mechWorkletMain).then(() => { this._mechOK = true; }, (e) => console.warn('mech engine worklet unavailable', e));
       }).then(() => true, (e) => { console.warn('engine worklet unavailable, using synth', e); return false; });
+      this._simModules = original;
+      if (typeof document !== 'undefined' && typeof WebAssembly !== 'undefined') {
+        const wasm = fetch(new URL('firing-order.wasm', document.baseURI))
+          .then(response => {
+            if (!response.ok) throw Error('firing-order HTTP ' + response.status);
+            return response.arrayBuffer();
+          }).then(bytes => WebAssembly.compile(bytes));
+        const source = Promise.all([wasm, add(firingOrderMain)]).then(([module]) => {
+          if (ctx === this.ctx) this._foModule = module;
+          return true;
+        }).catch(e => { console.warn('firing-order unavailable, using backup', e); return false; });
+        this._simModules = Promise.all([original, source]).then(([backup, fo]) => backup || fo);
+      }
     }
+    if (!this.sim) this._simWait = true;   // the engine model is loading: the simple synth must not buzz in front of the starter
     this._simModules.then(ready => {
+      this._simWait = false;
       if (ready && this.ctx === ctx && this._driveAudio && !this.sim) this._buildSim(ctx);
-    }).catch(e => console.warn('engine worklet unavailable, using synth', e));
+    }).catch(e => { this._simWait = false; console.warn('engine worklet unavailable, using synth', e); });
   }
   _retireSim(ctx) {
     const node = this.sim;
@@ -89,12 +121,19 @@ export class CarAudio {
     node.port.onmessage = null;
     node.onprocessorerror = null;
     node.disconnect();
+    if (this.airNode) {
+      this.airNode.port.postMessage({ type: 'stop' });
+      this.airNode.disconnect();
+      this.airNode = null;
+      this.wGain.gain.setValueAtTime(0, ctx.currentTime);
+      this.wLP.connect(this.wGain);
+    }
     this.camLP.disconnect();
     this.simGain.disconnect();
     this._simRebuilds = this._wd?.rebuilds ?? this._simRebuilds ?? 0;
     this.sim = this.simGain = this.camLP = this.conv = this._wd = this.P = null;
     this.receiver = this.receiverSpec = this.engineRadiation = this.exLP = this.exG = this.dryG = this.cabin = null;
-    this.simKey = ''; this._liveThaw = null;
+    this.simKey = ''; this._liveThaw = this._foSpec = null; this.fo = false;
   }
   _cancelTitleTail() {
     if (!this._titleTail) return;
@@ -129,12 +168,52 @@ export class CarAudio {
   _buildSim(ctx) {
     {
       this._retireSim(ctx);
-      const mech = this.mech = this.synth !== 'classic' && !!this._mechOK;
-      const node = mech ? new AudioWorkletNode(ctx, 'engine-mech', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [5], processorOptions: { div: this.synth === 'lite' ? 2 : 1 } })
+      let source;
+      if (this._foModule && this.synth === 'mech') {
+        try {
+          source = new AudioWorkletNode(ctx, 'firing-order', {
+            numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2],
+            processorOptions: { module: this._foModule },
+          });
+        } catch (e) { console.warn('firing-order initialization failed', e); this._foModule = null; }
+      }
+      const fo = this.fo = !!source;
+      const mech = this.mech = fo || (this.synth !== 'classic' && !!this._mechOK);
+      if (this.compressor) this.compressor.ratio.value = fo ? 1 : 4;
+      const node = fo ? source : mech ? new AudioWorkletNode(ctx, 'engine-mech', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [5], processorOptions: { div: 2 } })
         : new AudioWorkletNode(ctx, 'engine-sim', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
       node.onprocessorerror = () => { if (this.sim === node) this._wd.err = true; };
       node.port.onmessage = (e) => { if (this.sim === node && e.data && e.data.type === 'popped' && this.onPop) this.onPop(e.data.s); };
       this.simGain = ctx.createGain(); this.simGain.gain.value = 0;
+      if (fo) {
+        // Studio has already applied exhaust, microphone, space and level control.
+        this.engineRadiation = ctx.createGain();
+        this.camLP = ctx.createGain(); // Unity routing point for TV propagation.
+        node.connect(this.engineRadiation).connect(this.camLP);
+      } else {
+        this._legacyReceiver(ctx, node, mech);
+      }
+      this.camLP.connect(this.simGain).connect(this.master);
+      if (!fo) { const irKeep = this.irId || 'D'; this.irId = null; this.setIR(irKeep); }
+      if (fo) {
+        for (const layer of [this.spaceG, this.groundG, this.wGain, this.whGain, this.rdGain, this.sqGain, this.scrGain]) {
+          layer.gain.setValueAtTime(0, ctx.currentTime);
+        }
+      }
+      this.sim = node; this._simSynth = this.synth; this.simKey = '';
+      this._stockCoastRelease = false; this._coastRelease = 0;
+      this.P = (n) => node.parameters.get(n);
+      if (!fo && mech && this.wGain && !this.airNode) {   // gusty stereo wind instead of the steady noise loop
+        this.airNode = new AudioWorkletNode(ctx, 'air-flow', { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] });
+        this.wLP.disconnect(); this.airNode.connect(this.wGain);
+      }
+      this._liveThaw = mech ? new LiveEngineThaw(ctx.sampleRate) : null;
+      // watchdog taps: raw engine output and the end of the exhaust chain
+      const tap = (n) => { const a = ctx.createAnalyser(); a.fftSize = 1024; n.connect(a); return a; };
+      this._wd = { raw: tap(node), post: tap(this.camLP), buf: new Float32Array(1024), next: 0, quiet: 0, err: false, rebuilds: this._simRebuilds ?? 0 };
+    }
+  }
+  _legacyReceiver(ctx, node, mech) {
       // exhaust / muffler / surroundings colour: convolution with an impulse response (engine-sim style)
       this.conv = ctx.createConvolver(); this.conv.normalize = false;
       // classic: ch0 = exhaust (through the exhaust IR), ch1 = intake / turbo / valvetrain (dry)
@@ -161,16 +240,6 @@ export class CarAudio {
         this.cabin = ctx.createBiquadFilter(); this.cabin.type = 'lowshelf'; this.cabin.frequency.value = 140; this.cabin.gain.value = 0;
         this.exG.connect(this.cabin); this.dryG.connect(this.cabin); this.cabin.connect(this.camLP);
       }
-      this.camLP.connect(this.simGain).connect(this.master);
-      const irKeep = this.irId || 'D'; this.irId = null; this.setIR(irKeep);
-      this.sim = node; this._simSynth = this.synth; this.simKey = '';
-      this._stockCoastRelease = false; this._coastRelease = 0;
-      this.P = (n) => node.parameters.get(n);
-      this._liveThaw = mech ? new LiveEngineThaw(ctx.sampleRate) : null;
-      // watchdog taps: raw engine output and the end of the exhaust chain
-      const tap = (n) => { const a = ctx.createAnalyser(); a.fftSize = 1024; n.connect(a); return a; };
-      this._wd = { raw: tap(node), post: tap(this.camLP), buf: new Float32Array(1024), next: 0, quiet: 0, err: false, rebuilds: this._simRebuilds ?? 0 };
-    }
   }
   _level(an) {
     const b = this._wd.buf; an.getFloatTimeDomainData(b); let s = 0;
@@ -185,6 +254,7 @@ export class CarAudio {
     const expectedPropagationSilence = this.tvPath?.isExpectedQuiet() === true;
     W.quiet = raw < 1e-5 || (!expectedPropagationSilence && post < 1e-6) ? W.quiet + 1 : 0;
     if (bad || W.quiet >= 3) {
+      if (this.fo) this._foModule = null;
       W.rebuilds++; console.warn('engine audio watchdog: rebuilding', { raw, post, err: W.err, n: W.rebuilds });
       this._buildSim(this.ctx);
     }
@@ -194,7 +264,10 @@ export class CarAudio {
     if (this.conv && this.conv.buffer && id === this.irId) return;
     this.irId = id;
     if (!this.conv) return;
-    const ir = EXHAUST_IRS[id] || EXHAUST_IRS.D;
+    // D holds exhaust, muffler and surroundings in one long response. The mechanism synth already solves the pipes and
+    // the muffler, so D on top reverberates twice (98 % of D arrives after 20 ms): it takes only D's colour.
+    const dry = this.mech && id === 'D';
+    const ir = dry ? EXHAUST_IRS.D_DRY : EXHAUST_IRS[id] || EXHAUST_IRS.D;
     const ctx = this.ctx;
     // Native automatic normalization is off. Remove gain from the higher
     // tap density above the authored rate; do not boost lower-rate mixes.
@@ -202,7 +275,8 @@ export class CarAudio {
     // B and C can drive the existing output dynamics past full scale on
     // coherent exhaust pulses. Stage only these wet responses downstream of
     // the source and upstream of all sends; retain their decay and spectrum.
-    const wetScale = ir.scale * (id === 'B' ? 0.75 : id === 'C' ? 0.35 : 1);
+    // The dry response no longer smears the pulses either (V8_FLAT at the limiter is the loudest case).
+    const wetScale = ir.scale * (dry ? 0.85 : id === 'B' ? 0.75 : id === 'C' ? 0.35 : 1);
     const bin = atob(ir.b64), n = bin.length >> 1, src = new Float32Array(n);
     for (let i = 0; i < n; i++) { let v = bin.charCodeAt(2 * i) | (bin.charCodeAt(2 * i + 1) << 8); if (v > 32767) v -= 65536; src[i] = v / 32767 * wetScale * 0.8 * rateGain; }
     const conv = this.conv;
@@ -213,7 +287,7 @@ export class CarAudio {
     const bs = off.createBufferSource(); bs.buffer = b; bs.connect(off.destination); bs.start();
     off.startRendering().then((buf) => { if (this.conv === conv && this.irId === id) conv.buffer = buf; }).catch((e) => console.warn('IR', e));
   }
-  // engine sound model: 'mech' (機構版), 'lite' (機構版 at half rate, about half the CPU) or 'classic'. Switching rebuilds the engine node.
+  // The stored 'mech' key selects firing-order. Lite and Classic are explicit backups.
   setSynth(mode) {
     mode = mode === 'classic' || mode === 'lite' ? mode : 'mech';
     if (mode === this.synth) return;
@@ -226,13 +300,19 @@ export class CarAudio {
     // don't silently use the same threshold on every engine.
     const idle = spec.idleRpm || spec.idle || 900;
     const key = (spec.sound || DEFAULT_ENGINE_SOUND) + ':' + spec.redline + ':' + (this.mech ? 'm' + idle : 'c');
-    if (key === this.simKey) return;
+    if (key === this.simKey && (!this.fo || this._foSpec === spec)) return;
     this.simKey = key;
+    this._feel = null; this._thrLast = this._boxTorque = 0;
     this._liveThaw?.reset();
     this.peakT = audioPeakTorque(spec);
+    if (this.fo) {
+      this._foSpec = spec;
+      this.sim.port.postMessage(firingPreset(spec));
+      return;
+    }
     if (this.mech) {   // the engine as built: gas cycle + real exhaust/intake layout (mechpresets.js)
       const mk = MECH[spec.sound] || MECH[DEFAULT_ENGINE_SOUND];
-      const p = { ...mk(), redline: spec.redline, idle, levelMax: 24 };
+      const p = { ...mk(), redline: spec.redline, idle, levelMax: 24, peakT: this.peakT, ...(spec.engineInertia > 0 ? { J: spec.engineInertia } : {}) };
       this.inletBuild = p.comp?.inletBuild;
       this._stockCoastRelease = !!p.stockCoastFuelCut;
       this.sim.port.postMessage({ type: 'preset', p });
@@ -252,13 +332,14 @@ export class CarAudio {
       this._retireSim(this.ctx);
     }
     this.ctx = this.pendingContext = null;
-    this._simModules = null;
+    this._simModules = this._foModule = null;
     if (ctx && ctx.state !== 'closed') ctx.close().catch(() => {});
   }
 
   start() {
     this._driveAudio = true;
     this._cancelTitleTail();
+    if (!this.sim) this._ignite = true;   // a drive begins with the starter
     if (this.ctx) {
       this.ctx.resume().catch(() => {}); // the native context can close during resume
       if (!this.sim) this._startSim(this.ctx);
@@ -271,7 +352,7 @@ export class CarAudio {
     this.pendingContext = null;
     const master = this.master = ctx.createGain();
     master.gain.value = this.muted ? 0 : this.volume;
-    const comp = ctx.createDynamicsCompressor();
+    const comp = this.compressor = ctx.createDynamicsCompressor();
     comp.threshold.value = -14; comp.ratio.value = 4;
     master.connect(comp);
     // The room and barrier returns can outlive the input mute. Gate all
@@ -282,17 +363,19 @@ export class CarAudio {
     this.outputSafety = connectFinalOutput(ctx, comp, outputMute);
     outputMute.connect(ctx.destination);
     this._startSim(ctx);
-    // short trackside ambience: a small reverb send gives the engine a space (walls, grandstands) to bounce off
+    // the ground and a small diffuse space around the car
     {
-      const len = Math.floor(ctx.sampleRate * 0.7), ir = ctx.createBuffer(2, len, ctx.sampleRate);
-      for (let ch = 0; ch < 2; ch++) {
-        const d = ir.getChannelData(ch);
-        for (let i = 0; i < len; i++) { const t = i / ctx.sampleRate; d[i] = (Math.random() * 2 - 1) * Math.exp(-t * 7.5) * (t < 0.012 ? 0 : 1) * (1 + (Math.abs(t - 0.045 - ch * 0.011) < 0.002 ? 3 : 0)); }
-      }
-      const conv = ctx.createConvolver(); conv.buffer = ir;
-      const send = ctx.createGain(); send.gain.value = 0.16;
+      const conv = ctx.createConvolver(); conv.normalize = false; conv.buffer = spaceResponse(ctx);
+      const send = this.spaceG = ctx.createGain(); send.gain.value = 1;
       const hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 160;
       master.connect(send).connect(hp).connect(conv).connect(comp);
+      // Only the exterior microphone receives the early ground reflection.
+      const sr = ctx.sampleRate, ground = ctx.createBuffer(2, Math.ceil(0.005 * sr), sr);
+      ground.getChannelData(0)[Math.round(0.0036 * sr)] = 0.3;
+      ground.getChannelData(1)[Math.round(0.00398 * sr)] = 0.3;
+      const bounce = ctx.createConvolver(); bounce.normalize = false; bounce.buffer = ground;
+      this.groundG = ctx.createGain();
+      master.connect(this.groundG).connect(bounce).connect(comp);
     }
     // early reflection off a barrier right beside the car (delay = there and back at the speed of sound)
     this.refDelay = ctx.createDelay(0.2); this.refDelay.delayTime.value = 0.01;
@@ -347,7 +430,7 @@ export class CarAudio {
     for (const o of [this.eOsc, this.eOsc2, this.eSub, this.iAM]) o.start();
 
     // straight-cut sequential gearbox whine (pitch follows the input shaft)
-    this.whOsc = ctx.createOscillator(); this.whOsc.type = 'triangle';
+    this.whOsc = ctx.createOscillator(); this.whOsc.setPeriodicWave(ctx.createPeriodicWave(new Float32Array(3), new Float32Array([0, 1, 0.4])));   // tooth mesh and its second order
     this.whBP = ctx.createBiquadFilter(); this.whBP.type = 'bandpass'; this.whBP.Q.value = 2;
     this.whGain = ctx.createGain(); this.whGain.gain.value = 0;
     this.whOsc.connect(this.whBP).connect(this.whGain).connect(master); this.whOsc.start();
@@ -356,6 +439,7 @@ export class CarAudio {
     this.sqBP2 = ctx.createBiquadFilter(); this.sqBP2.type = 'bandpass'; this.sqBP2.Q.value = 12; this.sqBP2.frequency.value = 1500;
     this.sqGain = ctx.createGain(); this.sqGain.gain.value = 0;
     const sqn = noise(); sqn.connect(this.sqBP).connect(this.sqGain); sqn.connect(this.sqBP2).connect(this.sqGain);
+    const sqLP = ctx.createBiquadFilter(); sqLP.type = 'lowpass'; sqLP.frequency.value = 2600; const sqScrub = ctx.createGain(); sqScrub.gain.value = 0.08; sqn.connect(sqLP).connect(sqScrub).connect(this.sqGain);   // rubber scrubbing under the squeal
     this.sqGain.connect(master);
     // road rumble
     this.rdLP = ctx.createBiquadFilter(); this.rdLP.type = 'lowpass'; this.rdLP.frequency.value = 180;
@@ -480,9 +564,11 @@ export class CarAudio {
     const og = ctx.createGain(); og.gain.setValueAtTime(0.5 * strength, t); og.gain.exponentialRampToValueAtTime(0.001, t + 0.1);
     o.connect(og).connect(this.master); o.start(t); o.stop(t + 0.12);
   }
-  // gear engagement: a short, low mechanical clunk (filtered noise), not a tone
+  // gear engagement: the dogs hit harder the more torque the box carries, and the engine's structure rings with it
   shiftClick() {
     if (!this.ctx) return;
+    if (this.fo) return; // Engine::swapGear owns the clunk
+    if (this.sim && this.mech) { this.sim.port.postMessage({ type: 'clunk', s: 6 + 9 * Math.min(1, (this._boxTorque || 0) / (this.peakT || 400)) }); return; }
     const ctx = this.ctx, t = ctx.currentTime;
     const src = this._noise();
     const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420; lp.Q.value = 0.9;
@@ -532,7 +618,7 @@ export class CarAudio {
   }
 
   _setCoastRelease(command, t) {
-    if (!this.sim || !this.mech) return;
+    if (this.fo || !this.sim || !this.mech) return;
     const epoch = this._coastEpoch ?? 0;
     // One k-rate value carries both epoch and command, including holds.
     // Epoch zero uses the original 0/1 pedal values and -1 for hold.
@@ -555,6 +641,38 @@ export class CarAudio {
     }
   }
 
+  // Foot and clutch during a gear change, after firing-order. The physics only has to bring the engine to the right speed and
+  // bangs its throttle open and shut for that; the sound needs the movement: a quick-shifter keeps the foot down and cuts the
+  // spark; with a clutch the foot lifts and comes back as the clutch bites; going down, the blip fades as the revs arrive.
+  _shiftFeel(car, t) {
+    const S = car.spec?.shiftTime || 0.1, w = car.rpm * Math.PI / 30, on = car.shiftTimer > 0;
+    if (!this._feel || this._feel.car !== car || this._feel.epoch !== car.controlEpoch) {
+      this._feel = { car, epoch: car.controlEpoch, t, w, acc: 0, gear: car.gear, at: -9, dir: 0, end: -9 };
+      this._boxTorque = 0;
+    }
+    const f = this._feel, dt = t - f.t;
+    if (dt > 0) {
+      f.acc = dt < 0.2 ? f.acc + ((w - f.w) / dt - f.acc) * Math.min(1, dt * 70) : 0;
+      f.w = w; f.t = t;
+    }
+    if (car.gear !== f.gear) { if (car.gear > 0 && f.gear > 0) { f.at = t; f.dir = Math.sign(car.gear - f.gear); } f.gear = car.gear; }
+    if (on) f.end = t;
+    else this._boxTorque = Math.abs(car.clutchT || 0);
+    const pedal = car.input?.throttle ?? car.throttleEff, to = car.shiftTarget;
+    const dir = on ? Math.sign(to - car.gear) || car.shiftDir || f.dir : f.dir;
+    let thr = car.throttleEff, foot = 1;
+    if (dir > 0 && to > 1) {
+      if (S < 0.1) { if (on && !car.limiterCut) thr = pedal; }
+      else if (on && car.gear < to) thr = foot = 0;
+      else if (t - f.at < S) { foot = smooth01(((t - f.at) / (0.8 * S) - 0.25) / 0.6); thr = pedal * foot; }
+    } else if (dir < 0 && to > 0 && (on || t - f.end < 0.1)) {
+      const red = (car.spec.redline || 8000) * Math.PI / 30, need = Math.max(Math.abs(car.inputShaft?.() ?? 0) * Math.abs(car.gearRatio?.(to) ?? 0), (car.spec.idleRpm || 900) * Math.PI / 30);
+      const blip = Math.min(0.95, Math.max(0, 9 * (need * 1.01 - w - f.acc * 0.05) / red + 0.05)), bite = on ? 0 : (t - f.end) / 0.1;
+      thr = on ? blip : Math.max(pedal * smooth01((bite - 0.2) / 0.6), blip * (1 - bite) * 0.4);
+      return { thr, load: on ? thr * 0.8 : null, foot: 1, lift: false };
+    }
+    return { thr, load: null, foot, lift: S >= 0.1 };
+  }
   update(car, paused, coastRunning = true, livePhysicsStep = 0) {
     if (!this.ctx) return;
     const t = this.ctx.currentTime, tc = 0.03;
@@ -574,27 +692,48 @@ export class CarAudio {
     const fin = (x, lo, hi, d = lo) => (x === x && isFinite(x) ? Math.min(hi, Math.max(lo, x)) : d);
     const rpm = fin(car.rpm, 0, 19000, 900);
     if (this.sim) {
+      const engineBefore = this.simKey;
       this.setEngine(car.spec);
+      if (this._ignite || engineBefore && engineBefore !== this.simKey) {   // the car stands with its engine off: start it
+        if (this.mech && livePhysicsStep > 0 && car.speed < 2 && rpm < 1.6 * (car.spec?.idleRpm || 900)) this.sim.port.postMessage({ type: 'start' });
+        this._ignite = false;
+      }
       this._watchdog(t);
       const P = this.P;
-      const load = car.replayLoad ?? engineAudioLoad(car.engineT,this.peakT);
-      P('load').setTargetAtTime(load, t, 0.012);
-      P('throttle').setTargetAtTime(fin(car.throttleEff, 0, 1, 0), t, 0.02);
-      // Use the game/replay's exact effective-throttle edge, not the
-      // exponential AudioParam's backend-dependent approach to zero.
-      this._setCoastRelease(coastRunning ? +(car.throttleEff === 0) : -1, t);
+      let lift = false;
+      if (this.fo) {
+        driveFiringOrder(this, car, t, livePhysicsStep > 0);
+        lift = car.spec.shiftTime >= 0.1;
+      } else {
+        const feel = this.mech && livePhysicsStep > 0 ? this._shiftFeel(car, t) : null;
+        const load = (feel?.load ?? car.replayLoad ?? engineAudioLoad(car.engineT,this.peakT)) * (feel ? feel.foot : 1);
+        P('load').setTargetAtTime(load, t, 0.012);
+        // the throttle plate opens faster than it shuts
+        const thrNow = fin(feel ? feel.thr : car.throttleEff, 0, 1, 0);
+        P('throttle').setTargetAtTime(thrNow, t, !feel ? 0.02 : thrNow > (this._thrLast ?? 0) ? 0.0064 : feel.lift ? 0.0145 : 0.0088);
+        this._thrLast = thrNow;
+        if (this.mech) {
+          P('gear')?.setValueAtTime(feel && !car.launchHold && !(car.shiftTimer > 0) && car.gear > 0 && !(car.input?.clutch > 0.3) ? car.gear : 0, t);
+          P('tc')?.setValueAtTime(feel ? fin(car._tcCut, 0, 1, 0) : 0, t);
+        }
+        // Use the game/replay's exact effective-throttle edge, not the
+        // exponential AudioParam's backend-dependent approach to zero.
+        this._setCoastRelease(coastRunning ? +(car.throttleEff === 0) : -1, t);
+        lift = !!feel?.lift;
+      }
       const cutParam=P('cut');
       if (livePhysicsStep > 0) {
         this.replayCutOutput?.stop(t);
         this.liveCutOutput ||= makeLiveCutOutput();
-        this.liveCutOutput.apply(cutParam,car,t,coastRunning && this.ctx.state === 'running',livePhysicsStep);
+        // a foot that lifts needs no spark cut; the rev limiter still cuts
+        this.liveCutOutput.apply(cutParam,car,t,coastRunning && this.ctx.state === 'running',livePhysicsStep,!lift);
       } else {
         this.liveCutOutput?.stop(t);
         if (car.cutPlayback) this.replayCutOutput ||= makeReplayCutOutput();
         if (!this.replayCutOutput?.apply(cutParam,car.cutPlayback,t)) cutParam.setValueAtTime(engineAudioCut(car),t);
       }
-      P('ext').setTargetAtTime(this.ext, t, 0.2);
-      P('boost').setTargetAtTime(fin(car.boost, 0, 2, 0), t, 0.02);
+      if (!this.fo) P('ext').setTargetAtTime(this.ext, t, 0.2);
+      if (!this.fo) P('boost').setTargetAtTime(fin(car.boost, 0, 2, 0), t, 0.02);
       // The physical source never follows listener motion, including when
       // the TV delay path crossfades back to a direct Chase/Onboard receiver.
       const L = this.listen || {}, onb = this.ext < 0.5;
@@ -618,16 +757,17 @@ export class CarAudio {
           this.receiver.apply(cabinTransfer(car.spec, cabin), t);
           this.receiverSpec = car.spec; this.receiverOnboard = cabin;
         }
-      } else {
+      } else if (!this.fo) {
         this.exLP.frequency.setTargetAtTime(onb ? 1700 : 16000, t, 0.15);
         this.exG.gain.setTargetAtTime(onb ? 0.75 : 1, t, 0.15);
         this.dryG.gain.setTargetAtTime(onb ? 3.2 : 1, t, 0.15);
         this.cabin.gain.setTargetAtTime(onb ? 5 : 0, t, 0.15);
       }
-      this.camLP.frequency.setTargetAtTime(Math.max(1800, 18000 / (1 + dist / 45)), t, 0.1);
+      if (!this.fo) this.camLP.frequency.setTargetAtTime(Math.max(1800, 18000 / (1 + dist / 45)), t, 0.1);
       if (!keepSilent || liveThaw !== this._liveThaw || liveThaw.at === null)
         this.simGain.gain.setTargetAtTime((tv ? tvPathCapGain(tv.delay) : 1) / (1 + dist / 14), t, 0.08);
     }
+    const fo = this.fo === true;
     const f = rpm / 120; // half-order Hz
     const load = fin(car.engineT / 200, 0, 1, 0);
     const thr = fin(car.throttleEff, 0, 1, 0);
@@ -641,7 +781,7 @@ export class CarAudio {
     if (Math.abs(drive - this._drive) > 0.4) this._setDrive(drive);
     const red = (car.spec && car.spec.redline) || 8000;
     const limiter = car.limiterCut ? 0.55 : 1;
-    this.eGain.gain.setTargetAtTime(this.sim ? 0 : (0.15 + 0.24 * thr + 0.12 * (rpm / red)) * limiter, t, tc);
+    this.eGain.gain.setTargetAtTime(this.sim || this._simWait === true ? 0 : (0.15 + 0.24 * thr + 0.12 * (rpm / red)) * limiter, t, tc);
     // Gearbox mesh order: the transmission side of the clutch follows the
     // driven axles through final drive and selected gear, not road speed or
     // crank speed. A direct replay may carry these already ratio-applied
@@ -673,9 +813,9 @@ export class CarAudio {
     // non-BUMPER camera, Classic and replay routes as they were.
     const bumperWhine = this.sim && this.mech && livePhysicsStep > 0 && this.listen?.nearBumper === true &&
       car.spec?.carId === 'NIS_S15' && car.spec.sound === 'I4_TURBO';
-    this.whGain.gain.setTargetAtTime(forwardWhine ? (0.006 + 0.014 * Math.min(1, car.speed / 60) * (0.5 + 0.5 * Math.abs(thr - 0.3))) * (this.ext < 0.5 && !bumperWhine ? 1.6 : 1) : 0, t, 0.08);
+    this.whGain.gain.setTargetAtTime(!fo && forwardWhine ? 0.0175 * Math.min(1, car.speed / 25) * (0.3 + fin(Math.abs(car.engineT) / this.peakT, 0, 1, 0.5)) * (this.ext < 0.5 && !bumperWhine ? 1.6 : 1) : 0, t, 0.08);
     this.iBP.frequency.setTargetAtTime(f * 12 + 300, t, tc);
-    this.iGain.gain.setTargetAtTime(this.sim ? 0 : 0.05 + thr * 0.28 * (rpm / red), t, tc);
+    this.iGain.gain.setTargetAtTime(this.sim || this._simWait === true ? 0 : 0.05 + thr * 0.28 * (rpm / red), t, tc);
 
     // tires & surfaces
     let squeal = 0, curb = 0, gravel = 0, onRoad = 0, slipMax = 0, scrub = 0;
@@ -694,17 +834,24 @@ export class CarAudio {
     }
     const v = fin(car.speed, 0, 150, 0);
     squeal = fin(squeal, 0, 1, 0); slipMax = fin(slipMax, 0, 50, 0); curb = fin(curb, 0, 1, 0); gravel = fin(gravel, 0, 2, 0);
-    this.sqGain.gain.setTargetAtTime(squeal * 0.42, t, 0.04);
-    this.scrGain.gain.setTargetAtTime(fin(scrub, 0, 1, 0) * Math.min(1, v / 20) * 0.16, t, 0.06);
+    this.sqGain.gain.setTargetAtTime(fo ? 0 : squeal * 0.42, t, 0.04);
+    this.scrGain.gain.setTargetAtTime(fo ? 0 : fin(scrub, 0, 1, 0) * Math.min(1, v / 20) * 0.16, t, 0.06);
     this.scrBP.frequency.setTargetAtTime(300 + v * 3, t, 0.1);
     this.sqBP.frequency.setTargetAtTime(750 + Math.min(slipMax, 15) * 25, t, 0.05);
     this.sqBP2.frequency.setTargetAtTime(1300 + Math.min(slipMax, 15) * 30, t, 0.05);
-    this.rdGain.gain.setTargetAtTime(Math.min(0.35, v / 60 * 0.3), t, 0.05);
+    this.rdGain.gain.setTargetAtTime(fo ? 0 : Math.min(0.35, v / 60 * 0.3), t, 0.05);
     this.rdLP.frequency.setTargetAtTime(120 + v * 3, t, 0.05);
     this.cbOsc.frequency.setTargetAtTime(Math.max(5, v * 2.6), t, 0.02);
     this.cbGain.gain.setTargetAtTime(curb * Math.min(1, v / 15) * 0.5, t, 0.02);
     this.grGain.gain.setTargetAtTime(Math.min(1, gravel) * Math.min(1, v / 12) * 0.35, t, 0.04);
-    this.wGain.gain.setTargetAtTime(Math.min(0.48, v * v / 3800) * (this.ext < 0.5 ? 0.6 : 1), t, 0.1);
+    const wind = this.airNode?.parameters?.get('speed');
+    if (wind) {
+      wind.setTargetAtTime(v, t, 0.05); this.airNode.parameters.get('cabin')?.setValueAtTime(this.ext < 0.5 ? 1 : 0, t);
+      this.wGain.gain.setTargetAtTime(WIND, t, 0.1);
+    } else this.wGain.gain.setTargetAtTime(fo ? 0 : Math.min(0.48, v * v / 3800) * (this.ext < 0.5 ? 0.6 : 1), t, 0.1);
+    const inside = this.ext < 0.5 && !this.listen?.nearBumper;
+    this.spaceG?.gain.setTargetAtTime(fo ? 0 : inside ? 0.05 / 0.16 : 1, t, 0.15);
+    this.groundG?.gain.setTargetAtTime(fo || inside ? 0 : 1, t, 0.05);
     // surroundings: barrier reflection + whoosh, tunnel reverb, barrier scrape
     const E = this.env || {}, wd = fin(E.wall, 0.3, 60, 60), near = Math.max(0, Math.min(1, 1 - (wd - 0.6) / 5.5));
     this.refDelay.delayTime.setTargetAtTime(Math.min(0.19, 2 * wd / 343 + 0.002), t, 0.05);
