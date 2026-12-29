@@ -1,6 +1,88 @@
 // Skid marks (ring-buffer quads on the road) and tire smoke / dust particles.
 import * as THREE from 'three';
 
+const unit = x => Math.max(0, Math.min(1, x));
+const scatter = v => v + (Math.random() - 0.5) * 4;
+const loose = w => w.surf === 2 || w.surf === 3;
+// Same longitudinal and lateral friction work as the tire thermal model (W).
+function heat(w) {
+  return Math.abs(w.fx * (w.omega * w.Rl - w.Vx)) + Math.abs(w.fy * w.Vy);
+}
+
+// One world-space triangle per rubber fragment. Keep old deposits when an
+// opponent leaves particle range and recycle the oldest entries at capacity.
+export class RubberDebris {
+  constructor(scene, capacity) {
+    this.capacity = capacity;
+    this.geometry = new THREE.BufferGeometry();
+    this.position = new THREE.BufferAttribute(new Float32Array(capacity * 9), 3)
+      .setUsage(THREE.DynamicDrawUsage);
+    this.position.onUpload(function () { this.clearUpdateRanges(); });
+    this.geometry.setAttribute('position', this.position);
+    const mesh = new THREE.Mesh(this.geometry, new THREE.MeshBasicMaterial({
+      color: 0x28272a, side: THREE.DoubleSide, polygonOffset: true,
+      polygonOffsetFactor: -3, polygonOffsetUnits: -3,
+    }));
+    mesh.frustumCulled = false;
+    mesh.layers.set(2);
+    scene.add(mesh);
+    this.clear();
+  }
+
+  clear() {
+    this.energy = new WeakMap();
+    this.head = this.count = 0;
+    this.geometry.setDrawRange(0, 0);
+    this.position.clearUpdateRanges();
+    this.seed = 9321;
+  }
+
+  random() {
+    this.seed = (Math.imul(this.seed, 1664525) + 1013904223) >>> 0;
+    return this.seed / 4294967296;
+  }
+
+  update(car, dt) {
+    for (const w of car.wheels) {
+      if (!w.contact || w.Fz <= 0 || loose(w) || w.slipVel < .25) continue;
+      const work = (this.energy.get(w) || 0) + heat(w) * dt;
+      const pieces = Math.min(3, Math.floor(work / 2600));
+      this.energy.set(w, work % 2600);
+      for (let k = 0; k < pieces; k++) {
+        const side = (w.Vy > 0 ? -1 : 1) * (.13 + .62 * this.random());
+        const back = -.04 - .45 * this.random();
+        const r = .009 + .021 * this.random();
+        const skew = (this.random() - .5) * r;
+        const p = w.cp, l = w.lat, f = w.fwd;
+        const x = p.x + l.x * side + f.x * back;
+        const y = p.y + l.y * side + f.y * back + .007;
+        const z = p.z + l.z * side + f.z * back;
+        const i = this.head * 3;
+        this.position.setXYZ(i, x-r*l.x, y-r*l.y, z-r*l.z);
+        this.position.setXYZ(i+1, x+r*l.x, y+r*l.y, z+r*l.z);
+        this.position.setXYZ(i+2, x+skew*l.x+r*f.x, y+skew*l.y+r*f.y, z+skew*l.z+r*f.z);
+        // Coalesce writes even if several simulation ticks precede a draw.
+        const ranges = this.position.updateRanges;
+        const tail = ranges[ranges.length - 1];
+        if (tail && tail.start + tail.count === i * 3) tail.count += 9;
+        else if (ranges.length < 2) this.position.addUpdateRange(i * 3, 9);
+        else {
+          this.position.clearUpdateRanges();
+          this.position.addUpdateRange(0, this.position.array.length);
+        }
+        this.head = (this.head + 1) % this.capacity;
+        this.count = Math.min(this.capacity, this.count + 1);
+      }
+    }
+  }
+
+  flush() {
+    if (!this.position.updateRanges.length) return;
+    this.geometry.setDrawRange(0, this.count * 3);
+    this.position.needsUpdate = true;
+  }
+}
+
 export class SkidMarks {
   constructor(scene, max = 6000) {
     this.max = max;
@@ -17,9 +99,27 @@ export class SkidMarks {
       attribute.onUpload(function () { this.clearUpdateRanges(); });
     }
     const mat = new THREE.ShaderMaterial({
-      transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
-      vertexShader: 'attribute float alpha; varying float va; void main(){ va = alpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
-      fragmentShader: 'varying float va; void main(){ gl_FragColor = vec4(0.04,0.04,0.045, va); }',
+      side: THREE.DoubleSide, forceSinglePass: true, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4,
+      vertexShader: `
+        attribute float alpha;
+        varying float va;
+        varying vec2 ground;
+        void main() {
+          va = alpha;
+          ground = position.xz;
+          gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        }`,
+      fragmentShader: `
+        varying float va;
+        varying vec2 ground;
+        void main() {
+          vec2 cell = floor(ground * 42.0);
+          float grain = fract(52.982 * fract(dot(cell, vec2(0.06711, 0.00584))));
+          bool sand = va < 0.0;
+          vec3 tint = sand ? vec3(0.59,0.45,0.29) : vec3(0.04,0.04,0.045);
+          float coverage = sand ? smoothstep(0.27, 0.6, grain) : 0.82 + 0.18 * grain;
+          gl_FragColor = vec4(tint, abs(va) * coverage);
+        }`,
     });
     this.mesh = new THREE.Mesh(g, mat);
     this.mesh.frustumCulled = false;
@@ -28,31 +128,41 @@ export class SkidMarks {
     this.last = [null, null, null, null];
     this.geo = g;
   }
-  update(car) {
+  update(car, last = this.last, dirt, spacing = 0.3) {
     const first = this.head;
     let written = 0;
     for (const w of car.wheels) {
       const on = w.contact && (w.surf === 0 || w.surf === 5 || w.surf === 4 || w.surf === 1);
-      const inten = Math.min(1, Math.max(0, (w.slipVel - 2.2) / 6)) * Math.min(1, w.Fz / 2500);
-      const p = w.cp;
-      if (!on || inten < 0.02) { this.last[w.i] = null; continue; }
-      const L = this.last[w.i];
-      const lat = w.lat;
-      const hw = 0.1;
-      const cur = { x: p.x, y: p.y + 0.012, z: p.z, lx: lat.x * hw, lz: lat.z * hw, a: inten * 0.75 };
-      if (L) {
+      const load = unit(w.Fz / 3400), sand = dirt?.[w.i] || 0;
+      const rubber = unit((w.slipVel - 1.8) / 7) * load;
+      const deposit = sand > 0.04 && rubber < 0.2;
+      const inten = deposit ? -sand * load * 0.42 : rubber * 0.72;
+      if (!on || Math.abs(inten) < 0.015) { last[w.i] = null; continue; }
+      const p = w.cp, lat = w.lat;
+      const side = unit(Math.abs(w.Vy || 0) / Math.max(1, w.slipVel));
+      const hw = (0.074 + load * 0.035 + side * 0.022) * (deposit ? 1.35 : 1);
+      const cur = { x: p.x, y: p.y + 0.012, z: p.z, lx: lat.x * hw, ly: (lat.y || 0) * hw, lz: lat.z * hw, a: inten };
+      const L = last[w.i];
+      if (L && L.a * inten > 0) {
         const dx = cur.x - L.x, dz = cur.z - L.z;
-        if (dx * dx + dz * dz < 0.09) continue;
+        const dist2 = dx * dx + dz * dz;
+        if (dist2 < spacing * spacing) continue;
+        if (dist2 > 100) { last[w.i] = cur; continue; }
+        // Keep the strip wide even when the tire travels almost sideways.
+        const blend = side * 0.65, inv = hw * blend / Math.sqrt(dist2);
+        const sign = dz * lat.x - dx * lat.z < 0 ? -1 : 1;
+        cur.lx = cur.lx * (1 - blend) + sign * dz * inv;
+        cur.lz = cur.lz * (1 - blend) - sign * dx * inv;
         const i = this.head; this.head = (this.head + 1) % this.max;
         const P = this.pos, b = i * 12;
-        P[b] = L.x + L.lx; P[b + 1] = L.y; P[b + 2] = L.z + L.lz;
-        P[b + 3] = L.x - L.lx; P[b + 4] = L.y; P[b + 5] = L.z - L.lz;
-        P[b + 6] = cur.x + cur.lx; P[b + 7] = cur.y; P[b + 8] = cur.z + cur.lz;
-        P[b + 9] = cur.x - cur.lx; P[b + 10] = cur.y; P[b + 11] = cur.z - cur.lz;
+        P[b] = L.x + L.lx; P[b + 1] = L.y + L.ly; P[b + 2] = L.z + L.lz;
+        P[b + 3] = L.x - L.lx; P[b + 4] = L.y - L.ly; P[b + 5] = L.z - L.lz;
+        P[b + 6] = cur.x + cur.lx; P[b + 7] = cur.y + cur.ly; P[b + 8] = cur.z + cur.lz;
+        P[b + 9] = cur.x - cur.lx; P[b + 10] = cur.y - cur.ly; P[b + 11] = cur.z - cur.lz;
         const A = this.alpha; A[i * 4] = A[i * 4 + 1] = L.a; A[i * 4 + 2] = A[i * 4 + 3] = cur.a;
         written++;
       }
-      this.last[w.i] = cur;
+      last[w.i] = cur;
     }
     if (!written) return;
     const count = Math.min(written, this.max), tail = Math.min(count, this.max - first);
@@ -78,6 +188,8 @@ export class Smoke {
   constructor(scene, max = 700) {
     this.max = max;
     const g = new THREE.BufferGeometry();
+    this.floor = new Float32Array(max);
+    this.duration = new Float32Array(max);
     this.p = new Float32Array(max * 3); this.v = new Float32Array(max * 3);
     this.life = new Float32Array(max); this.size = new Float32Array(max); this.col = new Float32Array(max * 3); this.a = new Float32Array(max);
     g.setAttribute('position', new THREE.BufferAttribute(this.p, 3).setUsage(THREE.DynamicDrawUsage));
@@ -88,42 +200,84 @@ export class Smoke {
       transparent: true, depthWrite: false,
       uniforms: { scale: { value: 600 } },
       vertexShader: `attribute float psize; attribute vec3 pcol; attribute float palpha; varying vec3 vc; varying float va; uniform float scale;
-        void main(){ vc=pcol; va=palpha; vec4 mv = modelViewMatrix*vec4(position,1.0); gl_PointSize = psize*scale/(-mv.z); gl_Position = projectionMatrix*mv; }`,
-      fragmentShader: `varying vec3 vc; varying float va; void main(){ vec2 c=gl_PointCoord-0.5; float r=dot(c,c)*4.0; float q = max(0.0, 1.0-r); float a = va*q*q; if(a<0.003) discard; gl_FragColor=vec4(vc,a); }`,
+        varying float leaf;
+        void main() {
+          vc = pcol;
+          va = psize < 0.0 ? -palpha : palpha;
+          leaf = psize < -0.055 ? 1.0 : 0.0;
+          vec4 mv = modelViewMatrix * vec4(position, 1.0);
+          gl_PointSize = clamp(abs(psize) * scale / max(0.1, -mv.z), 1.0, 180.0);
+          gl_Position = va == 0.0 ? vec4(2.0,2.0,2.0,1.0) : projectionMatrix * mv;
+        }`,
+      fragmentShader: `
+        varying vec3 vc;
+        varying float va, leaf;
+        void main() {
+          vec2 c = gl_PointCoord - 0.5;
+          if (leaf > 0.5) c.y = (c.y + c.x * 0.55) * 2.3;
+          float q = max(0.0, 1.0 - dot(c,c) * 4.0);
+          float a = va < 0.0 ? -va * min(1.0, q * 6.0) : va * q * q;
+          if (a < 0.003) discard;
+          gl_FragColor = vec4(vc, a);
+        }`,
     });
     this.mat = mat;
     this.pts = new THREE.Points(g, mat); this.pts.frustumCulled = false;
     scene.add(this.pts);
     this.geo = g; this.head = 0; this.colorChanged = false;
   }
-  emit(x, y, z, vx, vy, vz, size, r, gcol, b, alpha) {
+  emit(x, y, z, vx, vy, vz, size, r, gcol, b, alpha, duration = 2.2, floor = y) {
     const i = this.head; this.head = (this.head + 1) % this.max;
     this.p.set([x, y, z], i * 3); this.v.set([vx, vy, vz], i * 3);
+    this.floor[i] = floor; this.duration[i] = duration;
     this.life[i] = 1; this.size[i] = size; this.col.set([r, gcol, b], i * 3); this.a[i] = alpha;
     this.colorChanged = true;
     this._a0 = this._a0 || new Float32Array(this.max); this._a0[i] = alpha;
     this._s0 = this._s0 || new Float32Array(this.max); this._s0[i] = size;
   }
-  update(car, dt, viewH) {
-    this.mat.uniforms.scale.value = viewH * 0.9;
+  // Negative size selects solid fragments in the same point batch.
+  spawn(car, dt, weight = 1, dirt) {
     for (const w of car.wheels) {
       if (!w.contact) continue;
-      const rough = w.surf === 2 || w.surf === 3;
-      const s = w.slipVel;
-      let rate = 0;
-      if (!rough && s > 4) rate = Math.min(60, (s - 4) * 8) * Math.min(1, w.Fz / 2500);
-      if (rough && car.speed > 3) rate = Math.min(80, car.speed * 2.2);
-      const n = rate * dt + Math.random() * 0.999;
-      for (let k = 0; k < Math.floor(n); k++) {
-        const p = w.cp;
-        if (rough) {
-          const c = w.surf === 3 ? [0.72, 0.64, 0.5] : [0.45, 0.4, 0.3];
-          this.emit(p.x, p.y + 0.15, p.z, car.vel.x * 0.3 + (Math.random() - 0.5) * 3, 1.0 + Math.random() * 1.6, car.vel.z * 0.3 + (Math.random() - 0.5) * 3, 0.9 + Math.random() * 0.9, c[0], c[1], c[2], 0.45);
+      const rough = loose(w), s = w.slipVel, p = w.cp;
+      const load = unit(w.Fz / 2500), power = Number.isFinite(w.fx) ? unit(heat(w) / 34000) : unit((s - 4) / 7);
+      const spin = w.omega * w.Rl || 0;
+      const carry = dirt?.[w.i] || 0;
+      const dust = rough || (carry > 0.04 && s < 3);
+      const rate = dust ? unit((car.speed + Math.abs(spin) * 0.45 - 2) / 26) * 78 * load * (rough ? 1 : carry * 0.4)
+        : unit((s - 2.8) / 5) * (10 + 43 * power) * load;
+      const count = Math.floor(rate * dt * weight + Math.random());
+      const wake = Math.min(12, car.speed * 0.23);
+      const vx = car.vel.x * 0.32 - (car.fwd?.x || 0) * wake - (w.lat?.x || 0) * (w.Vy || 0) * 0.18;
+      const vz = car.vel.z * 0.32 - (car.fwd?.z || 0) * wake - (w.lat?.z || 0) * (w.Vy || 0) * 0.18;
+      for (let k = 0; k < count; k++) {
+        const spread = dust ? 3 : 1.6;
+        const x = vx + (Math.random() - 0.5) * spread, z = vz + (Math.random() - 0.5) * spread;
+        if (dust) {
+          const grass = w.surf === 2;
+          this.emit(p.x,p.y+0.12,p.z,x,0.7+Math.random(),z,0.7,grass?0.48:0.72,grass?0.44:0.62,grass?0.29:0.46,0.32,1.55);
         } else {
-          this.emit(p.x, p.y + 0.2, p.z, car.vel.x * 0.25 + (Math.random() - 0.5), 0.5 + Math.random() * 0.6, car.vel.z * 0.25 + (Math.random() - 0.5), 0.5 + Math.random() * 0.3, 0.86, 0.86, 0.88, Math.min(0.45, 0.12 + (s - 4) * 0.02));
+          this.emit(p.x,p.y+0.14,p.z,x,0.5+Math.random()*0.6,z,0.48+power*0.3,0.86,0.86,0.88,0.12+power*0.29);
         }
       }
+      if (!dirt) continue;
+      const curb = w.surf === 1 && w.sv < -0.35;
+      const bits = rough ? rate * 0.65 : curb ? 32 : power * unit((s - 5) / 5) * 12;
+      if (bits > 0 && Math.random() < bits * dt * weight) {
+        const kick = Math.max(-16, Math.min(16, spin * 0.45));
+        const grass = w.surf === 2, stone = w.surf === 3 || curb;
+        this.emit(p.x,p.y+0.06,p.z,scatter(vx)-w.fwd.x*kick,1+Math.random()*3,scatter(vz)-w.fwd.z*kick,
+          grass?-0.065:stone?-0.045:-0.028,grass?0.27:stone?0.52:0.08,grass?0.42:stone?0.43:0.07,grass?0.09:stone?0.34:0.06,0.95,1,p.y);
+      }
     }
+  }
+  update(car, dt, viewH) {
+    this.spawn(car, dt);
+    this.advance(dt, viewH);
+  }
+  advance(dt, viewH, wakes) {
+    this.wakeFrame = ((this.wakeFrame || 0) + 1) % (wakes?.length || 1);
+    if (viewH != null) this.mat.uniforms.scale.value = viewH * 0.9;
     let moving = false, cleared = false;
     for (let i = 0; i < this.max; i++) {
       if (this.life[i] <= 0) {
@@ -131,8 +285,30 @@ export class Smoke {
         continue;
       }
       moving = true;
-      this.life[i] -= dt / 2.2;
+      this.life[i] -= dt / this.duration[i];
       const b = i * 3;
+      if (this._s0[i] < 0) {
+        this.v[b+1] -= 9.81 * dt;
+        this.p[b] += this.v[b]*dt; this.p[b+1] += this.v[b+1]*dt; this.p[b+2] += this.v[b+2]*dt;
+        if (this.p[b+1] < this.floor[i]) {
+          this.p[b+1] = this.floor[i]; this.v[b+1] *= -0.32; this.v[b] *= 0.56; this.v[b+2] *= 0.56;
+        }
+        this.a[i] = this._a0[i] * unit(this.life[i] * 4);
+        continue;
+      }
+      // Sample one nearby wake per puff per frame, independent of grid size.
+      if (wakes?.length && this.life[i] < 0.94) {
+        const car = wakes[(i + this.wakeFrame) % wakes.length];
+        const dx = this.p[b] - car.pos.x, dz = this.p[b+2] - car.pos.z;
+        const behind = -(dx * car.fwd.x + dz * car.fwd.z);
+        const side = dx * car.left.x + dz * car.left.z;
+        if (behind > 0 && behind < 9 && Math.abs(side) < 2.5 && Math.abs(this.p[b+1] - car.pos.y) < 2) {
+          const amount = unit(dt * wakes.length * 2) * (1 - behind / 9);
+          this.v[b] += (car.vel.x * 0.22 + car.left.x * side - this.v[b]) * amount;
+          this.v[b+2] += (car.vel.z * 0.22 + car.left.z * side - this.v[b+2]) * amount;
+          this.v[b+1] += amount * 0.6;
+        }
+      }
       this.v[b] *= 1 - dt * 1.5; this.v[b + 2] *= 1 - dt * 1.5; this.v[b + 1] = this.v[b + 1] * (1 - dt) + dt * 0.3;
       this.p[b] += this.v[b] * dt; this.p[b + 1] += this.v[b + 1] * dt; this.p[b + 2] += this.v[b + 2] * dt;
       const l = Math.max(0, this.life[i]);
@@ -185,7 +361,7 @@ export class Sparks {
     this.glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(dot), blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, toneMapped: false, opacity: 0 }));
     this.glow.renderOrder = 3; scene.add(this.glow);
     this.light = new THREE.PointLight(0xffa860, 0, 9, 2); scene.add(this.light);
-    this.head = 0; this.acc = 0; this.flash = 0;
+    this.seen = new WeakSet(); this.head = 0; this.acc = 0; this.flash = 0;
   }
   emitAt(x, y, z, vx, vy, vz, n, gy) {
     for (let k = 0; k < n; k++) {
@@ -198,19 +374,41 @@ export class Sparks {
       this.gy[i] = gy;
     }
   }
-  update(car, dt) {
+  spawn(car, dt, weight = 1, state = this) {
     const wc = car.wallContact;
     const gy = car.pos.y - (car.spec ? car.spec.cgHeight : 0.45) + 0.03;
     if (wc && wc.t > 0 && car.speed > 4) {
       // rate grows with sliding speed; sparks fly on along the car's motion, kicked off the barrier
-      this.acc += Math.min(520, wc.vt * 16) * dt;
-      const n = Math.floor(this.acc); this.acc -= n;
+      state.acc += Math.min(520, wc.vt * 14 + (car.wallHit || 0) * 180) * dt * weight;
+      const n = Math.floor(state.acc); state.acc -= n;
       if (n) this.emitAt(wc.x, wc.y, wc.z, car.vel.x * 0.8 + wc.nx * 2.5, 0.8, car.vel.z * 0.8 + wc.nz * 2.5, n, gy);
       this.flash = Math.max(this.flash, Math.min(1, wc.vt / 18));
       this.glow.position.set(wc.x, wc.y, wc.z);
       this.light.position.set(wc.x + wc.nx * 0.4, wc.y + 0.3, wc.z + wc.nz * 0.4);
     }
-    if ((car.carHit || 0) > 2 && car.speed > 4) { this.emitAt(car.pos.x, car.pos.y + 0.1, car.pos.z, car.vel.x * 0.6, 0.8, car.vel.z * 0.6, Math.min(60, car.carHit * 4), gy); car.carHit = 0; }
+    const hit = car.impactFx;
+    if (hit && !this.seen.has(hit)) {
+      this.seen.add(hit);
+      this.emitAt(hit.x, hit.y, hit.z, car.vel.x * 0.6, 0.8, car.vel.z * 0.6,
+        Math.ceil(Math.min(60, hit.imp * 4) * weight), gy);
+    }
+    if (car.speed < 7) return;
+    // Approximate floor contact past the bump stop, not a new collision force.
+    for (const w of car.wheels || []) {
+      if (!w.contact || loose(w)) continue;
+      const scrape = unit((w.sBump - w.s + w.defl - 0.022) / 0.025);
+      if (scrape > 0 && Math.random() < scrape * dt * 45 * weight) {
+        const p = w.cp;
+        this.emitAt(p.x - w.hp.x * car.left.x * 0.5, p.y + 0.05, p.z - w.hp.x * car.left.z * 0.5,
+          car.vel.x * 0.45, 0.4, car.vel.z * 0.45, 4, p.y);
+      }
+    }
+  }
+  update(car, dt) {
+    this.spawn(car, dt);
+    this.advance(dt);
+  }
+  advance(dt) {
     this.flash = Math.max(0, this.flash - dt * 6);
     const fl = this.flash * (0.6 + 0.4 * Math.random());
     this.light.intensity = fl * 45; this.glow.material.opacity = fl; this.glow.scale.setScalar(0.5 + fl * 0.9);

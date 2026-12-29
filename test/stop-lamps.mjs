@@ -19,8 +19,11 @@ const drive = runInNewContext('({' + method + '}).setStopLamp', { stopLampOn });
 function stock() {
   return { defines: { STOCK_STOP_LENS: 1 }, userData: { U: { uStopLamp: { value: 0 } } } };
 }
-const player = { tailMat: stock() }, opponent = { tailMat: stock() }, fallback = { tailMat: {} };
+const view = () => ({ tailMat: stock(), roadLight: { uBrakeGlow: { value: 0 } } });
+const player = view(), opponent = view(), fallback = { tailMat: {} };
 drive.call(player, .8);
+assert.equal(player.roadLight.uBrakeGlow.value, 1);
+assert.equal(opponent.roadLight.uBrakeGlow.value, 0);
 assert.equal(player.tailMat.emissiveIntensity, .3, 'do not turn up the full red atlas');
 assert.equal(player.tailMat.userData.U.uStopLamp.value, 1);
 assert.equal(opponent.tailMat.userData.U.uStopLamp.value, 0, 'vehicle instance states are independent');

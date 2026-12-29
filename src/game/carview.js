@@ -1,3 +1,6 @@
+import { smoothBody } from './body-normals.js';
+import { bindTire, contactPatches, updateTires } from './tire-view.js';
+import { suspensionMotion, wheelTilt } from './suspension-motion.js';
 // Placeholder car visual (procedural coupe) + optional GLB body (e.g. Tripo export) via ?car=URL.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
@@ -77,10 +80,10 @@ function classify(tex, mode = 'auto') {
   const S = Math.min(TEXQ.base, img.width), S2 = Math.max(256, S >> 1);
   const mk = (n) => { const c = document.createElement('canvas'); c.width = c.height = n; return c; };
   const cBase = mk(S);
-  const gb = cBase.getContext('2d', { willReadFrequently: true }); gb.drawImage(img, 0, 0, S, S);
+  const gb = cBase.getContext('2d', { willReadFrequently: true }); gb.imageSmoothingQuality = 'high'; gb.drawImage(img, 0, 0, S, S);
   const id = gb.getImageData(0, 0, S, S), d = id.data;
   const pbr = new ImageData(S, S), pd = pbr.data, em = new ImageData(S, S), ed = em.data;
-  let lpSum = 0, lpW = 0;
+  let lpSum = 0, lpW = 0, red = 0, green = 0, blue = 0;
   // dominant saturated hue = body colour (if the car itself is red, no texel is treated as a lamp)
   const hist = new Float32Array(36);
   const hsl = (r, g, b) => {
@@ -106,9 +109,10 @@ function classify(tex, mode = 'auto') {
     const rubber = 1 - smooth(0.1, 0.17, l);
     const metal = (1 - smooth(0.2, 0.3, sat)) * smooth(0.3, 0.45, l) * (1 - glass) * (1 - paint);
     const trim = Math.max(0, 1 - paint - glass - lamp - rubber - metal);
+    red += paint*r*r; green += paint*g*g; blue += paint*b*b;
     lpSum += paint * (0.2126 * r * r + 0.7152 * g * g + 0.0722 * b * b); lpW += paint;   // ≈ linear luminance of the paint
-    const rough = paint * 0.36 + glass * 0.03 + lamp * 0.12 + rubber * 0.9 + metal * 0.3 + trim * 0.62;
-    const metl = paint * 0.5 + metal * 0.9;
+    const rough = paint * 0.42 + glass * 0.03 + lamp * 0.12 + rubber * 0.9 + metal * 0.3 + trim * 0.62;
+    const metl = paint * 0.32 + metal * 0.9;
     const coat = Math.min(1, paint + glass + lamp * 0.8);
     pd[i] = 255 * coat; pd[i + 1] = 255 * Math.min(1, rough); pd[i + 2] = 255 * metl; pd[i + 3] = 255;
     const gk = 1 - glass * 0.9;
@@ -120,6 +124,7 @@ function classify(tex, mode = 'auto') {
   const half = (data) => { const t = mk(S); t.getContext('2d').putImageData(data, 0, 0); const c = mk(S2), g = c.getContext('2d'); g.filter = 'blur(0.6px)'; g.drawImage(t, 0, 0, S2, S2); t.width = t.height = 1; return c; };
   const fy = tex.flipY;
   const C = { mode, base: gpuTex(cBase, true, fy), pbr: gpuTex(half(pbr), false, fy), em: gpuTex(half(em), false, fy), paintL: lpW > 0 ? Math.max(0.03, lpSum / lpW) : 0.3 };
+  C.paintColor = lpW > 0 ? new THREE.Color(red/lpW, green/lpW, blue/lpW) : null;
   cache[mode] = C;
   // the 4096² source image is no longer needed (64 MB decoded): release it
   if (img.close) { try { img.close(); } catch (e) { /* not closable */ } }
@@ -131,18 +136,20 @@ function classify(tex, mode = 'auto') {
 function carShader(mat, paintL) {
   const U = {
     uTint: { value: new THREE.Color(1, 1, 1) }, uTintOn: { value: 0 }, uPaintL: { value: paintL },
+    uDeposits: { value: new THREE.Vector2() },
     uStopLens: { value: new THREE.Vector4() }, uStopLamp: { value: 0 },
   };
   mat.userData.U = U; mat.userData.paintL = paintL; mat.userData.carShader = true;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
-    sh.vertexShader = '#ifdef STOCK_STOP_LENS\nvarying vec3 vStopLensPosition;\n#endif\n' +
+    sh.vertexShader = '#ifdef STOCK_STOP_LENS\nattribute float bodyAO; varying float vBodyAO; varying vec3 vStopLensPosition;\n#endif\n' +
       sh.vertexShader.replace('#include <begin_vertex>', `#include <begin_vertex>
         #ifdef STOCK_STOP_LENS
           vStopLensPosition = position;
+          vBodyAO = bodyAO;
         #endif`);
     sh.fragmentShader = 'uniform vec3 uTint; uniform float uTintOn; uniform float uPaintL;\n' +
-      '#ifdef STOCK_STOP_LENS\nvarying vec3 vStopLensPosition;\nuniform vec4 uStopLens; uniform float uStopLamp;\n#endif\n' + sh.fragmentShader
+      '#ifdef STOCK_STOP_LENS\nuniform mat4 modelMatrix; varying float vBodyAO; varying vec3 vStopLensPosition;\nuniform vec2 uDeposits; uniform vec4 uStopLens; uniform float uStopLamp;\n#endif\n' + sh.fragmentShader
       .replace('#include <map_fragment>', `#include <map_fragment>
         #ifdef USE_EMISSIVEMAP
         // The stock S15 atlas misclassifies a baked wing silhouette as trim.
@@ -166,7 +173,15 @@ function carShader(mat, paintL) {
           float redContrast = (lensColor.r - max(lensColor.g, lensColor.b)) / max(lensColor.r, .02);
           float lensTint = smoothstep(.012, .050, lensColor.r) * smoothstep(.37, .64, redContrast);
           float ax = abs(lensPos.x);
-          #ifdef STOP_LENS_86
+          #ifdef STOP_LENS_KAZE
+            // The lower edge descends toward the wing. Exclude a red atlas
+            // reflection on the trunk directly below the optical strip.
+            float lowerEdge = .1665 - .007 * smoothstep(.117, .149, ax);
+            float inside = smoothstep(lowerEdge - .001, lowerEdge + .001, lensPos.y);
+            float spill = windowMask * lensTint * (1. - inside);
+            diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.012,.023,.065), spill);
+            lensTint *= inside;
+          #elif defined(STOP_LENS_86)
             // Red body and dark tail optics share one atlas. Use the measured
             // optical path instead of treating adjacent red paint as glass.
             float eye = length(vec2((ax - .157) / .014, (lensPos.y - .188) / .007));
@@ -181,50 +196,168 @@ function carShader(mat, paintL) {
                        * (1. - smoothstep(.0016, .0039, abs(lensPos.y - stripY)));
           #endif
           float stopLens = windowMask * lensTint;
+          // Front reflector recesses: restrict the optical layer to neutral
+          // highlights in the outboard nose, excluding painted bodywork.
+          float lampArea = smoothstep(.365,.411,lensPos.z) * smoothstep(.073,.116,ax)
+            * smoothstep(.084,.108,lensPos.y) * (1.-smoothstep(.157,.182,lensPos.y));
+          #ifdef S15_DECK
+            lampArea *= 1. - smoothstep(.127, .143, lensPos.y);
+          #endif
+          float chrome = min(lensColor.r,min(lensColor.g,lensColor.b));
+          float headLens = lampArea * smoothstep(.028,.20,chrome)
+            * (1.-smoothstep(.08,.36,max(max(lensColor.r,lensColor.g),lensColor.b)-chrome));
+          float cover = stopLens;
+          #ifdef STOP_LENS_KAZE
+            // The reflector and the clear outer shoulder share the red cover.
+            float bottom = lowerEdge + .011 * smoothstep(.17, .184, ax);
+            float top = .188 + .004 * smoothstep(.10, .17, ax);
+            cover = max(cover, smoothstep(.080, .088, ax) * smoothstep(-.08, .32, redContrast)
+              * smoothstep(bottom, bottom + .002, lensPos.y)
+              * (1. - smoothstep(top, top + .002, lensPos.y))
+              * (1. - smoothstep(-.397, -.386, lensPos.z)));
+          #endif
+          float optic = smoothstep(.018, .55, lensColor.r);
+          float lensDetail = .15 + .85 * optic * optic;
+          #if defined(STOP_LENS_86) || defined(STOP_LENS_720)
+            lensDetail = max(.74, lensDetail);
+          #endif
           // Optically layered tinted cover: a small lift through the red lens;
           // no framebuffer transparency or holes in the shared opaque body.
-          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.28, .035, .026), stopLens * .10);
+          diffuseColor.rgb = mix(diffuseColor.rgb, lensColor * vec3(.42, .18, .14), stopLens);
         #endif
         { float pm = mix(texture2D(emissiveMap, vEmissiveMapUv).b, 1., deck) * uTintOn;
+          #ifdef STOCK_STOP_LENS
+          pm *= 1. - cover;
+          #endif
           float l = dot(diffuseColor.rgb, vec3(0.2126, 0.7152, 0.0722));
           diffuseColor.rgb = mix(diffuseColor.rgb, uTint * clamp(l / uPaintL, 0.22, 1.5), pm); }
         #endif`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
         #if defined(STOCK_STOP_LENS) && defined(USE_EMISSIVEMAP)
-          roughnessFactor = mix(roughnessFactor, .085, stopLens * .50);
+          roughnessFactor = mix(roughnessFactor, .21, stopLens);
+          roughnessFactor = mix(roughnessFactor, .13, headLens);
         #endif`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
+        #ifdef STOCK_STOP_LENS
+          metalnessFactor *= 1. - stopLens;
+        #endif
         #ifdef S15_DECK
           roughnessFactor = mix(roughnessFactor, 0.36, deck);
-          metalnessFactor = mix(metalnessFactor, 0.5, deck);
+          metalnessFactor = mix(metalnessFactor, 0.32, deck);
+        #endif`)
+      .replace('#include <aomap_fragment>', `#include <aomap_fragment>
+        #ifdef STOCK_STOP_LENS
+          float underbody = smoothstep(.015, .115, vStopLensPosition.y);
+          float occlusion = vBodyAO * mix(.44, 1., underbody);
+          reflectedLight.indirectDiffuse *= occlusion;
+          reflectedLight.indirectSpecular *= mix(.48, 1., occlusion);
+          vec3 worldN = inverseTransformDirection(normal, viewMatrix);
+          // Approximate the visible ground hemisphere and cool sky fill.
+          float ground = saturate(.5 - .5 * worldN.y);
+          reflectedLight.indirectDiffuse *= mix(1.0, .86, ground);
+          reflectedLight.indirectDiffuse += material.diffuseColor * vec3(.096,.094,.088)
+            * ground * occlusion * mix(.18, 1., underbody);
+          clearcoatSpecularIndirect *= mix(.34, 1., occlusion);
         #endif`)
       .replace('#include <lights_physical_fragment>', `#include <lights_physical_fragment>
+        #ifdef STOCK_STOP_LENS
+          material.clearcoat = mix(material.clearcoat, 1., headLens);
+          material.clearcoatRoughness = mix(material.clearcoatRoughness, .075, headLens);
+          material.clearcoatRoughness = mix(material.clearcoatRoughness, min(.62, .087 + geometryRoughness + .32 * deposits), finishMask);
+        #endif
         #ifdef S15_DECK
           material.clearcoat = mix(material.clearcoat, 1., deck);
+        #endif`)
+      .replace('#include <clearcoat_normal_fragment_maps>', `#include <clearcoat_normal_fragment_maps>
+        #if defined(STOCK_STOP_LENS) && defined(USE_CLEARCOAT)
+          // The clear film has a shallower, longer ripple than the flakes below.
+          vec2 grain = (paintMetres.xy + paintMetres.z * vec2(.63,.77)) * 520.;
+          float fade = 1.-smoothstep(1.,3.8,length(fwidth(grain)));
+          vec2 peel = sin(grain.xy + sin(grain.yx*1.37));
+          clearcoatNormal = normalize(clearcoatNormal + paintFrame * vec3(peel,0.) * .002 * finishMask * fade);
         #endif`)
       .replace('#include <emissivemap_fragment>', `#ifdef USE_EMISSIVEMAP
         { float lm = texture2D(emissiveMap, vEmissiveMapUv).r; lm *= lm; totalEmissiveRadiance *= vec3(lm, lm * 0.021, lm * 0.021); }
         #ifdef STOCK_STOP_LENS
-          totalEmissiveRadiance += vec3(1.65, .030, .023) * stopLens * uStopLamp;
+          // Stock LEDs are added behind the cover after specular lighting.
+          totalEmissiveRadiance = vec3(0.);
         #endif
         #endif`)
+      .replace('#include <lights_fragment_end>', `#include <lights_fragment_end>
+        #ifdef STOCK_STOP_LENS
+          // Filter the broad metallic reflection through the pigment only.
+          // The physical shader adds the untinted dielectric coat afterwards.
+          reflectedLight.directSpecular *= paintFilter * (1. + sparkle);
+          reflectedLight.indirectSpecular *= paintFilter;
+        #endif`)
+      .replace('#include <opaque_fragment>', `#if defined(STOCK_STOP_LENS) && defined(USE_EMISSIVEMAP)
+        // Recess the reflector behind the cool, glossy headlamp cover.
+        float fresnel = pow(1. - saturate(dot(normal,normalize(vViewPosition))), 3.);
+        vec3 reflector = outgoingLight * vec3(.76,.85,.94) + vec3(.05,.075,.10)*fresnel;
+        outgoingLight = mix(outgoingLight, reflector, headLens);
+        // Tint the reflector and compress sky highlights without flattening
+        // the internal pattern. The backing remains opaque to the body.
+        float reflected = dot(outgoingLight, vec3(.30, .55, .15));
+        float red = .72 * outgoingLight.r + .48 * reflected;
+        vec3 lens = vec3(.38 * red / (.21 + red), .004 * reflected, .003 * reflected);
+        lens += vec3(.11, .018, .012) * min(1., reflected);
+        outgoingLight = mix(outgoingLight, lens, cover);
+        outgoingLight += vec3(1.04, .0008, .0003) * uStopLamp * stopLens * lensDetail;
+      #endif
+      #include <opaque_fragment>`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+      float finishMask = 0., deposits = 0.;
+      vec3 paintFilter = vec3(1.);
+      float sparkle = 0.;
+      #ifdef STOCK_STOP_LENS
+        float paintScale = max(.0001,length(modelMatrix[0].xyz));
+        vec3 paintMetres = vStopLensPosition * paintScale;
+        mat3 paintFrame = mat3(viewMatrix) * mat3(modelMatrix) / paintScale;
+      #endif
       #ifdef USE_CLEARCOATMAP
       {
         float coatM = texture2D(clearcoatMap, vClearcoatMapUv).r;
         float metM = texture2D(metalnessMap, vMetalnessMapUv).b;
-        float pm = coatM * smoothstep(0.2, 0.45, metM);
+        float pm = coatM * smoothstep(0.14, 0.30, metM);
         #ifdef S15_DECK
           pm = mix(pm, 1., deck);
         #endif
-        vec2 fu = vClearcoatMapUv * 9000.0; vec2 fc = floor(fu);
-        float px = length(fwidth(fu));
-        vec3 fl = vec3(fract(sin(dot(fc, vec2(12.9898, 78.233))) * 43758.5453), fract(sin(dot(fc, vec2(39.3468, 11.135))) * 24634.6345), fract(sin(dot(fc, vec2(73.156, 52.235))) * 14375.7151)) - 0.5;
-        normal = normalize(normal + fl * 0.45 * pm * clamp(1.6 - px, 0.0, 1.0));
+        #ifdef STOCK_STOP_LENS
+          finishMask = pm * (1.-cover) * (1.-headLens);
+          float facing = saturate(dot(normal, normalize(vViewPosition)));
+          vec3 panel = vStopLensPosition;
+          float soil = mix(uDeposits.y, uDeposits.x, smoothstep(-.06,.06,panel.x));
+          float streak = sin(dot(panel, vec3(53.,311.,17.)) + 2. * sin(panel.z * 41.));
+          deposits = finishMask * soil * (1. - smoothstep(.08,.42,panel.y))
+            * (.77 + .21 * streak * (1. - smoothstep(.4,2.,fwidth(panel.y)*311.)));
+          float clean = finishMask * (1.-deposits);
+          float edge = 1.-facing;
+          vec3 base = diffuseColor.rgb;
+          vec3 pigment = base / max(.035,max(base.r,max(base.g,base.b)));
+          // Longer optical path through coloured binder at oblique angles.
+          vec3 absorption = (1.-pigment)*(.09+.36*edge*edge);
+          diffuseColor.rgb *= mix(vec3(1.),(1.-absorption)*(.78+.35*facing),clean);
+          paintFilter = 1.-clean*absorption;
+          roughnessFactor = mix(roughnessFactor,.295+.095*edge,finishMask);
+          metalnessFactor = mix(metalnessFactor,.49,finishMask);
+          // Hash three-dimensional cells on the panel, independent of UV seams.
+          // Subpixel flakes converge to the mean metallic lobe on distant cars.
+          vec3 cells = paintMetres * 245.;
+          float footprint = length(fwidth(cells));
+          float resolved = clean*(1.-smoothstep(.34,1.7,footprint));
+          vec3 seed = fract(floor(cells)*vec3(.1031,.1030,.0973));
+          seed += dot(seed,seed.yxz+33.33);
+          vec3 flake = fract((seed.xxy+seed.yxx)*seed.zyx)-.5;
+          normal = normalize(normal + paintFrame*flake*(.044*resolved));
+          sparkle = resolved*(smoothstep(.30,.50,flake.z)-.10)*.32;
+          diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.14,.101,.071), .54 * deposits);
+          roughnessFactor += .25 * deposits;
+          metalnessFactor *= 1. - .8 * deposits;
+        #endif
       }
       #endif`);
   };
-  mat.customProgramCacheKey = () => 'carpaint2';
+  mat.customProgramCacheKey = () => 'carpaint4';
 }
 function upgradeMaterial(m, lamps = true, mode = 'auto') {
   const key = m.uuid + (lamps ? ':L' : ':N') + mode;
@@ -234,11 +367,12 @@ function upgradeMaterial(m, lamps = true, mode = 'auto') {
   if (C) {
     out = new THREE.MeshPhysicalMaterial({
       map: C.base, roughness: 1, metalness: 1, roughnessMap: C.pbr, metalnessMap: C.pbr,
-      clearcoat: 1, clearcoatMap: C.pbr, clearcoatRoughness: 0.035,
+      clearcoat: 1, clearcoatMap: C.pbr, clearcoatRoughness: 0.155,
       emissive: lamps ? 0xffffff : 0x000000, emissiveMap: lamps ? C.em : null, emissiveIntensity: 0.35,
       specularIntensity: 1, envMapIntensity: 1,
     });
     carShader(out, C.paintL);
+    out.userData.paintColor = C.paintColor;
     out.userData.shared = true;
   }
   upgraded.set(key, out);
@@ -250,6 +384,7 @@ function instanceMat(mat, tint) {
   c.userData = {};
   if (mat.userData.carShader) {
     carShader(c, mat.userData.paintL);
+    c.userData.paintColor = mat.userData.paintColor;
     if (tint != null) { c.userData.U.uTint.value.setHex(tint); c.userData.U.uTintOn.value = 1; }
   }
   return c;
@@ -268,10 +403,27 @@ function blobTexture() {
   if (blobTexShared) return blobTexShared;
   const c = document.createElement('canvas'); c.width = 64; c.height = 128;
   const g = c.getContext('2d');
-  const grd = g.createRadialGradient(32, 64, 4, 32, 64, 62);
-  grd.addColorStop(0, 'rgba(0,0,0,0.85)'); grd.addColorStop(0.55, 'rgba(0,0,0,0.55)'); grd.addColorStop(1, 'rgba(0,0,0,0)');
-  g.fillStyle = grd; g.fillRect(0, 0, 64, 128);
-  return (blobTexShared = new THREE.CanvasTexture(c));
+  // Pack occlusion, reflected paint and the two rear lights into one
+  // linear lookup. Positive V points behind the car after plane rotation.
+  const pixels = g.createImageData(64, 128);
+  const smooth = THREE.MathUtils.smoothstep;
+  for (let y = 0; y < 128; y++) for (let x = 0; x < 64; x++) {
+    const u = Math.abs(x / 31.5 - 1) * 1.9;
+    const v = (1 - y / 63.5) * 1.6;
+    const radius = Math.pow(u**4 + v**4, .25);
+    const core = 1 - smooth(radius, .46, 1.42);
+    const sill = smooth(radius, .74, 1.06) * (1 - smooth(radius, 1.06, 1.56));
+    const lamp = Math.exp(-(((u-.66)/.39)**2 + ((v-.97)/.19)**2)) * smooth(v,.76,1);
+    const i = 4 * (y*64+x);
+    pixels.data[i] = 247 * core;
+    pixels.data[i+1] = 255 * sill;
+    pixels.data[i+2] = 255 * lamp * (1 - smooth(v,1.36,1.6));
+    pixels.data[i+3] = 255;
+  }
+  g.putImageData(pixels, 0, 0);
+  blobTexShared = new THREE.CanvasTexture(c);
+  blobTexShared.colorSpace = THREE.NoColorSpace;
+  return blobTexShared;
 }
 const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), _v3 = new THREE.Vector3(), _m4 = new THREE.Matrix4();
 
@@ -289,6 +441,9 @@ export class CarView {
     this.root = new THREE.Group();
     this.body = new THREE.Group();
     this.root.add(this.body);
+    this.shell = new THREE.Group();
+    this.body.add(this.shell);
+    this.motion = {};
     const ghost = !!opts.ghost;
     this.ghost = ghost; this.paintMode = opts.paint || 'auto'; this.tint = opts.tint != null ? opts.tint : null;
     const gy = -car.spec.cgHeight; // ground level in body frame
@@ -338,12 +493,28 @@ export class CarView {
     // contact shadow (ambient occlusion blob) under the car, projected on the ground each frame
     if (!ghost) {
       const t = blobTexture();
-      this.blob = new THREE.Mesh(new THREE.PlaneGeometry(2.3, 5.0), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, opacity: 0.75 }));
+      this.blob = new THREE.Mesh(new THREE.PlaneGeometry((car.spec.dims?.[1] ?? WID) * 1.9, (car.spec.dims?.[0] ?? LEN) * 1.6), new THREE.MeshBasicMaterial({ map: t, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6, opacity: 0.75 }));
+      const tint = new THREE.Color(this.tint ?? paint.color);
+      this.roadLight = { uPaintBounce: { value: tint }, uBrakeGlow: { value: 0 }, uPavement: { value: 1 } };
+      this.blob.material.onBeforeCompile = shader => {
+        Object.assign(shader.uniforms, this.roadLight);
+        shader.fragmentShader = 'uniform vec3 uPaintBounce; uniform float uBrakeGlow, uPavement;\n' +
+          shader.fragmentShader.replace('#include <map_fragment>', `
+            vec3 masks = texture2D(map, vMapUv).rgb;
+            float bounce = masks.g * .078 * uPavement;
+            float lamp = masks.b * .032 * uBrakeGlow * uPavement;
+            float a = masks.r + bounce + lamp;
+            vec3 paint = uPaintBounce / max(.16, max(max(uPaintBounce.r,uPaintBounce.g),uPaintBounce.b));
+            diffuseColor.rgb = (vec3(.005,.007,.011)*masks.r + (.065 + .22*paint)*bounce
+              + vec3(.69,.021,.008)*lamp) / max(a,.001);
+            diffuseColor.a *= min(1., a);
+          `);
+      };
       this.blob.rotation.x = -Math.PI / 2;
       this.blobRoot = new THREE.Group(); this.blobRoot.add(this.blob);
       this.blobRoot.renderOrder = 2;
     }
-    this.body.add(this.placeholder);
+    this.shell.add(this.placeholder);
 
     // wheels
     this.wheels = [];
@@ -377,7 +548,16 @@ export class CarView {
       steer.add(spin);
       steer.position.set(w.hp.x * 0.985, 0, w.hp.z);
       this.body.add(steer);
-      this.wheels.push({ steer, spin, w });
+      const wheel = { steer, spin, w };
+      this.wheels.push(wheel);
+      if (!ghost) {
+        tire.material = tireM.clone();
+        bindTire(tire, wheel, R);
+      }
+    }
+    if (!ghost) {
+      this.patches = contactPatches();
+      this.body.add(this.patches);
     }
     // exhaust flames (additive sprites), positions updated when a model loads
     this.flames = [];
@@ -409,7 +589,7 @@ export class CarView {
         const box3 = new THREE.Box3().setFromObject(scene); const c = box3.getCenter(new THREE.Vector3());
         scene.position.sub(new THREE.Vector3(c.x, box3.min.y, c.z));
         const holder = new THREE.Group(); holder.add(scene); holder.position.y = -sp.cgHeight + 0.02;
-        this.placeholder.visible = false; this.body.add(holder); return;
+        this.placeholder.visible = false; this.shell.add(holder); return;
       }
       // split model: body + wheel_XX (rotating) + caliper_XX (fixed to upright), model space, +Z forward
       const zF = info.FL.center[2], zR = info.RL.center[2], yc = info.FL.center[1];
@@ -417,23 +597,29 @@ export class CarView {
       const a = sp.wheelbase * (1 - sp.frontWeight);
       const ride = sp.rideOffset ? sp.rideOffset[0] : 0;
       const yWheel = sp.hardpointY - this.car.sStatic - ride;
-      if (!this.ghost) fitCarGlass(byName.body, url);
+      if (!this.ghost) {
+        fitCarGlass(byName.body, url);
+        if (Object.hasOwn(STOP_LENS, url)) byName.body.geometry = smoothBody(byName.body.geometry);
+      }
       const holder = new THREE.Group();
       holder.scale.setScalar(s);
       holder.position.set(0, yWheel - s * yc, a - s * zF);
       prep(byName.body, true); holder.add(byName.body);
       if (!this.ghost) {
         this.tailMat = byName.body.material;
+        if (this.tint == null && this.tailMat.userData.paintColor)
+          this.roadLight.uPaintBounce.value.copy(this.tailMat.userData.paintColor);
         if (url === './s15.json' && this.tailMat.userData.carShader) this.tailMat.defines.S15_DECK = 1;
         const bounds = Object.hasOwn(STOP_LENS, url) ? STOP_LENS[url] : null;
         if (bounds && this.tailMat.userData.carShader && this.tailMat.emissiveMap) {
           this.tailMat.defines.STOCK_STOP_LENS = 1;
+          if (url === './car.json') this.tailMat.defines.STOP_LENS_KAZE = 1;
           if (url === './gt86.json') this.tailMat.defines.STOP_LENS_86 = 1;
           if (url === './mclaren.json') this.tailMat.defines.STOP_LENS_720 = 1;
           this.tailMat.userData.U.uStopLens.value.fromArray(bounds);
         }
       }
-      this.body.add(holder);
+      this.shell.add(holder);
       this.placeholder.visible = false;
       const names = ['FL', 'FR', 'RL', 'RR'];
       this.wheels.forEach((v, i) => {
@@ -444,6 +630,7 @@ export class CarView {
         for (const ch of [...v.steer.children]) if (ch !== v.spin) ch.visible = false;
         const pivot = (m) => { const g = new THREE.Group(); g.scale.setScalar(k); prep(m); m.position.set(-wi.center[0], -wi.center[1], -wi.center[2]); g.add(m); return g; };
         v.spin.add(pivot(wm));
+        if (!this.ghost) bindTire(wm, v, wi.radius, wi.center);
         if (cm) v.steer.add(pivot(cm));
         v.steer.position.x = wi.center[0] * s;
       });
@@ -469,18 +656,25 @@ export class CarView {
   }
 
   setStopLamp(pedal) {
-    if (!this.tailMat) return;
     const on = stopLampOn(pedal);
+    if (this.roadLight) this.roadLight.uBrakeGlow.value = +on;
+    if (!this.tailMat) return;
     if (this.tailMat.defines?.STOCK_STOP_LENS) {
       this.tailMat.emissiveIntensity = 0.3;
       this.tailMat.userData.U.uStopLamp.value = +on;
     } else this.tailMat.emissiveIntensity = on ? 2.5 : 0.3;
   }
   updateReplay(p, q, steer, spin, brake) {
+    this.shell.rotation.set(0, 0, 0);
+    for (const v of this.wheels) v.steer.rotation.z = (v.w.left ? 1 : -1) * 0.02;
     this.root.position.set(p[0], p[1], p[2]);
     this.root.quaternion.set(q[0], q[1], q[2], q[3]);
     for (const v of this.wheels) { v.steer.position.y = v.w.hp.y - this.car.sStatic; v.steer.rotation.y = v.w.front ? steer : 0; v.spin.rotation.x = spin; }
+    this.tailMat?.userData?.U?.uDeposits?.value?.set(0, 0);
+    updateTires(this, false, true);
     this.setStopLamp(brake);
+    if (this.roadLight) this.roadLight.uPavement.value = 1;
+    if (this.blob) this.blob.material.opacity = .87;
     if (this.blobRoot) { this.blobRoot.position.set(p[0], p[1] - this.car.spec.cgHeight + 0.03, p[2]); this.blobRoot.quaternion.set(q[0], q[1], q[2], q[3]); }
   }
 
@@ -492,18 +686,21 @@ export class CarView {
 
   setExhaust(points) {
     if (!this.flameTex) return;
-    for (const f of this.flames) this.body.remove(f);
+    for (const f of this.flames) this.shell.remove(f);
     this.flames = points.map((p) => {
       const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.flameTex, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
-      sp.position.copy(p); sp.userData.base = p.clone(); this.body.add(sp); return sp;
+      sp.position.copy(p); sp.userData.base = p.clone(); this.shell.add(sp); return sp;
     });
   }
 
   fire(strength) { this.flameT = Math.max(this.flameT, 0.06 + 0.06 * strength); this.flameS = 0.35 + 0.45 * strength * Math.random(); }
 
   // pose from sim state (pos/quat) + wheel states
-  update(state) {
+  update(state, far = false) {
     const c = state || this.car;
+    // Keep wheel centres on the simulated hubs. Only accent the sprung body.
+    const motion = suspensionMotion(this.car, this.motion);
+    this.shell.rotation.set(motion.dive * 0.22, 0, motion.lean * 0.25);
     this.root.position.set(c.pos.x, c.pos.y, c.pos.z);
     this.root.quaternion.set(c.q.x, c.q.y, c.q.z, c.q.w);
     for (const v of this.wheels) {
@@ -511,8 +708,12 @@ export class CarView {
       v.steer.position.y = w.hp.y - w.s;
       v.steer.rotation.y = w.steer;
       v.spin.rotation.x = w.angle;
-      v.steer.rotation.z = (w.left ? 1 : -1) * 0.02;
+      v.steer.rotation.z = wheelTilt(this.car.spec, w);
     }
+    const soil = this.tailMat?.userData?.U?.uDeposits?.value;
+    const f = this.finish;
+    if (soil && f) soil.set((f[3] + f[11]) * .5, (f[7] + f[15]) * .5);
+    updateTires(this, far);
     if (this.flames.length) {
       this.flameT = Math.max(0, this.flameT - 1 / 60);
       const per = this.flames.length > 2 ? 0.42 : 0.7;
@@ -533,15 +734,23 @@ export class CarView {
     }
     if (this.blobRoot) {
       // average contact points & ground normal
-      let x = 0, y = 0, z = 0, nx = 0, ny = 0, nz = 0, h = 0;
-      for (const v of this.wheels) { const w = v.w; x += w.cp.x; y += w.cp.y; z += w.cp.z; nx += w.n.x; ny += w.n.y; nz += w.n.z; }
+      let x = 0, y = 0, z = 0, nx = 0, ny = 0, nz = 0, gap = 0;
+      for (const v of this.wheels) { const w = v.w; x += w.cp.x; y += w.cp.y; z += w.cp.z; nx += w.n.x; ny += w.n.y; nz += w.n.z; gap += Math.max(0, -(w.defl || 0)); }
       this.blobRoot.position.set(x / 4, y / 4 + 0.02, z / 4);
       const n = _v1.set(nx, ny, nz).normalize();
       const f = _v2.set(c.fwd.x, c.fwd.y, c.fwd.z); f.addScaledVector(n, -f.dot(n)).normalize();
       const l = _v3.crossVectors(n, f);
       this.blobRoot.quaternion.setFromRotationMatrix(_m4.makeBasis(l, n, f));
-      h = c.pos.y - y / 4;
-      this.blob.material.opacity = 0.75 * Math.max(0, Math.min(1, 1.6 - h * 1.5));
+      // Contact points follow airborne hubs. Project back onto the road and
+      // fade the indirect shadow as suspension droop turns into an air gap.
+      gap *= .25;
+      this.blobRoot.position.addScaledVector(n, -gap);
+      let pavement = 0;
+      for (const { w } of this.wheels) {
+        if (w.contact) pavement += w.surf === 2 || w.surf === 3 ? .035 : .25;
+      }
+      this.roadLight.uPavement.value = far ? 0 : pavement;
+      this.blob.material.opacity = .91 * (1 - THREE.MathUtils.smoothstep(gap, 0, .68));
     }
   }
 }

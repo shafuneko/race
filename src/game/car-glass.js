@@ -14,7 +14,7 @@ function geometryView(source, ids) {
 const glassCache = new WeakMap();
 const glassMaterial = new THREE.MeshPhysicalMaterial({
   color: 0x526b7c, roughness: 0.12, metalness: 0, clearcoat: 1, clearcoatRoughness: 0.14,
-  opacity: 0.34, transparent: true, depthWrite: false,
+  ior: 1.52, opacity: 0.40, transparent: true, depthWrite: false,
 });
 glassMaterial.userData.shared = true;
 
@@ -36,7 +36,18 @@ export function fitCarGlass(body, url) {
     glassCache.set(body.geometry, p);
   }
   body.geometry = p.shell;
-  const glass = new THREE.Mesh(p.pane, glassMaterial);
+  const material = glassMaterial.clone();
+  material.userData.shared = false;
+  material.onBeforeCompile = shader => {
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', `
+      float grazing = 1.0 - saturate(dot(normal, normalize(vViewPosition)));
+      float thickness = grazing * grazing;
+      diffuseColor.a = .32 + .49 * thickness;
+      outgoingLight *= mix(vec3(.88, .96, 1.), vec3(.67, .84, .91), thickness);
+      #include <opaque_fragment>
+    `);
+  };
+  const glass = new THREE.Mesh(p.pane, material);
   glass.receiveShadow = true;
   glass.name = 'transparent_glazing';
   body.add(glass);

@@ -19,11 +19,12 @@ export async function launchSession(input, { signal, onStage = () => {}, launchC
   if (isR5TestLaunchContext(launchContext) && input.mode !== 'timeattack') throw new Error('R5試験はタイムアタックのみです。');
   const course = COURSES.find((x) => x.id === input.course);
   const vehicle = VEHICLES.find((x) => x.id === input.car);
-  if (!course || !vehicle || !['race', 'timeattack'].includes(input.mode)) throw new Error('出走設定が正しくありません。');
+  if (!course || !vehicle || !(['race', 'timeattack'].includes(input.mode) || (input.mode === 'drive' && course.id === 'wangan'))) throw new Error('出走設定が正しくありません。');
   // Current form edits take precedence over any nested settings returned by a prior session.
   const raw = { ...input.race, ...input };
   const draft = {
     mode: input.mode, course: course.id, car: vehicle.id,
+    timeOfDay: input.mode==='drive' && input.timeOfDay==='night' ? 'night' : 'day',
     race: {
       rOpps: pick(Number(raw.rOpps), [1, 2, 3, 4, 5, 6, 7], mobile() ? 3 : 5),
       rLaps: pick(Number(raw.rLaps), [1, 2, 3, 5, 8, 10], 3),

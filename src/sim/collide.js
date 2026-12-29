@@ -73,6 +73,8 @@ export function collideCars(ca, cb) {
   cb.pos.x += nx * push * wb; cb.pos.z += nz * push * wb;
   const imp = Math.max(0, -vn);
   ca.touchT = 0.8; cb.touchT = 0.8; ca.touchBy = cb; cb.touchBy = ca;
+  // Share a visual contact sample so two rendered cars emit one burst.
+  if (imp > 2) ca.impactFx = cb.impactFx = { x: px, y: (ca.pos.y + cb.pos.y) * 0.5, z: pz, imp };
   if (imp > 1) { for (const c of [ca, cb]) { c.wallHit = Math.max(c.wallHit, Math.min(1, imp / 15)); c.lastWallImpact = Math.max(c.lastWallImpact || 0, imp); c.carHit = Math.max(c.carHit || 0, imp); } }
   return imp;
 }

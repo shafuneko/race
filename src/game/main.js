@@ -1,3 +1,6 @@
+import { DriveTraffic } from './drive-traffic.js';
+import { installFilm } from './film.js';
+import { TrackReflection } from './track-reflection.js';
 import * as THREE from 'three';
 import { World, DT } from '../sim/world.js';
 import { sprintReturnDue } from './sprint-return.js';
@@ -13,17 +16,18 @@ import { checkReplayBoost, recordedReplayBoost, readReplayBoost, replayBoostAt, 
 import { advanceReplayClock, replayDuration, replayIndex } from './replay-clock.js';
 import { captureCutTransition, captureReplayCutStep, engineCutFlags, engineAudioCut } from './enginesound/replay-cut.js';
 import { startReplayShaft, captureReplayShaftEdge, sampleReplayShaft, recordedReplayShaft, readReplayShaft, writeReplayShaft, checkReplayShaft, replayShaftAt } from './enginesound/replay-shaft.js';
-import { buildWorld, buildSkyAndLights, grassTime } from './scene.js';
+import { setWindTime } from './wind.js';
+import { buildWorld, buildSkyAndLights } from './scene.js';
 import { createFrameRateMeter } from './frame-rate.js';
 import { renderReflectionFaces } from './reflection-faces.js';
 import { buildPhotoDay, restoreFog, WEATHER } from './look.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
-import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { MeteredGrade } from './metered-grade.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { CarView, setCarTextureQuality, resetCarViews } from './carview.js';
-import { SkidMarks, Smoke, Sparks } from './fx.js';
+import { RaceEffects } from './race-effects.js';
 import { HUD, fmtTime } from './hud.js';
 import { makeForceTrace, makePhysicsDebug } from './physics-debug.js';
 import { createUI } from './ui.js';
@@ -55,6 +59,7 @@ if (r5 && (!sessionStorage || (r5test && draft.mode !== 'timeattack'))) throw ne
 const storeKey = r5 ? launchContext.store : STORE;
 const isTouch = matchMedia('(pointer: coarse)').matches || 'ontouchstart' in window;
 const params = new URLSearchParams(location.search);
+const fixedResolution = params.get('resolution') === 'fixed';
 function loadStore0() { try { return JSON.parse((r5 ? sessionStorage : localStorage).getItem(storeKey)) || {}; } catch { return {}; } }
 const preRace = launchPreferences(preferenceOverrides);
 const queryQuality = launchPreferences({quality:params.get('q')}).quality;
@@ -131,7 +136,7 @@ let resScale = 1;
 renderer.setPixelRatio(baseDPR);
 renderer.setSize(innerWidth, innerHeight);
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.NeutralToneMapping;   // PBR Neutral: true-to-material colour and contrast (AgX looked flat / washed out)
+renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 0.62;
 const PHOTO = params.get('look') !== 'classic';
 renderer.shadowMap.enabled = true;
@@ -160,7 +165,7 @@ registerCleanup(() => {
   delete window.__tone;
   delete window.__sparks;
   document.getElementById('menu').classList.remove('show');
-  document.body.classList.remove('driving', 'racing', 'replay', 'on-title');
+  document.body.classList.remove('driving', 'racing', 'replay', 'on-title', 'free-drive');
 });
 // The Photo load awaits assets before the live garage state exists.
 let contextLossDraft = () => draft;
@@ -179,25 +184,35 @@ const world = new World(undefined, LAY, ground, { tireMode: r5 ? 'r5' : 'mf' });
 const car = world.car;
 if (r5 && car.previewTire !== 'r5') throw new Error('R5 World backend mismatch');
 const track = world.track;
-const NIGHT = !!LAY.night;
+const driveNight=draft.mode==='drive' && LAY.id==='wangan' && draft.timeOfDay==='night';
+const NIGHT = !!LAY.night || driveNight;
+scene.userData.night=NIGHT;
 let photo = null;
+setWindTime(0);
 restoreFog();
-if (PHOTO && !NIGHT) {
-  const weather = WEATHER[params.get('sky')] ? params.get('sky') : 'clear';
+if (PHOTO && !LAY.night) {
+  const sky=params.get('sky');
+  const weather = driveNight ? 'night' : WEATHER[sky] && sky!=='night' ? sky : 'clear';
   let baseY = Infinity; for (let i = 0; i < track.y.length; i++) baseY = Math.min(baseY, track.y[i]);
   photo = await buildPhotoDay(scene, renderer, quality, { weather, baseY: Number.isFinite(baseY) ? baseY : 0, signal });
-  renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = photo.exposure;
+  renderer.toneMappingExposure = photo.exposure;
 }
 const { sun, sunDir } = photo || buildSkyAndLights(scene, renderer, quality, NIGHT);
-if (NIGHT) renderer.toneMappingExposure = 0.9;
+if (NIGHT && !photo) renderer.toneMappingExposure = 0.9;
+disposers.push(installFilm(renderer, photo?.balance));
 let cityView = null, cityPending = null;
-buildWorld(scene, track, quality, terrain);
+const traffic = draft.mode === 'drive' && LAY.id === 'wangan' ? new DriveTraffic(track, scene, quality.low) : null;
+world.freeDrive = !!traffic;
+const { highway } = buildWorld(scene, track, quality, terrain, world.freeDrive);
+if (highway) disposers.push(()=>highway.dispose());
+if (traffic) disposers.push(()=>traffic.dispose());
+document.body.classList.toggle('free-drive', !!traffic);
 let backdrop = null;
 // headlights at night
 let headL = null, lampL = [];
 if (NIGHT) {
   // the lamps nearest the car become real lights (the rest are only glow + pools on the road)
-  for (let k = 0; k < 5; k++) { const l = new THREE.PointLight(0xffc88a, 0, 34, 1.6); l.castShadow = false; scene.add(l); lampL.push(l); }
+  for (let k = 0; k < (quality.low?1:2); k++) { const l = new THREE.PointLight(0xffdfb5, 0, 34, 1.6); l.castShadow = false; scene.add(l); lampL.push(l); }
   headL = new THREE.SpotLight(0xfff0dc, 90, 140, 0.48, 0.5, 1.4); headL.castShadow = false;
   scene.add(headL); scene.add(headL.target);
 }
@@ -214,52 +229,96 @@ function cityTick() {
   if (!cityView.ready(p.x, p.z)) { if (el) el.style.display = '', el.textContent = `街を読み込み中… ${Math.round(cityView.progress(p.x, p.z) * 100)}%`; return; }
   const sp = ground.findRoad(p.x, p.z, 250) || { x: p.x, z: p.z, yaw: 0 };
   ground.spawn = sp; cityPending = null;
-  world.respawn(0); skids.clear(); camState.init = false;
+  world.respawn(0); effects.reset(); camState.init = false;
   if (el && carView && carView.loaded) el.style.display = 'none';
 }
 function respawnHome() {
   world.respawn(track.layout.spawnS);
 }
 
-// ---------- post-processing: MSAA HDR target -> bloom -> grade (vignette, CA, contrast) -> output ----------
+// ---------- post-processing: MSAA HDR target -> bloom -> linear lens effects -> output ----------
 const GradeShader = {
-  uniforms: { tDiffuse: { value: null }, uVig: { value: 0.26 }, uCA: { value: 0.0012 }, uSat: { value: 0.9 }, uCon: { value: 1.06 }, uLift: { value: 0 }, uToe: { value: 0 }, uSpeed: { value: 0 }, uTime: { value: 0 } },
+  uniforms: { tContact: { value: null }, tDepth: { value: null }, uLens: { value: new THREE.Vector4() }, uExposure: { value: null }, uHeat: { value: Array.from({ length: 4 }, () => new THREE.Vector4()) }, tDiffuse: { value: null }, uVig: { value: 0.14 }, uSat: { value: 1 }, uCon: { value: 1 }, uSpeed: { value: 0 }, uTime: { value: 0 } },
   vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix*modelViewMatrix*vec4(position,1.0); }',
-  fragmentShader: `uniform sampler2D tDiffuse; uniform float uVig, uCA, uSat, uCon, uLift, uToe, uSpeed, uTime; varying vec2 vUv;
+  fragmentShader: `uniform vec4 uHeat[4]; uniform sampler2D tDiffuse, uExposure, tDepth, tContact; uniform vec4 uLens; uniform float uVig, uSat, uCon, uSpeed, uTime; varying vec2 vUv;
     void main(){
-      vec2 c = vUv - 0.5; float r2 = dot(c,c);
-      float ca = uCA * (1.0 + uSpeed * 1.5);
-      vec3 col;
-      vec3 c0 = texture2D(tDiffuse, vUv).rgb;
-      if (!(c0.r == c0.r && c0.g == c0.g && c0.b == c0.b)) { gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0); return; }
-      col.r = texture2D(tDiffuse, vUv - c * ca * r2 * 4.0).r;
-      col.g = texture2D(tDiffuse, vUv).g;
-      col.b = texture2D(tDiffuse, vUv + c * ca * r2 * 4.0).b;
-      // subtle radial speed blur toward the edges
-      // radial motion blur: the centre stays sharp, the edges stream outward with speed
-      if (uSpeed > 0.01) {
-        float m = smoothstep(0.025, 0.2, r2);
-        vec3 acc = col; float ws = 1.0;
-        for (int i = 1; i <= 8; i++) { float w = 1.0 - float(i) / 9.0; acc += texture2D(tDiffuse, vUv - c * float(i) * 0.0052 * uSpeed * (0.35 + r2 * 3.2)).rgb * w; ws += w; }
-        col = mix(col, acc / ws, m * clamp(uSpeed * 1.1, 0.0, 1.0));
+      vec2 uv = vUv;
+      float haze = 0.0;
+      for (int i = 0; i < 4; i++) {
+        vec4 spot = uHeat[i];
+        if (spot.w <= 0.0) continue;
+        vec2 offset = (vUv - spot.xy) * vec2(1.65, 1.0) / spot.z;
+        haze += spot.w * max(0.0, 1.0 - dot(offset, offset));
       }
-      float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+      if (haze > 0.0) uv.x += 0.002 * min(haze, 1.0) * sin(uv.y * 370.0 - uTime * 17.0 + sin(uv.x * 97.0));
+      vec2 c = vUv - 0.5; float r2 = dot(c,c);
+      // Slight barrel distortion, with subpixel lateral colour at the rim.
+      vec2 pixel = 1. / vec2(textureSize(tDiffuse, 0));
+      uv -= c * (.009 * r2);
+      vec3 col = texture2D(tDiffuse, uv).rgb;
+      if (r2 > .085) {
+        vec2 fringe = c * pixel * (.55 * smoothstep(.085,.48,r2));
+        col.r = texture2D(tDiffuse, uv + fringe).r;
+        col.b = texture2D(tDiffuse, uv - fringe).b;
+      }
+      // Perspective depth is linear in reciprocal distance. Share one
+      // six-sample aperture with motion blur, keeping in-focus pixels sharp.
+      float invZ = mix(uLens.x, uLens.y, texture2D(tDepth, uv).r);
+      float coc = min(3.6, max(0.,abs(invZ-uLens.z)*uLens.w - .52));
+      float focusBand = smoothstep(.04,.34,abs(invZ-uLens.z)/uLens.z);
+      float motion = smoothstep(.025,.21,r2) * uSpeed * focusBand;
+      if (coc > .06 || motion > .015) {
+        const vec2 disk[6] = vec2[6](vec2(.92,.12),vec2(-.92,-.12),
+          vec2(-.41,.72),vec2(.41,-.72),vec2(-.26,-.46),vec2(.26,.46));
+        vec2 trail = c * (.031 * motion * (.35 + r2 * 3.2));
+        vec3 acc = col;
+        float ws = 1.;
+        for (int i=0; i<6; ++i) {
+          float tap = (float(i)+.5)/6.;
+          vec2 offset = disk[i] * pixel * coc - trail * tap;
+          vec3 sampleRGB = texture2D(tDiffuse,uv+offset).rgb;
+          float w = 1. - motion * tap;
+          // Reject foreground colours when filtering a distant background.
+          if (coc > .6) {
+            float other = mix(uLens.x,uLens.y,texture2D(tDepth,uv+offset).r);
+            w *= 1. - smoothstep(.015,.065,other-invZ);
+          }
+          acc += sampleRGB*w;
+          ws += w;
+        }
+        col = mix(col,acc/ws,max(smoothstep(.06,1.05,coc),motion));
+      }
+      // Stay linear until OutputPass. Preserve HDR values above 1 for the
+      // highlight shoulder, and reject non-finite samples before grading.
+      if (any(isnan(col)) || any(isinf(col))) col = vec3(0.);
+      // Keep sky, brake lamps and bright specular highlights clean.
+      vec2 contact = texture2D(tContact,(uv/pixel-.5) / (2.*vec2(textureSize(tContact,0)))).rg;
+      float mismatch = abs(contact.g-invZ) / max(invZ,.001);
+      float ao = contact.r * (1.-smoothstep(.025,.105,mismatch));
+      col *= 1. - ao * (1.-smoothstep(.32,1.1,max(col.r,max(col.g,col.b))));
+      float l = dot(col, vec3(.2126, .7152, .0722));
       col = mix(vec3(l), col, uSat);
-      col = (col - 0.45) * uCon + 0.45;
-      // filmic toe (soft blacks) and lift: shadows read as air, not ink
-      col = col * col / (col + uToe + 1e-5) * (1.0 + uToe) ; col = col * (1.0 - uLift) + uLift;
-      // split toning: cool shadows, warm highlights
-      float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-      col += mix(vec3(-0.008, 0.0, 0.018), vec3(0.02, 0.008, -0.015), smoothstep(0.2, 0.8, lum));
-      col *= 1.0 - uVig * smoothstep(0.12, 0.62, r2 * 1.6);
-      float n = fract(sin(dot(vUv * (uTime + 1.0), vec2(12.9898, 78.233))) * 43758.5453);
-      col += (n - 0.5) * 0.012;
-      col = clamp(col, 0.0, 1.0);
-      if (!(col.r == col.r && col.g == col.g && col.b == col.b)) col = c0;
-      gl_FragColor = vec4(col, 1.0);
+      col = (col - .18) * uCon + .18;
+      float exposure = texture2D(uExposure,vec2(.5)).r;
+      // Cosine-fourth lens falloff, softened for the wide driving camera.
+      float lens = 1. + uVig * dot(c * vec2(1.12,.85), c * vec2(1.12,.85));
+      col *= exposure / (lens * lens);
+      // Fine monochrome grain in midtones. Freeze it when replay pauses.
+      float noise = fract(52.982 * fract(dot(gl_FragCoord.xy, vec2(.06711,.005837)) + floor(uTime*24.)*.013));
+      col *= 1. + (noise - .5) * .012 * (1. - smoothstep(.28, 1.2, l));
+      gl_FragColor = vec4(max(col, vec3(0.)), 1.);
     }`,
 };
 let composer = null, bloom = null, grade = null;
+// Inverse-distance focus with a 24 mm sensor height and a bounded aperture.
+function focusLens(subject) {
+  const distance = camera.position.distanceTo(subject);
+  const focal = .012 * camera.projectionMatrix.elements[5];
+  const focus = distance < 3 ? 18 : distance;
+  const radius = composer.readBuffer.height * focal*focal / (.048 * 2.4);
+  grade.ao.uniforms.focalPixels.value = .5 * composer.readBuffer.height * camera.projectionMatrix.elements[5];
+  grade.uniforms.uLens.value.set(1/camera.near,1/camera.far,1/focus,radius);
+}
 function disposePost() {
   if (!composer) return;
   // EffectComposer only owns its two targets and copy pass. Release the added
@@ -277,13 +336,25 @@ function setupPost() {
   if (!enabled) { disposePost(); return; }
   const rt = new THREE.WebGLRenderTarget(innerWidth * renderer.getPixelRatio(), innerHeight * renderer.getPixelRatio(), { type: THREE.HalfFloatType, samples: 4 });
   composer = new EffectComposer(renderer, rt);
+  // The supplied target is already in device pixels. Set logical dimensions
+  // before adding passes so the composer applies the pixel ratio only once.
+  composer.setSize(innerWidth, innerHeight);
+  // Grade and output both swap buffers, so only the scene target needs
+  // sampled depth. Bloom blends in place without writing depth.
+  const read = composer.readBuffer;
+  // Only the scene pass rasterizes geometry. The grade covers every pixel
+  // once and the output pass then restores the original buffer order.
+  composer.writeBuffer.samples = 0;
+  composer.writeBuffer.depthBuffer = false;
+  read.depthTexture = new THREE.DepthTexture(read.width, read.height);
   composer.addPass(new RenderPass(scene, camera));
-  bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.07, 0.3, 6.0);
+  bloom = new UnrealBloomPass(new THREE.Vector2(innerWidth / 2, innerHeight / 2), 0.14, 0.29, 1.48);
+  bloom.highPassUniforms.smoothWidth.value = .74;
   composer.addPass(bloom);
-  composer.addPass(new OutputPass());
-  grade = new ShaderPass(GradeShader);
-  if (photo) { grade.uniforms.uSat.value = photo.grade.sat; grade.uniforms.uCon.value = photo.grade.con; grade.uniforms.uLift.value = photo.grade.lift; grade.uniforms.uToe.value = photo.grade.toe; grade.uniforms.uVig.value = 0.2; }
+  grade = new MeteredGrade(GradeShader);
+  grade.uniforms.tDepth.value = read.depthTexture;
   composer.addPass(grade);
+  composer.addPass(new OutputPass());
 }
 setupPost();
 let carView, ghostView;
@@ -291,6 +362,9 @@ camera.layers.enable(2);
 camera.layers.enable(1);   // opponents
 // dynamic reflection probe around the car: paint and glass mirror the real surroundings (sky, trees, fencing, track)
 let probe = null;
+const localReflection = photo && quality.level === 'high' ? new TrackReflection() : null;
+localReflection?.attachCourse(scene);
+disposers.push(() => localReflection?.dispose());
 disposers.push(() => probe?.rt.dispose());
 // The photo look lights everything, car included, from the same HDR sky: a separate probe of the
 // scene made the car read darker than the road beside it.
@@ -301,12 +375,13 @@ if (quality.level !== 'low' && !photo) {
   scene.add(cc);
 }
 function updateProbe(force) {
-  if (!probe || !carView || !carView.loaded) return;
-  if (!force && (probe.n++ % (quality.level === 'high' ? 3 : 6)) !== 0) return;
-  probe.cc.position.set(car.pos.x, car.pos.y + 0.3, car.pos.z);
+  if ((!probe && !localReflection) || !carView || !carView.loaded) return;
+  if (probe && !force && (probe.n++ % (quality.level === 'high' ? 3 : 6)) !== 0) return;
+  probe?.cc.position.set(car.pos.x, car.pos.y + 0.3, car.pos.z);
   const v1 = carView.root.visible, v2 = ghostView.root.visible, v3 = carView.blobRoot ? carView.blobRoot.visible : false;
   carView.root.visible = false; ghostView.root.visible = false; if (carView.blobRoot) carView.blobRoot.visible = false;
   try {
+    if (localReflection) return localReflection.update(renderer, scene, carView.root.position, force);
     renderReflectionFaces(renderer, scene, probe.cc);
     probe.rt.texture.needsPMREMUpdate = true;
   } finally {
@@ -314,6 +389,7 @@ function updateProbe(force) {
   }
 }
 function applyProbe() {
+  if (localReflection) return localReflection.attach(carView);
   if (!probe || !carView) return;
   carView.root.traverse((o) => {
     if (!o.isMesh || !o.material) return;
@@ -338,9 +414,8 @@ function buildViews() {
   ghostView.root.visible = false;
   scene.add(ghostView.root);
 }
-const skids = new SkidMarks(scene);
-const smoke = new Smoke(scene);
-const sparks = new Sparks(scene); window.__sparks = sparks;
+const effects = new RaceEffects(scene, quality.low);
+window.__sparks = effects.sparks;
 const controls = new Controls(signal);
 controls.settings = settings;
 const audio = new CarAudio(audioContext);
@@ -431,7 +506,7 @@ store.setups = store.setups || {};
 let medalSet = [], lineMesh = null;
 function buildLineMesh() {
   if (lineMesh) { scene.remove(lineMesh); lineMesh.geometry.dispose(); lineMesh = null; }
-  if (!settings.line || CITY) return;
+  if (!settings.line || CITY || traffic) return;
   const { v } = idealLap(track, car.spec);
   const rl = track.racingLine(), N = track.N;
   const P = [], C = [], I = [];
@@ -469,7 +544,7 @@ function applyLayout() {
   car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
   buildViews();
   loadBest();
-  medalSet = CITY ? [] : medals(idealLap(track, car.spec).time);
+  medalSet = CITY || traffic ? [] : medals(idealLap(track, car.spec).time);
   buildLineMesh();
   respawnHome();
   resetRun();
@@ -553,6 +628,7 @@ function startRace() {
     view.onReady = () => {
       if (signal.aborted || view.disposed) return;
       view.loaded = true;
+      localReflection?.attach(view);
       view.root.traverse((m) => {
         m.layers.set(1);   // seen by the main and shadow cameras, skipped by the reflection probe (6 renders per update)
         if (probe && m.isMesh && m.material && m.material.isMeshStandardMaterial) { m.material.envMap = probe.rt.texture; m.material.envMapIntensity = m.material.isMeshPhysicalMaterial ? 1.0 : 0.6; }
@@ -570,7 +646,7 @@ function startRace() {
   world.race = race;
   raceMode = { race, level: lvl.name, laps, finished: false, resT: 0 };
   world.timing.reset();
-  skids.clear(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = null; recNext = 0; hud.resetSectors(); camState.init = false;
+  effects.reset(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = null; recNext = 0; hud.resetSectors(); camState.init = false;
   ghostView.root.visible = false;
   document.body.classList.add('racing');
   started = true; ui.close(); paused = false;
@@ -595,20 +671,22 @@ function raceResult() {
   const me = ord.findIndex((e) => e.player);
   return { rows, playerPos: R.entrants.find((e) => e.player).finish != null ? me + 1 : 0, course: LAY.jp, laps: R.laps, level: raceMode.level };
 }
-function resetRun() { skids.clear(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = null; recNext = 0; hud.resetSectors(); camState.init = false; }
+function resetRun() { effects.reset(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = null; recNext = 0; hud.resetSectors(); camState.init = false; }
 function restart() {
   if (raceMode) clearRace();
-  if (CITY) { respawnHome(); skids.clear(); camState.init = false; return; }
+  if (CITY) { respawnHome(); effects.reset(); camState.init = false; return; }
   const beforeRpm = car.rpm;
-  world.respawn(track.layout.spawnS);
+  world.respawn(track.layout.spawnS, traffic ? traffic.center(1) : 0);
+  if (traffic) { traffic.reset(track.layout.spawnS); traffic.draw(track.layout.spawnS); }
   audio.livePitRestart(beforeRpm, car.rpm);
-  skids.clear(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = null; recNext = 0; hud.resetSectors();
+  effects.reset(); rec = []; recX = []; recBoost = []; recCut = []; recLoad = []; recShaft = null; recNext = 0; hud.resetSectors();
   camState.init = false;
-  hud.message('アウトラップ ― スタートラインを越えると計測開始', '', 3);
+  hud.message(traffic ? '湾岸ドライブ ― 一般車との接触判定なし' : 'アウトラップ ― スタートラインを越えると計測開始', '', 3);
 }
 
 let lapWithSavedHistory = null;
 function onEvent(e) {
+  if (traffic) return;
   const tm = world.timing;
   if (raceMode) {
     const R = raceMode.race;
@@ -731,7 +809,7 @@ function startReplay(kind) {
   ui.close(); paused = false;
   document.body.classList.remove('driving'); document.body.classList.add('replay');
   ghostView.root.visible = false;
-  skids.clear();
+  effects.reset();
 }
 function stopReplay() {
   audio.stopReplayCut();
@@ -838,7 +916,8 @@ function startDriving(fromGarage) {
   ui.close();
 }
 const currentDraft = (course = settings.course) => ({
-  mode: raceMode ? 'race' : 'timeattack', course, car: settings.car,
+  timeOfDay: driveNight ? 'night' : 'day',
+  mode: traffic && course === 'wangan' ? 'drive' : raceMode ? 'race' : 'timeattack', course, car: settings.car,
   race: { rOpps: settings.rOpps, rLaps: settings.rLaps, rLevel: settings.rLevel, rGrid: settings.rGrid },
 });
 contextLossDraft = currentDraft;
@@ -850,7 +929,7 @@ const ui = createUI({
   curCode, codeOf, setupCode, medalSet: () => medalSet,
   history: visibleHistory,
   isStarted: () => started, startDriving,
-  quick: () => { if (CITY) return restart(); world.quickStart(); resetRun(); },
+  quick: () => { if (CITY || traffic) return restart(); world.quickStart(); resetRun(); },
   restart: () => { restart(); },
   startReplay, stopReplay, cycleReplayCam: () => { if (replay) { replay.mode = (replay.mode + 1) % RCAM.length; replay.cam = -1; } },
   deleteRecords: () => { delete store.bests[curCode()]; if (store.incompleteBests) delete store.incompleteBests[curCode()]; if (store.splits) delete store.splits[curCode()]; history = history.filter((h) => (h.code || 'FR') !== curCode()); store.history = history; saveStore(store, undefined, [], curCode()); bestGhost = null; bestReplayX = null; bestReplayBoost = null; bestReplayCut = null; bestReplayLoad = null; bestReplayShaft = null; world.timing.best = null; },
@@ -946,10 +1025,10 @@ function frame(now) {
     if (a === 'shiftUp') { if (car.auto) { settings.auto = false; applySettings(); hud.message('マニュアル変速', '', 1); } car.shift(1); }
     if (a === 'shiftDown') { if (car.auto) { settings.auto = false; applySettings(); hud.message('マニュアル変速', '', 1); } car.shift(-1); }
     if (a === 'camera') { settings.camera = (settings.camera + 1) % camModes.length; applySettings(); hud.message(CAM_JP[settings.camera] + 'カメラ', '', 0.8); }
-    if (a === 'reset' && CITY) { const sp = ground.findRoad(car.pos.x, car.pos.z, 80); if (sp) { ground.spawn = sp; world.respawn(0); } skids.last = [null, null, null, null]; camState.init = false; hud.message('道路に復帰', '', 1.2); continue; }
-    if (a === 'reset') { world.recover(); skids.last = [null, null, null, null]; camState.init = false; hud.message('コースに復帰 ― このラップは無効', 'bad', 1.5); }
+    if (a === 'reset' && CITY) { const sp = ground.findRoad(car.pos.x, car.pos.z, 80); if (sp) { ground.spawn = sp; world.respawn(0); } effects.reset(car); camState.init = false; hud.message('道路に復帰', '', 1.2); continue; }
+    if (a === 'reset') { world.recover(); effects.reset(car); camState.init = false; hud.message(traffic ? '道路に復帰' : 'コースに復帰 ― このラップは無効', 'bad', 1.5); }
     if (a === 'restart' && !raceMode) restart();
-    if (a === 'quick' && CITY) { restart(); continue; }
+    if (a === 'quick' && (CITY || traffic)) { restart(); continue; }
     if (a === 'quick' && !raceMode) { world.quickStart(); resetRun(); hud.message('クイックリトライ', '', 0.9); }
     if (a === 'mute') audio.toggleMute();
   }
@@ -969,7 +1048,16 @@ function frame(now) {
     const Ls = scene.userData.lamps, px = car.pos.x, pz = car.pos.z, best = [];
     for (const p of Ls) { const d = (p[0] - px) ** 2 + (p[2] - pz) ** 2; if (d > 4900) continue; best.push([d, p]); }
     best.sort((a, b) => a[0] - b[0]);
-    lampL.forEach((l, k) => { const b = best[k]; if (b) { l.position.set(b[1][0], b[1][1], b[1][2]); l.intensity = 300; } else l.intensity = 0; });
+    // Fade a light before its slot moves to a different pole, including
+    // at the short interval where the loop joins back onto itself.
+    const nextDist=best[lampL.length]?.[0]??4900;
+    lampL.forEach((l,k)=>{
+      const b=best[k];
+      if(!b) { l.intensity=0; return; }
+      l.position.set(...b[1]);
+      const handoff=THREE.MathUtils.smoothstep(nextDist-b[0],0,210);
+      l.intensity=105*handoff*(1-THREE.MathUtils.smoothstep(b[0],225,quality.low?529:1600));
+    });
   }
   if (headL) { headL.position.set(car.pos.x + car.fwd.x * 1.9 + car.up.x * 0.1, car.pos.y + 0.25, car.pos.z + car.fwd.z * 1.9); headL.target.position.set(car.pos.x + car.fwd.x * 30, car.pos.y - 1.2 + car.fwd.y * 30, car.pos.z + car.fwd.z * 30); }
   // sprint (pass): a few seconds after the finish, back to the start for the next run
@@ -988,7 +1076,7 @@ function frame(now) {
     const manualShiftEpoch = car.controlEpoch;
     for (let i = 0; i < n; i++) {
       controls.apply(car, DT);
-      const tm = world.timing, recordCut = !raceMode && tm.lapActive;
+      const tm = world.timing, recordCut = !traffic && !raceMode && tm.lapActive;
       const from = tm.lapTime, lapStart = tm.lapStartT, cutEpoch = car.controlEpoch;
       const beforeCut = recordCut ? engineCutFlags(car) : 0;
       if (recordCut && recShaft && recShaft.epoch !== cutEpoch) captureReplayShaftEdge(recShaft, from, car);
@@ -1013,6 +1101,10 @@ function frame(now) {
       if(trace){lastTrace=traceEpoch===car.controlEpoch?{t:world.t,epoch:traceEpoch,trace}:null;
         acc=0;showInspector(lastTrace?.trace??null);return;
       }
+    }
+    if (traffic && n) {
+      traffic.advance(n * DT, { s: world.s, d: world.d, v: car.speed });
+      traffic.draw(world.s);
     }
     // A respawn can also pick the requested gear, but is not a shift.
     if (car.gear !== gearBefore && (car.auto ||
@@ -1042,9 +1134,7 @@ function frame(now) {
       }
     }
     if (car.wallHit > 0.15 && (car.lastWallImpact || 0) > 2) { audio.impact(car.lastWallImpact / 10); car.lastWallImpact = 0; }
-    skids.update(car);
-    smoke.update(car, dt, innerHeight);
-    sparks.update(car, dt);
+    effects.update(car, carView, raceMode?.race.entrants, dt, innerHeight);
     // what the car hears around it: nearest barrier (distance, side) and whether it is inside a tunnel
     if (!CITY) {
       const i = world.proj.i | 0, d = world.d || 0, dl = track.wallL[i] - d, dr = track.wallR[i] + d;
@@ -1057,8 +1147,8 @@ function frame(now) {
   if (raceMode) {
     const R = raceMode.race, others = [];
     for (const e of R.entrants) if (e.view) {
-      e.view.update();
       const far = Math.hypot(e.car.pos.x - car.pos.x, e.car.pos.z - car.pos.z) > 70;
+      e.view.update(null, far);
       if (e.view.farShadow !== far) { e.view.farShadow = far; e.view.root.traverse((m) => { if (m.isMesh) m.castShadow = !far; }); }
       others.push({ x: e.car.pos.x, z: e.car.pos.z, color: e.color });
       if (rivalSounds) rivalSounds.push({ id:e.car, epoch:e.car.controlEpoch, pos:e.car.pos, rpm:e.car.rpm, thr:e.car.throttleEff, cyl:e.cyl });
@@ -1070,7 +1160,7 @@ function frame(now) {
   }
   // ghost
   let gp = null;
-  if (replay) { /* replay drives the car view */ } else if (settings.ghost && !raceMode && world.timing.lapActive && bestGhost) {
+  if (replay) { /* replay drives the car view */ } else if (settings.ghost && !traffic && !raceMode && world.timing.lapActive && bestGhost) {
     const g = ghostSample(world.timing.lapTime);
     if (g) { ghostView.updateGhost(g.p, g.q, g.steer); gp = g.p; }
     ghostView.root.visible = !!g;
@@ -1121,6 +1211,7 @@ function frame(now) {
     }
     audio.update(car, paused, !cityPending, DT);
   }
+  setWindTime(replay ? replay.t : world.t);
   updateProbe(false);
   hud.update(dt, world, gp, settings, controls);
   { // next medal to chase
@@ -1131,17 +1222,18 @@ function frame(now) {
     const lab = nx ? ({ PLATINUM: 'プラチナ', GOLD: 'ゴールド', SILVER: 'シルバー', BRONZE: 'ブロンズ' })[nx[0]] : 'メダル';
     if (el.textContent !== txt) el.textContent = txt; if (lb.textContent !== lab) lb.textContent = lab;
   }
-  grassTime.value += dt;
   if (scene.userData.sky && scene.userData.sky.material.uniforms.time) scene.userData.sky.material.uniforms.time.value += dt;
   if (composer) {
+    effects.projectHeat(camera, grade.uniforms.uHeat.value);
     grade.uniforms.uSpeed.value = Math.max(0, Math.min(1, (car.speed - 22) / 55)) * (CAMP[camModes[settings.camera]] ? CAMP[camModes[settings.camera]].blur : 0.9);
     grade.uniforms.uTime.value = (grade.uniforms.uTime.value + dt) % 100;
+    focusLens(carView.root.position);
     composer.render(dt);
   } else renderer.render(scene, camera);
   const fps = frameRate.sample(now);
   if (fps != null) {
     // dynamic resolution: keep ~60 fps by scaling the render resolution
-    if (!paused) {
+    if (!paused && !fixedResolution) {
       lowSec = fps < 50 ? lowSec + 1 : 0;
       highSec = fps > 58.5 ? highSec + 1 : 0;
       if (lowSec >= 2 && resScale > 0.6) { resScale = Math.max(0.6, resScale - 0.1); lowSec = 0; }
@@ -1152,8 +1244,9 @@ function frame(now) {
 }
 // Do not advance the race clock until the selected session is actually ready.
 const viewReady = (v) => v.ready || Promise.resolve();
-  await Promise.all([viewReady(carView), viewReady(ghostView)]);
+  await Promise.all([viewReady(carView), viewReady(ghostView), highway?.ready, traffic?.ready]);
   if (signal.aborted) return;
+  if (traffic) for (const slot of traffic.details) localReflection?.attach(slot.view);
   if (draft.mode === 'race') {
     startRace();
     await Promise.all(raceMode.race.entrants.map((entry) => entry.view && viewReady(entry.view)));
@@ -1165,7 +1258,8 @@ const viewReady = (v) => v.ready || Promise.resolve();
   if (raceMode) for (const e of raceMode.race.entrants) e.view?.update();
   // Draw once behind the loading overlay to avoid a blank first frame.
   applyResolution();
-  if (composer) composer.render(0); else renderer.render(scene, camera);
+  if (composer) { focusLens(carView.root.position); composer.render(0); }
+  else renderer.render(scene, camera);
   last = performance.now();
   launchReady = true;
   applySettings(Object.keys(preRace));

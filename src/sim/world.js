@@ -191,7 +191,7 @@ export class World {
     let allOff = true;
     for (const w of this.car.wheels) if (Math.abs(w.trackD) <= this.track.hw[pr.i] + 0.05) { allOff = false; break; }
     this.allOff = allOff;
-    this.timing.update(this.t, pr.s, allOff, this.events);
+    if (!this.freeDrive) this.timing.update(this.t, pr.s, allOff, this.events);
     // sprint: past the finish run-off (or reversing off the start runway) the road ends
     if (this.track.sprint) {
       if (this.track.isHidden(pr.s)) { this.respawn(this.track.layout.spawnS); this.events.push({ type: 'roadEnd' }); }

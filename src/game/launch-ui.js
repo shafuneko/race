@@ -21,8 +21,8 @@ function saveRecord(key,value){try{localStorage.setItem(key,JSON.stringify(value
 const course=()=>courses.find(c=>c.id===draft.course), car=()=>vehicles.find(c=>c.id===draft.car);
 const ready=()=>!!(draft.mode&&course()&&car());
 const fmtCourse=o=>[(Number(o.length||o.raceLength)/1000).toFixed(2)+' km',o.sprint?'片道':'周回'].join(' ／ ');
-const displays=()=>[draft.mode==='race'?'レース':draft.mode==='timeattack'?'タイムアタック':null,course()?.jp,car()?.short||car()?.name];
-const okLast=d=>!!d&&['race','timeattack'].includes(d.mode)&&courses.some(c=>c.id===d.course)&&vehicles.some(c=>c.id===d.car);
+const displays=()=>[draft.mode==='race'?'レース':draft.mode==='timeattack'?'タイムアタック':draft.mode==='drive'?'ドライブ':null,course()?.jp,car()?.short||car()?.name];
+const okLast=d=>!!d&&(['race','timeattack'].includes(d.mode)||(d.mode==='drive'&&d.course==='wangan'))&&courses.some(c=>c.id===d.course)&&vehicles.some(c=>c.id===d.car);
 last=readRecord(launchContext.lastSession);if(!okLast(last))last=null;
 const button=(a,t,cl='',extra='')=>'<button type="button" data-launch="'+html(a)+'" class="'+cl+'" '+extra+'>'+t+'</button>';
 function pathPreview(o){
@@ -34,14 +34,16 @@ function pathPreview(o){
 function header(){return '<header class="l-head"><h1 class="l-logo" aria-label="REAL RACING"><span class="word">REAL</span><span class="word">RACING</span><span class="l-venue">霧島リンク</span></h1><p class="l-meta">STARTING GRID<br>出走準備</p></header>'}
 function panelHead(title,desc){return '<div class="l-hero"><div><p class="l-kicker">0'+(step+1)+' / 03</p><h2 tabindex="-1" id="l-screen-title">'+title+'</h2><p>'+desc+'</p></div></div>'}
 function stepNav(){let d=displays();return '<nav class="l-steps" aria-label="選択の進み具合">'+names.map((n,i)=>button('step:'+i,'<i>0'+(i+1)+'</i><span>'+n+'</span><strong>'+html(d[i]||'未選択')+'</strong>','l-step',(step===i?'aria-current="step" ':'')+((i===1&&!draft.mode)||(i===2&&!draft.course)?'disabled':''))).join('')+'</nav>'}
-function side(){let d=displays();return '<aside class="l-side"><h2>出走条件</h2><dl>'+names.map((n,i)=>'<div class="l-summary-row"><dt>'+n+'</dt><dd>'+(d[i]?button('step:'+i,html(d[i])):'未選択')+'</dd></div>').join('')+'</dl><p class="l-lap">'+html(d.filter(Boolean).join(' ／ ')||'モードから選択')+'</p><p>'+(ready()?'出走時に3Dデータを読み込みます。':'選んだ時点では3Dを読み込みません。')+'</p>'+(step===1?button('step:2','車両を選ぶ','cta',course()?'':'disabled'):step===0?button('step:1','コースを選ぶ','cta',draft.mode?'':'disabled'):button('start',draft.mode==='race'?'レース開始':'コースイン','cta',ready()?'':'disabled'))+'</aside>'}
-function modes(){return panelHead('走り方を選ぶ','CPUと競うか、自己ベストに挑むか。')+'<div class="l-grid">'+[['race','RACE','レース','CPUとグリッドから周回レース'],['timeattack','TIME ATTACK','タイムアタック','1人でコースに入り、自己ベストと勝負']].map(([id,en,title,desc])=>button('mode:'+id,'<em>'+en+'</em><b>'+title+'</b><small>'+desc+'</small>','l-card l-mode','aria-pressed="'+(draft.mode===id)+'"')).join('')+'</div>'+(last?'<div class="l-actions">'+button('last','前回の出走条件を呼び出す','ghost')+'</div>':'')+'<div class="l-actions">'+button('settings','設定・操作','ghost')+'</div>'}
+function side(){let d=displays();return '<aside class="l-side"><h2>出走条件</h2><dl>'+names.map((n,i)=>'<div class="l-summary-row"><dt>'+n+'</dt><dd>'+(d[i]?button('step:'+i,html(d[i])):'未選択')+'</dd></div>').join('')+'</dl><p class="l-lap">'+html(d.filter(Boolean).join(' ／ ')||'モードから選択')+'</p><p>'+(ready()?'出走時に3Dデータを読み込みます。':'選んだ時点では3Dを読み込みません。')+'</p>'+(step===1?button('step:2','車両を選ぶ','cta',course()?'':'disabled'):step===0?button('step:1','コースを選ぶ','cta',draft.mode?'':'disabled'):button('start',draft.mode==='race'?'レース開始':draft.mode==='drive'?'ドライブ開始':'コースイン','cta',ready()?'':'disabled'))+'</aside>'}
+function modes(){return panelHead('走り方を選ぶ','レース、タイムアタック、湾岸での自由走行。')+'<div class="l-grid">'+[['race','RACE','レース','CPUとグリッドから周回レース'],['timeattack','TIME ATTACK','タイムアタック','1人でコースに入り、自己ベストと勝負'],['drive','FREE DRIVE','ドライブ','湾岸ループで一般車と走る。タイム計測なし・接触判定なし']].map(([id,en,title,desc])=>button('mode:'+id,'<em>'+en+'</em><b>'+title+'</b><small>'+desc+'</small>','l-card l-mode','aria-pressed="'+(draft.mode===id)+'"')).join('')+'</div>'+(last?'<div class="l-actions">'+button('last','前回の出走条件を呼び出す','ghost')+'</div>':'')+'<div class="l-actions">'+button('settings','設定・操作','ghost')+'</div>'}
 const kinds=[['all','すべて'],['real','実在'],['sprint','峠'],['fiction','架空']];
 function getFiltered(){return courses.filter(c=>filter==='all'||(filter==='sprint'&&c.sprint)||(filter==='real'&&c.real&&!c.sprint)||(filter==='fiction'&&!c.real&&!c.sprint))}
 function tracks(){
+ if(draft.mode==='drive')return panelHead('湾岸ループ','一般車が行き交う4車線の高速道路。周回数の制限はありません。')+pathPreview(course());
  const f=course();return panelHead('コースを選ぶ','軽量な地図で、走るコースを見比べる。')+'<div class="l-tabs" aria-label="コースの種類">'+kinds.map(([id,n])=>button('filter:'+id,n,'','aria-pressed="'+(filter===id)+'"')).join('')+'</div><div class="l-grid l-course-grid">'+getFiltered().map(o=>button('course:'+o.id,pathPreview(o)+'<b>'+html(o.jp||o.name)+'</b><small>'+html(fmtCourse(o))+'</small>','l-card','aria-pressed="'+(o.id===draft.course)+'"')).join('')+'</div>'+(f?'<p class="l-detail">'+html(f.desc||f.tag)+'</p>':'')+'<div class="l-actions">'+button('step:0','戻る','ghost')+'</div>';
 }
 function raceDetails(){
+ if(draft.mode==='drive')return '<div class="l-tabs" aria-label="時間帯"><span>時間帯</span>'+[['day','昼'],['night','夜']].map(([id,label])=>button('time:'+id,label,'','aria-pressed="'+((draft.timeOfDay||'day')===id)+'"')).join('')+'</div>';
  if(draft.mode!=='race')return '';
  const opts=[['rOpps','相手の台数',Array.from({length:7},(_,i)=>[i+1,(i+1)+'台'])],['rLevel','CPUの強さ',[['easy','やさしい'],['normal','ふつう'],['hard','つよい'],['ace','エース']]],['rGrid','スタート位置',[['back','最後尾'],['mid','中団'],['pole','ポール'],['random','ランダム']]],['rLaps','周回数',[1,2,3,5,8,10].map(n=>[n,n+'周'])]];
  return '<details id="l-race" class="l-advanced" '+(detailsOpen?'open':'')+'><summary>レースの詳細設定</summary><div class="opts">'+opts.map(([k,n,ls])=>k==='rLaps'&&course()?.sprint?'<label>走行区間<select disabled><option>片道1本</option></select></label>':'<label>'+n+'<select data-option="'+k+'">'+ls.map(([id,title])=>'<option value="'+id+'" '+(String(draft[k])===String(id)?'selected':'')+'>'+title+'</option>').join('')+'</select></label>').join('')+'</div></details>';
@@ -103,10 +105,11 @@ function command(key){
   step=next;render('heading');return;
  }
  if(action==='mode'){
-  draft.mode=v;step=1;render('heading');return;
+  draft.mode=v;if(v==='drive')draft.course='wangan';step=v==='drive'?2:1;render('heading');return;
  }
  if(action==='filter'){filter=v;render(key,true);return}
  if(action==='course'){draft.course=v;render(key,true);return}
+ if(action==='time'){draft.timeOfDay=v;render(key,true);return}
  if(action==='car'){draft.car=v;render(key,true)}
 }
 root.addEventListener('click',e=>{const el=e.target.closest('[data-launch]');if(el&&!el.disabled)command(el.dataset.launch)});
