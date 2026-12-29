@@ -111,6 +111,10 @@ API(render) float* render(int n, double rpm, double gas, int cut, int mic,
     }
     if (!starting) {
         if (!e.holdRpm && !e.telemetry().running) e.warmStart();
+        // The game supplies rpm and has its own traction control. Upstream's
+        // internal TC would cut spark in low gears, dumping fuel into the
+        // exhaust and causing pops during full-throttle acceleration.
+        e.setTraction(false);
         e.hold(rpm, gas, cut, true, double(n) / RATE);
         e.setBrake(brake);
         e.setClutch(clutch);

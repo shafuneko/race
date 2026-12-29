@@ -91,3 +91,21 @@ for (const rate of [44100, 48000, 96000]) {
   assert.equal(proc.process([], [], p), false);
   console.log('PASS', rate, 'Hz');
 }
+
+// Regression: the game owns traction control and supplies rpm. Full throttle
+// in gear without a shift or limiter cut must not make internal TC cut spark
+// and dump fuel that pops out of the exhaust.
+for (const sound of ['I4_TURBO', 'V8_FLAT_TT', 'F4_NA', 'I6_NA']) {
+  const spec = specs.find(s => s.sound === sound);
+  const {proc, send, play} = source(48000);
+  const pops = [];
+  proc.port.postMessage = msg => { if (msg?.type === 'popped') pops.push(msg.s); };
+  send(firingPreset(spec));
+  send({type:'start'});
+  play(.4, {rpm: spec.idleRpm, target: 0});
+  play(2.5, {rpm: 3000, throttle: 1, target: 2, cut: 0});
+  pops.length = 0;
+  play(1.0, {rpm: 4000, throttle: 1, target: 2, cut: 0});
+  assert.equal(pops.length, 0, `${sound}: ${pops.length} WOT pops in gear`);
+  console.log('PASS', sound, 'no WOT pops in gear');
+}

@@ -22,6 +22,7 @@ export function firingOrderMain() {
       this.x._initialize();
       this.samples = new Float32Array(516);
       this.fade = 0;
+      this.popGate = 0;
       this.port.onmessage = ({ data }) => {
         if (data.type === 'stop') this.stopped = true;
         if (data.type === 'preset') this.next = data;
@@ -40,6 +41,7 @@ export function firingOrderMain() {
       this.active = true;
       this.next = this.block = null;
       this.phase = this.left = 0;
+      this.popGate = 0;
     }
 
     process(_, outputs, p) {
@@ -74,8 +76,14 @@ export function firingOrderMain() {
         }
         offset += count;
       }
+      this.popGate = Math.max(0, this.popGate - l.length);
       const s = x.pop();
-      if (s > 0) this.port.postMessage({ type: 'popped', s });
+      // Match the old mech/worklet visual path: weak burbles stay audible
+      // but do not flash the exhaust, and bangs are at least 60 ms apart.
+      if (s > 0.2 && this.popGate <= 0) {
+        this.port.postMessage({ type: 'popped', s });
+        this.popGate = Math.ceil(0.06 * sampleRate);
+      }
       return true;
     }
   }
