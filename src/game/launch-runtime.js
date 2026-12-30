@@ -1,5 +1,5 @@
 import { COURSES, VEHICLES } from './launch-catalog.generated.js';
-import { modelFor, isR5LaunchContext, isR5TestLaunchContext, validateLaunchContext, stageR5LaunchStorage, launchPreferences } from './launch-data.js';
+import { TOWN, modelFor, isR5LaunchContext, isR5TestLaunchContext, validateLaunchContext, stageR5LaunchStorage, launchPreferences } from './launch-data.js';
 
 let live = null;
 let pending = false;
@@ -12,17 +12,40 @@ const getJSON = async (path, signal) => {
   return response.json();
 };
 
+// The town has its own map file, renderer and car. It shares the start, the audio unlock and the
+// clean-up with the circuits, and the settings of the launch screen are kept for both.
+async function enterTown({ draft, scope: { signal }, onStage, end, cleanup, audioContext, launchContext, tx, changed }) {
+  const [raw, { mountTown }] = await Promise.all([getJSON('./town/yaho.json', signal), import('./town/mount.js')]);
+  signal.throwIfAborted();
+  onStage('initialize', 0);
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+  signal.throwIfAborted();
+  let saved = {};
+  try { saved = JSON.parse((tx?.storage ?? localStorage).getItem(launchContext?.store) || '{}') || {}; } catch { /* play with the defaults */ }
+  const settings = { ...saved.settings, ...changed };
+  live = end;
+  await mountTown({ draft, raw, signal, tireMode: isR5LaunchContext(launchContext) ? 'r5' : 'mf', onExit: end, onProgress: (k) => onStage('initialize', k), registerCleanup: (dispose) => cleanup.push(dispose), audioContext, settings, changed });
+  signal.throwIfAborted();
+  if (tx) {
+    if (Object.keys(changed).length) tx.storage.setItem(launchContext.store, JSON.stringify({ ...saved, settings }));
+    tx.commit();
+  }
+  onStage('ready');
+  return tx?.persistence ? { recordsVolatile: tx.persistence.isVolatile() } : undefined;
+}
+
 export async function launchSession(input, { signal, onStage = () => {}, launchContext, qualityOverride, preferenceOverrides } = {}) {
   if (pending || live) throw new Error('すでに出走しています。');
   validateLaunchContext(launchContext);
   const r5 = isR5LaunchContext(launchContext);
   if (isR5TestLaunchContext(launchContext) && input.mode !== 'timeattack') throw new Error('R5試験はタイムアタックのみです。');
+  const town = input.mode === 'drive' && input.course === TOWN.id;
   const course = COURSES.find((x) => x.id === input.course);
   const vehicle = VEHICLES.find((x) => x.id === input.car);
-  if (!course || !vehicle || !(['race', 'timeattack'].includes(input.mode) || (input.mode === 'drive' && course.id === 'wangan'))) throw new Error('出走設定が正しくありません。');
+  if (!town && (!course || !vehicle || !(['race', 'timeattack'].includes(input.mode) || (input.mode === 'drive' && course.id === 'wangan')))) throw new Error('出走設定が正しくありません。');
   // Current form edits take precedence over any nested settings returned by a prior session.
   const raw = { ...input.race, ...input };
-  const draft = {
+  const draft = town ? { mode: 'drive', course: TOWN.id, mood: input.mood } : {
     mode: input.mode, course: course.id, car: vehicle.id,
     timeOfDay: input.mode==='drive' && input.timeOfDay==='night' ? 'night' : 'day',
     race: {
@@ -61,6 +84,7 @@ export async function launchSession(input, { signal, onStage = () => {}, launchC
     const p = new URLSearchParams(location.search);
     if (r5) tx = stageR5LaunchStorage(launchContext, () => localStorage, qualityOverride);
     onStage('fetch');
+    if (town) return await enterTown({ draft, scope, onStage, end, cleanup, audioContext, launchContext, tx, changed: launchPreferences(preferenceOverrides) });
     const [layout, runtime, models] = await Promise.all([
       getJSON('./layouts/' + course.id + '.json', scope.signal),
       import('./main.js'),

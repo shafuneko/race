@@ -4,6 +4,9 @@ export const COURSE_INFO = {
   shiokaze: { desc: '平坦で高速な海沿いのコース。1.1kmのバックストレートの先のヘアピンが最大の抜きどころ。', tag: '平坦で高速な海沿いのサーキット。長いバックストレートからのヘアピンで、ブレーキングの勝負。' },
 };
 
+// The town is a map of its own, not a circuit: it stays out of the course catalogue, and its car is fixed.
+export const TOWN = Object.freeze({ id: 'yaho', jp: '谷保の街', car: Object.freeze({ id: 'TOY_86', name: 'トヨタ 86 GT', short: '86 GT' }) });
+
 export const STORE = 'kirishima_v2';
 
 const MF_CONTEXT = Object.freeze({ physics: 'mf', store: STORE, lastSession: 'rr:last-session' });

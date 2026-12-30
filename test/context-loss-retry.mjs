@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { runInNewContext } from 'node:vm';
+import { TOWN } from '../src/game/launch-data.js';
 
 const read = file => readFileSync(new URL('../src/game/' + file, import.meta.url), 'utf8');
 const init = read('main.js');
@@ -15,7 +16,7 @@ assert.ok(early && draft && lost && home, 'fixture must exercise the live runtim
 const listeners = {};
 const addEventListener = (name, fn) => { listeners[name] = fn; };
 const context = {
-  raceMode: null,
+  raceMode: null, driveNight: false, traffic: null, TOWN, townMood: 'normal',
   signal: new AbortController().signal,
   settings: { car: 'NIS_S15', course: 'tsukuba1000', rOpps: 3, rLaps: 2, rLevel: 'ace', rGrid: 'mid' },
   draft: { mode: 'race', car: 'TOY_86', course: 'tsukuba1000', rOpps: 5, rLaps: 3 },
@@ -43,4 +44,15 @@ assert.equal(context.draft.course, 'tsukuba1000');
 assert.equal(context.draft.mode, 'timeattack');
 assert.equal(context.draft.rOpps, 3);
 assert.equal(context.draft.rLaps, 2);
+context.settings.course = 'wangan';
+context.traffic = {};
+context.driveNight = true;
+listeners.webglcontextlost({ preventDefault() {} });
+assert.equal(context.draft.mode, 'drive');
+assert.equal(context.draft.timeOfDay, 'night');
+listeners['rr:home']({ detail: { draft: { mode: 'drive', course: TOWN.id, mood: 'calm' }, error: 'context lost' } });
+assert.equal(context.error, true);
+assert.equal(context.step, 2);
+assert.equal(context.draft.course, TOWN.id);
+assert.equal(context.townMood, 'calm');
 console.log('PASS context loss retries with the current garage car, mode and race options.');

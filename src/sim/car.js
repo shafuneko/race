@@ -26,7 +26,9 @@ function interpCurve(curve, x) {
 }
 
 export class Car {
-  constructor(spec, surface) {
+  constructor(spec, surface, tireMode = 'mf') {
+    if (tireMode === 'r5') Object.defineProperty(this, 'previewTire', { value: 'r5', enumerable: true });
+    else if (tireMode !== 'mf') throw new RangeError('Car tireMode must be mf or r5');
     this.surface = surface;
     this.auto = true; this.abs = true; this.tc = false; this.tcSport = false; this.tcDrift = false;
     this.tireStartT = 85; // tyre warmers

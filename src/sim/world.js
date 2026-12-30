@@ -90,9 +90,7 @@ export class World {
   }
   // ---- opponents ----
   #createCar(spec) {
-    const car = new Car(spec, this.track);
-    if (this.#tireMode === 'r5') Object.defineProperty(car, 'previewTire', { value: 'r5', enumerable: true });
-    return car;
+    return new Car(spec, this.track, this.#tireMode);
   }
 
   addOpp(spec, ai) {

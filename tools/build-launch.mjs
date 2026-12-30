@@ -1,8 +1,9 @@
 import { build } from 'esbuild';
-import { copyFile, mkdir, writeFile } from 'node:fs/promises';
+import { copyFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { LAYOUTS, COURSE_ORDER, Track } from '../src/sim/track.js';
 import { CARS, CAR_ORDER } from '../src/sim/cars.js';
 import { COURSE_INFO } from '../src/game/launch-data.js';
+import { readTown } from '../src/sim/town/map.js';
 
 const courses = COURSE_ORDER.map((id) => {
   const layout = LAYOUTS[id], t = new Track(layout), pts = [];
@@ -23,7 +24,27 @@ const vehicles = CAR_ORDER.map((id) => {
   const { name, short, desc, model, custom, drive, mass } = CARS[id];
   return { id, name, short, desc, model, custom: !!custom, drive, mass };
 });
-const source = 'export const COURSES=' + JSON.stringify(courses) + ';\nexport const VEHICLES=' + JSON.stringify(vehicles) + ';';
+// The town's streets for its card: the band around the station, 860 m wide, as SVG paths in 2000 x 860 units.
+function townMap(T, top = -60) {
+  const k = 1000 / T.half, at = (x, z) => [Math.round((x + T.half) * k), Math.round((z - top) * k)];
+  // Drop the points that lie within 1.5 m of the line between their neighbours.
+  const thin = (p, a = 0, b = p.length - 1) => {
+    let far = 1.5, m = 0; const dx = p[b][0] - p[a][0], dz = p[b][1] - p[a][1], l = Math.hypot(dx, dz) || 1;
+    for (let i = a + 1; i < b; i++) { const d = Math.abs((p[i][0] - p[a][0]) * dz - (p[i][1] - p[a][1]) * dx) / l; if (d > far) { far = d; m = i; } }
+    return m ? [...thin(p, a, m), ...thin(p, m, b).slice(1)] : [p[a], p[b]];
+  };
+  const pairs = (flat) => Array.from({ length: flat.length / 2 }, (_, i) => [flat[2 * i], flat[2 * i + 1]]);
+  const draw = (lines) => lines.map((line) => {
+    const p = thin(pairs(line)).map(([x, z]) => at(x, z)); if (p.every(([, y]) => y < -20 || y > 880)) return '';
+    return 'M' + p[0].join(' ') + p.slice(1).map(([x, y], i) => 'l' + (x - p[i][0]) + ' ' + (y - p[i][1])).join('');
+  }).join('').replace(/ -/g, '-');
+  const kind = (e) => e.rank === 4 || e.width >= 8 && e.length > 30 ? 'roads' : e.width >= 5 ? 'streets' : 'lanes';
+  const of = (name) => draw(T.edges.filter((e) => kind(e) === name).map((e) => e.line.p));
+  return { roads: of('roads'), streets: of('streets'), lanes: of('lanes'), rail: draw([T.tracks[0].p]),
+    platforms: T.platforms.map((p) => 'M' + pairs(p).map(([x, z]) => at(x, z).join(' ')).join('L') + 'Z').join('') };
+}
+const town = townMap(readTown(JSON.parse(await readFile('assets/town/yaho.json', 'utf8'))));
+const source = 'export const COURSES=' + JSON.stringify(courses) + ';\nexport const VEHICLES=' + JSON.stringify(vehicles) + ';\nexport const TOWN_MAP=' + JSON.stringify(town) + ';';
 await mkdir('dist/layouts', { recursive: true });
 await copyFile('tools/firing-order/firing-order.wasm', 'dist/firing-order.wasm');
 await copyFile('tools/firing-order/LICENSE', 'dist/firing-order.LICENSE.txt');

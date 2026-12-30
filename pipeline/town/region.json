@@ -1,0 +1,54 @@
+{
+  "id": "yaho",
+  "origin": [35.6815, 139.4459],
+  "half": [430, 430],
+  "sources": {
+    "osm": "https://api.openstreetmap.org/api/0.6/map?bbox={w},{s},{e},{n}",
+    "buildings": ["https://assets.cms.plateau.reearth.io/assets/0f/f87610-5670-41eb-bbed-5c48960ba6e1/13215_kunitachi-shi_pref_2025_citygml_1_op_bldg_3dtiles_lod1/tileset.json"],
+    "roads": ["https://assets.cms.plateau.reearth.io/assets/dd/4c8ce3-cd68-4d9a-80f3-58b73d5ec43d/13215_kunitachi-shi_pref_2025_citygml_1_op_tran_mvt_lod1/{z}/{x}/{y}.mvt"],
+    "landuse": ["https://assets.cms.plateau.reearth.io/assets/f1/1ee84a-13d4-44df-bdf9-9236d5d410a5/13215_kunitachi-shi_pref_2025_citygml_1_op_luse_mvt/{z}/{x}/{y}.mvt"],
+    "elevation": "https://cyberjapandata.gsi.go.jp/xyz/{layer}/{z}/{x}/{y}.png",
+    "photo": "https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg"
+  },
+  "streets": {
+    "28213299": {"axis": "osm", "limit": 30, "centre": "solid", "sections": [
+      {"to": 186, "left": 3.15, "right": 3.2, "kerb": "both"},
+      {"to": 400, "left": 2.75, "right": 2.85, "kerb": "none", "edge": "both"}],
+      "pocket": {"end": "a", "length": 30, "taper": 22, "extra": 1.05}},
+    "322205618": {"axis": "osm", "limit": 30, "centre": "solid", "left": 2.9, "right": 2.9, "edge": "both"},
+    "53348156": {"axis": "mid", "limit": 30, "centre": "solid", "left": 3.7, "right": 3.7, "kerb": "both", "trees": true},
+    "85221117": {"axis": "mid", "limit": 30, "centre": "solid", "left": 3.7, "right": 3.7, "kerb": "both", "trees": true},
+    "322205624": {"axis": "mid", "limit": 30, "centre": "solid", "left": 3.7, "right": 3.7, "kerb": "both", "trees": true},
+    "1214246445": {"axis": "mid", "limit": 50, "centre": "solid", "lanes": 4, "left": 5.75, "right": 5.75, "kerb": "both"},
+    "1214246444": {"axis": "mid", "limit": 50, "centre": "solid", "lanes": 4, "left": 5.75, "right": 5.75, "kerb": "both"},
+    "1214246231": {"axis": "mid", "limit": 50, "centre": "solid", "lanes": 4, "left": 5.75, "right": 5.75, "kerb": "both"},
+    "26597130": {"axis": "mid", "limit": 50, "centre": "solid", "lanes": 4, "left": 5.75, "right": 5.75, "kerb": "both"},
+    "1214249975": {"axis": "mid", "limit": 50, "centre": "solid", "lanes": 4, "left": 5.75, "right": 5.75, "kerb": "both"},
+    "1214246787": {"axis": "mid", "limit": 50, "centre": "solid", "lanes": 4, "left": 5.75, "right": 5.75, "kerb": "both"},
+    "1214246788": {"axis": "mid", "limit": 50, "centre": "solid", "lanes": 4, "left": 5.75, "right": 5.75, "kerb": "both"},
+    "1214249765": {"axis": "mid", "limit": 50, "centre": "solid", "lanes": 4, "left": 5.6, "right": 5.6, "kerb": "both"},
+    "900473110": {"axis": "mid", "limit": 50, "centre": "solid", "lanes": 4, "left": 5.75, "right": 5.75, "kerb": "both"},
+    "258741627": {"axis": "mid", "limit": 50, "centre": "solid", "lanes": 4, "left": 5.75, "right": 5.75, "kerb": "both"},
+    "85221112": {"axis": "mid", "limit": 30, "centre": "dash", "left": 2.9, "right": 2.9, "edge": "both"},
+    "322205623": {"axis": "mid", "limit": 30, "centre": "dash", "left": 2.95, "right": 2.95, "edge": "both"},
+    "856077463": {"axis": "mid", "limit": 30, "centre": "dash", "left": 2.95, "right": 2.95, "edge": "both"},
+    "172523246": {"axis": "mid", "limit": 30, "centre": "dash", "left": 2.95, "right": 2.95, "edge": "both"},
+    "85221095": {"axis": "mid", "limit": 30, "centre": "dash", "left": 2.95, "right": 2.95, "edge": "both"},
+    "85221121": {"axis": "mid", "limit": 30, "centre": "dash", "left": 2.85, "right": 2.85, "edge": "both"},
+    "53345516": {"axis": "mid", "limit": 30, "centre": "dash", "left": 2.85, "right": 2.85, "edge": "both"},
+    "187637751": {"axis": "mid", "limit": 30, "centre": "dash", "left": 2.85, "right": 2.85, "edge": "both"}
+  },
+  "square": {
+    "ways": ["53348157"],
+    "carriageway": [[38.9,23.4],[38.0,32.2],[41.1,41.1],[46.0,46.8],[54.8,45.5],[62.8,42.6],[68.2,47.5],[77.4,43.4],[78.7,42.0],[83.1,34.0],[88.4,30.9],[92.6,28.7],[92.6,23.4],[89.4,19.9],[88.4,8.4],[84.8,9.3],[75.1,11.0],[65.4,18.1],[52.2,18.6],[42.4,21.6]],
+    "island": {"at": [67.2, 26.5], "half": [6.6, 3.2], "turn": -20}
+  },
+  "footbridge": {
+    "deck": [[74.9, -215.7], [63.3, -232.5]],
+    "stairs": [[[75.6, -214.9], [80.2, -217.8], [81.0, -216.5], [76.4, -213.6]], [[62.7, -233.4], [59.4, -238.4], [58.1, -237.6], [60.9, -233.2]]]
+  },
+  "station": {
+    "passage": [[60.0, 8.8], [49.0, -16.1]],
+    "stairs": [[[60.0, 8.8], [44.1, 15.6]], [[60.0, 8.8], [79.5, 0.6]], [[49.0, -16.1], [41.8, -13.0]]]
+  }
+}
