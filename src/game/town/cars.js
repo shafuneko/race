@@ -165,7 +165,10 @@ export function carMaterial(skins, kind, { low = false, depth = false, travel = 
           if(lateral){ float r=uAxles.z+uAxles.w; if(min(length(vObj.zy-vec2(uAxles.x,uAxles.z)),length(vObj.zy-vec2(uAxles.y,uAxles.z)))<r) discard; vec4 q=vObj.x>0.?uNear:uSide; vec2 u=inCell(q,pS); tone=textureGrad(uTone,u,sx*q.zw,sy*q.zw); mask=textureGrad(uMask,u,sx*q.zw,sy*q.zw); }
           else if(n0.z>.2){ vec2 u=inCell(uFront,pF); tone=textureGrad(uTone,u,fx*uFront.zw,fy*uFront.zw); mask=textureGrad(uMask,u,fx*uFront.zw,fy*uFront.zw); }
           else if(n0.z<-.2){ vec2 u=inCell(uRear,pR); tone=textureGrad(uTone,u,-fx*uRear.zw,fy*uRear.zw); mask=textureGrad(uMask,u,-fx*uRear.zw,fy*uRear.zw); }
-          vec3 base=cPaint; diffuseColor.rgb=mix(base,tone.rgb,tone.a); cGloss=mask.r; cRough=mix(mix(.3,.62,tone.a*(1.-mask.r)),.045,mask.r);
+          // Patrol units have a white upper body and a black sill and bonnet.
+          vec3 base=cPaint;
+          if(cPaint.r>1.5) base=vObj.y<.72 || (vObj.z>1.1 && vObj.y<.94) ? vec3(.019,.021,.026) : vec3(.86);
+          diffuseColor.rgb=mix(base,tone.rgb,tone.a); cGloss=mask.r; cRough=mix(mix(.3,.62,tone.a*(1.-mask.r)),.045,mask.r);
           cLit=vec3(1.,.05,.03)*mask.g*vSig.x*2.6*(1.-mask.r)+vec3(1.,.36,.03)*mask.b*(vObj.x>0.?vSig.y:vSig.z)*3.2*(1.-mask.r); if(mask.g>.4&&mask.r<.3) cRough=.16;
         } else if(vPart<2.5){ vec2 p=vHub.zy/uAxles.z; if(abs(n0.x)>.5){ vec4 k=texture2D(uTone,uRim.xy+uRim.zw*clamp(p*.5+.5,vec2(.004),vec2(.996))); diffuseColor.rgb=k.rgb; float rim=smoothstep(.7,.64,length(p)); cRough=mix(.85,.32,rim); cGloss=.2*rim; } else { diffuseColor.rgb=vec3(.012); cRough=.92; } }
         else if(vPart<3.5){ diffuseColor.rgb=vec3(.014,.015,.017); cRough=.7; } else if(vPart<4.5){ vec2 rib=abs(fract(vec2(vObj.z+vObj.x*.0,vObj.y)*vec2(3.4,3.4))-.5); diffuseColor.rgb=vec3(.78,.79,.79)*(abs(n0.x)>.5?1.-.1*smoothstep(.44,.49,rib.x):1.); cRough=.42; } else if(vPart<5.5){ diffuseColor.rgb=vec3(.85,.83,.7); cLit=vec3(.5,.46,.3); } else if(vPart<6.5){ diffuseColor.rgb=vec3(.42,.43,.44); cRough=.45; } else if(vPart<7.5){ diffuseColor.rgb=cPaint; if(n0.y>.9&&vObj.y<.8) { diffuseColor.rgb=vec3(.16,.17,.17); cRough=.8; } } else if(vPart>8.5){ diffuseColor.rgb=vec3(.03,.035,.04); cGloss=1.; cRough=.04; } else { diffuseColor.rgb=vec3(.28,.02,.02); cLit=vec3(1.,.05,.03)*vSig.x*2.2; cRough=.2; }`)

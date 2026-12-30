@@ -1,7 +1,7 @@
 {
   "id": "yaho",
   "origin": [35.6815, 139.4459],
-  "half": [430, 430],
+  "half": [700, 700],
   "sources": {
     "osm": "https://api.openstreetmap.org/api/0.6/map?bbox={w},{s},{e},{n}",
     "buildings": ["https://assets.cms.plateau.reearth.io/assets/0f/f87610-5670-41eb-bbed-5c48960ba6e1/13215_kunitachi-shi_pref_2025_citygml_1_op_bldg_3dtiles_lod1/tileset.json"],

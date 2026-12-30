@@ -26,6 +26,14 @@ export class Navi {
       if (m.name) { g.font = `700 ${m.kind === 'station' ? 21 : 16}px ${JP}`; const margin = g.measureText(m.name).width / 2 + 6, ty = b - (m.kind === 'station' ? 0 : 19);
         if (a < margin || a > w - margin || ty < 16 || ty > h - 16 || (a + margin > w - 60 && ty < 72)) continue;
         g.lineWidth = 5; g.strokeStyle = 'rgba(255,255,255,.92)'; g.lineJoin = 'round'; g.strokeText(m.name, a, ty); g.fillStyle = m.kind === 'station' ? '#1c4f8f' : '#2b3136'; g.fillText(m.name, a, ty); } }
+    for (const c of this.patrols || []) {
+      if (!c.chasing && !c.stallUntil) continue;
+      const [a,b] = at(c.px,c.pz);
+      g.fillStyle = c.chasing ? '#c5162b' : '#e99815';
+      g.strokeStyle = '#fff'; g.lineWidth = 3;
+      g.beginPath(); g.arc(a,b,10,0,Math.PI*2); g.fill(); g.stroke();
+      g.fillStyle = '#fff'; g.font = 'bold 15px sans-serif'; g.fillText(c.chasing ? 'P' : '!',a,b);
+    }
     g.save(); g.translate(w / 2, oy); g.fillStyle = 'rgba(20,30,40,.22)'; g.beginPath(); g.arc(0, 0, 26, 0, 7); g.fill(); g.beginPath(); g.moveTo(0, -21); g.lineTo(15, 16); g.lineTo(0, 8); g.lineTo(-15, 16); g.closePath(); g.fillStyle = '#e0362a'; g.strokeStyle = '#fff'; g.lineWidth = 4; g.lineJoin = 'round'; g.stroke(); g.fill(); g.restore();
     // North arrow.
     g.save(); g.translate(w - 34, 36); g.fillStyle = 'rgba(255,255,255,.86)'; g.beginPath(); g.arc(0, 0, 22, 0, 7); g.fill(); g.rotate(turn); g.fillStyle = '#d0392c'; g.beginPath(); g.moveTo(0, -16); g.lineTo(6, 0); g.lineTo(-6, 0); g.fill(); g.fillStyle = '#69737a'; g.beginPath(); g.moveTo(0, 16); g.lineTo(6, 0); g.lineTo(-6, 0); g.fill(); g.restore(); this.texture.needsUpdate = true;

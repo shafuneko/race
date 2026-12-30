@@ -9,32 +9,14 @@ export function townSpec() {
 export class TownCar extends Car {
   constructor(surface, spec = townSpec(), tireMode = 'r5') {
     super(spec, surface, tireMode);
-    this.isPlayer = true; this.auto = false; this.manual = false; this.lever = 'P'; this.creep = true; this.tireStartT = 40;
-    this.near = []; this._nearT = 0; this.hits = []; this._foot = this._rest = 0;
+    this.isPlayer = true;
+    this.near = []; this._nearT = 0; this.hits = [];
   }
-
-  // D and R need the brake and a near stop, as the shift lock and good sense do.
-  select(lever) {
-    if (this.manual || lever === this.lever) return true; if ((lever === 'R' || lever === 'P' || this.lever === 'R' || this.lever === 'P') && this.speed > 1.4) return false;
-    this.lever = lever; this.gear = lever === 'R' ? -1 : lever === 'D' ? 1 : 0; this.shiftTimer = 0; this.shiftTarget = this.gear; return true;
-  }
-  // Preserve the 86's six ratios and use the FA20 power band at full throttle.
-  _autoGearbox(dt) {
-    if (this.manual || this.lever !== 'D') return; if (this.gear < 1) { this.gear = this.shiftTarget = 1; return; }
-    const g = this.gear, foot = this.input.throttle, k = foot > this._foot ? 6 : .9; this._foot += (foot - this._foot) * Math.min(1, dt * k); this._rest = Math.max(0, this._rest - dt); if (this.shiftTimer > 0 || this._rest > 0) return;
-    const w = Math.max(0, this.vLocal.z) / this.spec.wheelRadius * 30 / Math.PI, f = this._foot * this._foot, rpm = w * this.gearRatio(g);
-    if (g < this.spec.gears.length && rpm > 2100 + (this.spec.redline - 2300) * f && w * this.gearRatio(g + 1) > 1050 + 500 * f) { this.shift(1); this._rest = .55; } else if (g > 1 && rpm < 1000 + 1500 * f && w * this.gearRatio(g - 1) < this.spec.redline - 500) { this.shift(-1); this._rest = .4; }
-  }
+  // The dashboard and reversing camera read the actual race gearbox.
+  get lever() { return this.gear < 0 ? 'R' : this.gear ? 'D' : 'N'; }
   step(dt) {
-    const inp = this.input, park = inp.handbrake, brake = inp.brake; if (this.lever === 'P' && !this.manual) { inp.handbrake = 1; inp.brake = Math.max(brake, .6); }
-    super.step(dt); inp.handbrake = park; inp.brake = brake;
-  }
-  _drivetrain(dt, throttle, brake) {
-    super._drivetrain(dt, throttle, brake);
-    // The torque converter pulls the car to walking pace. Act on the body: the tyres still hold it on the brake.
-    const dir = this.manual ? 0 : this.lever === 'D' ? 1 : this.lever === 'R' ? -1 : 0; if (!dir || !this.creep || this.input.handbrake) return;
-    const v = this.vLocal.z * dir, f = 620 * Math.max(0, Math.min(1, (2.1 - v) / 1.5)) * (1 - Math.min(1, brake * 1.4)); if (f <= 0) return;
-    this.force.x += this.fwd.x * f * dir; this.force.y += this.fwd.y * f * dir; this.force.z += this.fwd.z * f * dir;
+    if (this.scrape && (this.scrape.t -= dt) <= 0) this.scrape = null;
+    super.step(dt);
   }
   // The plan rectangle of the body.
   box(out = {}) {
@@ -54,6 +36,7 @@ export class TownCar extends Car {
   bump(px, pz, nx, nz, pen, dt, tag) {
     const rx = px - this.pos.x, rz = pz - this.pos.z, w = this.angVel.y, vx = this.vel.x + w * rz, vz = this.vel.z - w * rx, vn = vx * nx + vz * nz, cr = rz * nx - rx * nz, k = 1 / this.mTot + cr * cr / this.I.y; let j = Math.min(pen, .05) * 20 / k * dt; if (vn < 0) j -= 1.12 * vn / k;
     let ix = nx * j, iz = nz * j; const tx = vx - nx * vn, tz = vz - nz * vn, tl = Math.hypot(tx, tz); if (tl > .001) { const ex = tx / tl, ez = tz / tl, ct = rz * ex - rx * ez, jt = Math.min(.3 * j, tl / (1 / this.mTot + ct * ct / this.I.y)); ix -= ex * jt; iz -= ez * jt; }
+    if (tl > .5) this.scrape = { x: px, z: pz, vt: tl, t: .08, tag };
     applyImpulse(this, ix, iz, rx, rz); if (pen > .002) { const m = Math.min(pen, .3) * .7; this.pos.x += nx * m; this.pos.z += nz * m; }
     if (vn < -.3) { this.wallHit = Math.max(this.wallHit, Math.min(1, -vn / 12)); this.hits.push({ v: -vn, tag, x: px, z: pz }); }
   }

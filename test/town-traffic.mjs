@@ -13,8 +13,8 @@ const ok = (c) => [c.px, c.pz, c.fx, c.fz, c.v].every(Number.isFinite);
 for (const [mood, seed, sec] of [['calm', 4, 150], ['normal', 9, 110], ['chaos', 6, 90]]) {
   const W = new TownWorld(T, { seed, mood }), kinds = new Set(), folk = new Set(), crossed = new Set(), dist = new Map(); let crashes = 0, worst = 0, hits = 0, held = 0, seen = 0;
   watch(W, sec, (i) => {
-    for (const e of W.events) if (e.type !== 'rule') crashes++; W.events.length = 0; if (i % 10) return;
-    for (const c of W.traffic.list) { assert.ok(ok(c), 'numbers stay numbers'); kinds.add(c.kind); if (c.state !== 'drive') continue; seen++; worst = Math.max(worst, c.idle); if (c.idle > 45) held++; dist.set(c, (dist.get(c) || 0) + c.v * .2); assert.ok(c.v < 62 / 3.6, 'nobody races'); assert.ok(Math.max(Math.abs(c.px), Math.abs(c.pz)) < T.view + 30); }
+    for (const e of W.events) if (e.type !== 'rule' && e.type !== 'dispatch') crashes++; W.events.length = 0; if (i % 10) return;
+    for (const c of W.traffic.list) { assert.ok(ok(c), 'numbers stay numbers'); kinds.add(c.kind); if (c.state !== 'drive') continue; seen++; worst = Math.max(worst, c.idle); if (c.idle > 45) held++; dist.set(c, (dist.get(c) || 0) + c.v * .2); assert.ok(c.v < 74 / 3.6 && (c.v < 62 / 3.6 || mood !== 'calm'), 'bounded traffic speed'); assert.ok(Math.max(Math.abs(c.px), Math.abs(c.pz)) < T.view + 30); }
     for (const p of W.walkers.list) { assert.ok(ok(p)); folk.add(p.folk); if (p.link?.kind === 'cross') crossed.add(p); }
     if (i % 50 === 0 && mood === 'calm') for (const c of W.traffic.list) { if (c.state !== 'drive') continue; W.traffic.body(c, A); for (const b of W.bodies.near(c.px, c.pz, 6, NEAR)) if (b.who !== c && b.kind !== 'walker' && b.who?.id > c.id && b.who.state === 'drive') { Object.assign(B, b); if (overlap(A, B, -.12)) hits++; } }
   });

@@ -55,16 +55,19 @@ const inside = (l) => Math.max(...[...l.line.p].map(Math.abs)) < T.half - 5, pla
   const after = (l, s, on) => { const t = l.next.find((t) => t.car && t.way === STRAIGHT) || l.next.find((t) => t.car); if (s + on <= l.length || !t) return [[l, s, Math.min(l.length, s + on)]]; return [[l, s, t.leave], [t, 0, t.length], ...after(t.to, t.enter, on - (t.leave - s) - t.length)]; };
   let n = 0; for (const l of lanes) for (const r of l.rail) {
     if (!l.car) continue; n++; const s = Math.max(0, r.s0), path = [...lead(l, s, 17), ...after(l, s, r.s1 - s + 6)], spans = railway.gates[r.i].spans, k = spans.findIndex((q, i) => i && q[0] - spans[i - 1][1] > 45), quiet = spans[k - 1][1] + 8, loud = spans[k][0] + 9;
+    // Some approaches also have a separate stop line, tested above.
     // The line may lie in the corner before, so the halt is counted along the whole path.
-    const middle = 17 - (s - r.stop) - .5 - hz, run = (sec) => { let gone = 0; const halts = []; if (sec) for (const [way, a, b] of path) { if (gone + b - a >= middle && !halts.length) halts.push({ way, at: a + middle - gone + hz, sec }); gone += b - a; } return ride(path, { v: 5, halts }).filter((key) => key !== 'lamp'); };
+    const middle = 17 - (s - r.stop) - .5 - hz, run = (sec) => { let gone = 0; const halts = []; if (sec) for (const [way, a, b] of path) { if (gone + b - a >= middle && !halts.length) halts.push({ way, at: a + middle - gone + hz, sec }); gone += b - a; } return ride(path, { v: 5, halts }).filter((key) => key !== 'lamp' && key !== 'stop'); };
     fresh(quiet); assert.deepEqual(run(0), ['rail'], 'straight over gate ' + r.i); fresh(quiet); assert.deepEqual(run(.5), [], `stopped at gate ${r.i}, lane ${l.i}`); fresh(loud); assert.deepEqual(run(0), ['shut']); fresh(loud); assert.deepEqual(run(1), ['shut'], 'stopping first does not help while the bells ring');
   } assert.ok(n >= 4, 'ways over the rails: ' + n);
 }
 
 // ---- speed ----
-{
-  const l = lanes.filter((l) => plain(l) && l.length > 90).sort((a, b) => a.limit - b.limit)[0], path = [[l, 3, l.length - 14]], k = l.limit; assert.equal(Math.round(k * 3.6), 30, 'the 2026 limit where there is no centre line');
-  fresh(); assert.deepEqual(ride(path, { v: k + 12 / 3.6 }), ['speed']); assert.equal(W.events.at(-1).limit, 30); fresh(); assert.deepEqual(ride(path, { v: k + 6 / 3.6 }), []); fresh(); assert.deepEqual(ride(path, { v: k }), []);
+for (const limit of [20, 30]) {
+  const l = lanes.find(l => plain(l) && l.length > 90 && Math.round(l.limit*3.6) === limit);
+  assert.ok(l, 'a long street at ' + limit + ' km/h');
+  const path = [[l, 3, l.length - 14]], k = l.limit;
+  fresh(); assert.deepEqual(ride(path, { v: k + 12 / 3.6 }), ['speed']); assert.equal(W.events.at(-1).limit, limit); fresh(); assert.deepEqual(ride(path, { v: k + 6 / 3.6 }), []); fresh(); assert.deepEqual(ride(path, { v: k }), []);
 }
 
 // ---- lamps ----

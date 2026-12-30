@@ -28,8 +28,23 @@ export class Traffic {
 
   // ---- routes ----
   #choose(c, lane) {
+    const turn = c.chasing && this.w.dispatch.paths?.next.get(lane);
+    if (turn) return turn;
     const list = c.cycle ? lane.next.filter((t) => t.way !== RIGHT && t.to.ride) : lane.next.filter((t) => t.car && t.to.open); if (!list.length) return null; let sum = 0;
     const k = (t) => (t.way === STRAIGHT ? 3.2 : t.way === LEFT ? 1.1 : .95) * (t.to.rank >= 3 ? 1.5 : 1); for (const t of list) sum += k(t); let u = this.rnd() * sum; for (const t of list) if ((u -= k(t)) <= 0) return t; return list[0];
+  }
+  redirect(c) {
+    if (c.state !== 'drive') return;
+    // Leave the immediate junction alone once braking or indicating.
+    const i = c.plan.findIndex((p, i) => i >= c.pi && !p.w.turn && p.d1 - c.x > 22);
+    if (i < 0) return;
+    const e = c.plan[i], turn = this.w.dispatch.paths.next.get(e.w);
+    if (!turn || turn === c.plan[i+1]?.w || turn.leave - e.a + e.d0 < c.x + 16) return;
+    for (const p of c.plan.splice(i)) if (p.w.turn && !c.plan.some(q => q.w === p.w))
+      this.users.get(p.w.i)?.delete(c);
+    c.last = false;
+    this.#take(c, e.w, e.a, e.d0);
+    this.#lead(c, 44);
   }
   #take(c, lane, a, d) {
     const t = this.#choose(c, lane), b = Math.max(a + .1, t ? t.leave : lane.length), e = { w: lane, a, b, d0: d, d1: d + b - a, slide: t && t.px ? t.px : 0 }; c.plan.push(e); if (!t) { c.last = true; return; }
@@ -53,8 +68,8 @@ export class Traffic {
       px: 0, pz: 0, fx: 0, fz: 1, ox: 0, oz: 0, ofx: 0, ofz: 1, vx: 0, vz: 0, spin: 0, fallen: 0, tip: 0, hurt: 0, rest: 0, crashed: 0, dead: false, age: 0, idle: 0, stay: still ? 60 + r() * 200 : 0, pulling: 0, honked: -99,
       pace: cycle ? 3.4 + r() * 2 : kind === 'scooter' ? 8.4 + r() * 2.4 : 0, eager: .92 + eager * .3, headway: (1.05 + .7 * r()) * this.mood.gap, react: .45 + r() * .5, comfort: 1.5 + r() * .9, pull: cycle ? .7 : two ? 2.2 : S.L > 5 ? .9 : 1.35 + eager * .8, calm: r(), roller: r() < this.mood.roll, bold: r() < this.mood.amber, phase: Math.floor(r() * 5) };
   }
-  add(kind, lane, s, { still = false, v } = {}) {
-    const c = this.#make(kind, still); this.#take(c, lane, s, 0); this.#lead(c, 70); c.off = c.want = this.#keep(c, lane); if (still) c.off = c.want = lane.room[0] - c.W / 2 - .12; else { const n = c.plan[1], d = lane.stop != null ? lane.stop - s - c.L / 2 - 3 : n && !(n.w.main && n.w.way === STRAIGHT) ? n.d0 - c.L / 2 - 4 : 99; c.v = Math.min(v ?? (c.cycle ? c.pace : Math.min(lane.limit, c.pace || 99)) * .85, Math.sqrt(2.6 * Math.max(0, d))); }
+  add(kind, lane, s, { still = false, v, patrol = false } = {}) {
+    const c = this.#make(kind, still); c.patrol = c.chasing = patrol; c.stallUntil = c.rushUntil = 0; this.#take(c, lane, s, 0); this.#lead(c, c.chasing ? 44 : 70); c.off = c.want = this.#keep(c, lane); if (still) c.off = c.want = lane.room[0] - c.W / 2 - .12; else { const n = c.plan[1], d = lane.stop != null ? lane.stop - s - c.L / 2 - 3 : n && !(n.w.main && n.w.way === STRAIGHT) ? n.d0 - c.L / 2 - 4 : 99; c.v = Math.min(v ?? (c.cycle ? c.pace : Math.min(lane.limit, c.pace || 99)) * .85, Math.sqrt(2.6 * Math.max(0, d))); }
     this.#pose(c, 0); c.ox = c.px; c.oz = c.pz; c.ofx = c.fx; c.ofz = c.fz; this.list.push(c); this.w.bodies.add(this.body(c, {})); return c;
   }
   // A vehicle with nobody in it and no route, such as a parked one that has been hit.
@@ -110,10 +125,15 @@ export class Traffic {
 
   // Look, decide, and set the pedal ten times a second.
   #think(c, t, dt) {
+    if (c.stallUntil) {
+      if (t < c.stallUntil) { c.cmd = -Math.min(Math.max(1, c.v * 1.6), 3.7); return; }
+      c.hazard = false; c.stallUntil = 0;
+    }
+    if (c.rushUntil && t >= c.rushUntil) c.rushUntil = 0;
     if (c.lapse > 0) { c.lapse -= dt; c.cmd = Math.min(c.cmd, .25); return; }
     // Minds wander while following somebody along, not while coming up to a line.
-    if (this.mood.lapse && c.v > 3 && this.rnd() < this.mood.lapse * dt && !(c.held < (this.mood.wild ? 6 : 20 + c.v * 2.6)) && !c.over && c.off > -.6) { c.lapse = .7 + this.rnd() * (this.mood.wild ? 2.3 : 1.8); return; }
-    this.#lead(c, 78); this.#look(c); this.#steer(c, dt); const a = this.#pace(c, t, dt); if (this.#reverse(c)) { c.cmd = 0; return; }
+    if (!c.patrol && this.mood.lapse && c.v > 3 && this.rnd() < this.mood.lapse * dt && !(c.held < (this.mood.wild ? 6 : 20 + c.v * 2.6)) && !c.over && c.off > -.6) { c.lapse = .7 + this.rnd() * (this.mood.wild ? 2.3 : 1.8); return; }
+    this.#lead(c, c.chasing ? 44 : 78); this.#look(c); this.#steer(c, dt); const a = this.#pace(c, t, dt); if (this.#reverse(c)) { c.cmd = 0; return; }
     // A sudden need to brake is met only after the driver has noticed it.
     if (a < -3.6 && a < c.a - 1.5) { c.panic += dt; if (c.panic < c.react * this.mood.slow * (c.v < 3 ? .15 : c.v < 6 || c.plan[c.pi].w.turn ? .45 : 1)) { c.cmd = Math.min(c.cmd, .1); return; } } else c.panic = 0; c.cmd = a;
   }
@@ -197,16 +217,20 @@ export class Traffic {
   // Has the car at the kerb brought the street to a standstill?
   #jam(c) { let n = 0; for (const b of this.w.bodies.near(c.px, c.pz, 15, NEAR)) { const q = b.who; if (q === c || Math.abs(b.fx * c.fx + b.fz * c.fz) < .8) continue; if (b.kind === 'player') { if (b.still > 12 && (b.x - c.px) * c.fx + (b.z - c.pz) * c.fz < c.L / 2) return true; } else if (q.state === 'drive' && q.idle > 7 && !q.two) n += q.idle > 18 ? 2 : 1; } return n > 1; }
   // Nobody coming up from behind before pulling out. Those who are stuck themselves let him go.
-  #mirror(c) { for (const b of this.w.bodies.near(c.px, c.pz, 42, NEAR)) { if (b.who === c || b.who?.idle > 5 || b.still > 9) continue; const dx = b.x - c.px, dz = b.z - c.pz, u = dx * c.fx + dz * c.fz, w = dx * c.fz - dz * c.fx, v = b.vx * c.fx + b.vz * c.fz; if (u < c.L / 2 + 5 && u > -40 && Math.abs(w) < 4.4 && (v > .8 || u > -c.L / 2 - b.hl - .3 && Math.abs(w) < 3)) return false; } return true; }
+  #mirror(c) { for (const b of this.w.bodies.near(c.px, c.pz, 42, NEAR)) { if (b.who === c || b.who?.idle > 5 || b.still > 9) continue; const dx = b.x - c.px, dz = b.z - c.pz, u = dx * c.fx + dz * c.fz, w = dx * c.fz - dz * c.fx, v = b.vx * c.fx + b.vz * c.fz;
+      // Pulling out past a pedestrian can take us over the centre line.
+      // Wait for oncoming vehicles that will pass during the manoeuvre.
+      if (v < -1 && u > 0 && u < 5 - v * 2 && Math.abs(w) < c.W/2 + b.hw + 1.5) return false;
+      if (u < c.L / 2 + 5 && u > -40 && Math.abs(w) < 4.4 && (v > .8 || u > -c.L / 2 - b.hl - .3 && Math.abs(w) < 3)) return false; } return true; }
   // Free road behind the bumper, over the whole width the car sweeps while it draws in again.
   #room(c) { let d = 9; const rear = -c.L / 2, lo = Math.min(c.off, 0) - c.W / 2 - .15, hi = Math.max(c.off, 0) + c.W / 2 + .15; for (let k = 1; k <= 9; k += 2) { this.at(c, rear - k, P); const m = (lo + hi) / 2; for (const b of this.w.bodies.near(P.x + P.tz * m, P.z - P.tx * m, 4.9, NEAR)) { if (b.who === c) continue; const dx = b.x - P.x, dz = b.z - P.z, w = dx * P.tz - dz * P.tx, f = Math.abs(b.fx * P.tx + b.fz * P.tz), g = Math.abs(b.fx * P.tz - b.fz * P.tx), r = g * b.hl + f * b.hw; if (Math.abs(dx * P.tx + dz * P.tz) < f * b.hl + g * b.hw + .9 && w + r > lo && w - r < hi) d = Math.min(d, k - 1); } } return d; }
 
   // ---- pedal ----
   #pace(c, t, dt) {
-    const v = c.v, front = c.L / 2, e = c.plan[c.pi], h = c.W / 2; let top = (c.pace || e.w.limit * c.eager) * (e.w.limit > 12 ? .96 : 1); if (e.w.turn && e.w.speed < top) top = e.w.speed * (c.two ? 1.1 : 1); top = Math.min(top, c.cap); let a = v < top ? c.pull * (1 - (v / Math.max(.5, top)) ** 4) : Math.max(-2.2, (top - v) * 1.1);
+    const v = c.v, front = c.L / 2, e = c.plan[c.pi], h = c.W / 2, pace = c.chasing ? 1.65 : c.rushUntil ? 1.42 : c.eager; let top = (c.pace || e.w.limit * pace) * (e.w.limit > 12 ? .96 : 1); if (e.w.turn && e.w.speed < top) top = e.w.speed * (c.two ? 1.1 : 1); top = Math.min(top, c.cap); let a = v < top ? c.pull * (1 - (v / Math.max(.5, top)) ** 4) : Math.max(-2.2, (top - v) * 1.1);
     const stop = (d) => { if (d < 40 + v * 3) a = Math.min(a, this.#stopAt(c, d)); };
     // Bends and turns ahead.
-    for (let i = c.pi + 1; i < c.plan.length; i++) { const q = c.plan[i], d = q.d0 - c.x; if (d > 60) break; const s = q.w.turn ? q.w.speed * (c.two ? 1.1 : 1) : q.w.limit * c.eager; if (s < v) { const r = (v * v - s * s) / (2 * Math.max(.5, d - .5)); if (r > c.comfort * .75) a = Math.min(a, -r); } }
+    for (let i = c.pi + 1; i < c.plan.length; i++) { const q = c.plan[i], d = q.d0 - c.x; if (d > 60) break; const s = q.w.turn ? q.w.speed * (c.two ? 1.1 : 1) : q.w.limit * pace; if (s < v) { const r = (v * v - s * s) / (2 * Math.max(.5, d - .5)); if (r > c.comfort * .75) a = Math.min(a, -r); } }
     // Whoever is in front, in the strip this car is about to sweep.
     c.ahead = null; const shift = Math.abs(c.want - c.off);
     for (const s of c.seen) {

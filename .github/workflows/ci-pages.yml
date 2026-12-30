@@ -58,6 +58,7 @@ jobs:
           node test/town-rules.mjs
           node test/town-car.mjs
           node test/town-cockpit.mjs
+          node test/town-dispatch.mjs
           node test/town-world.mjs
           node test/town-traffic.mjs
       - name: Build browser game

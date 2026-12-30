@@ -1,6 +1,6 @@
 """Download the open data behind a town map into a cache folder.
 
-    python fetch.py <cache-dir>
+    python fetch.py <cache-dir> [--photo]
 
 OpenStreetMap (ODbL), PLATEAU buildings and road outlines (CC BY 4.0 compatible),
 GSI elevation tiles, and GSI aerial tiles that are only used to check the result by eye.
@@ -66,8 +66,8 @@ for kind in ('roads', 'landuse'):
     for k, u in enumerate(src[kind]):
         jobs += [(f'{kind}/{k}_16_{x}_{y}.mvt', u.format(z=16, x=x, y=y), True) for x, y in tiles(16)]
 for layer, z in (('dem5a_png', 15), ('dem_png', 14)):
-    jobs += [(f'dem/{layer}_{z}_{x}_{y}.png', src['elevation'].format(layer=layer, z=z, x=x, y=y), True) for x, y in tiles(z)]
-jobs += [(f'photo/18_{x}_{y}.jpg', src['photo'].format(z=18, x=x, y=y), True) for x, y in tiles(18)]
+    jobs += [(f'dem/{layer}_{z}_{x}_{y}.png', src['elevation'].format(layer=layer, z=z, x=x, y=y), True) for x, y in tiles(z, 1)]
+if '--photo' in sys.argv: jobs += [(f'photo/18_{x}_{y}.jpg', src['photo'].format(z=18, x=x, y=y), True) for x, y in tiles(18)]
 with cf.ThreadPoolExecutor(12) as ex: done = list(ex.map(job, jobs))
 kinds = {}
 for name, size in done:

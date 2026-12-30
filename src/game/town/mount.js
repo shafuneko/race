@@ -63,14 +63,15 @@ export async function mountTown({ draft, raw, tireMode = 'r5', base: files = './
   const inner = fetchCabin(files, signal), folk = fetchPeople(files, signal, low); inner.catch(() => {}); folk.catch(() => {}); const T = readTown(raw), S = new TownSurface(T), X = extras(T, S); await step('map');
   const mood = params.get('mood') || draft.mood;
   if (['calm', 'normal', 'chaos'].includes(mood)) prefs.mood = mood;
-  const W = new TownWorld(T, { S, X, tireMode, seed: +params.get('seed') || 1 + Math.floor(Math.random() * 1e6), mood: prefs.mood, time: +params.get('t') || 30 }), { signals, railway } = W, free = { x: W.car.pos.x, y: 1.25, z: W.car.pos.z, yaw: Math.PI, pitch: 0, fov: 60 }; await step('traffic');
+  const hands = new Hands(signal, shared);
+  const W = new TownWorld(T, { S, X, tireMode, controls: hands.controls, seed: +params.get('seed') || 1 + Math.floor(Math.random() * 1e6), mood: prefs.mood, time: +params.get('t') || 30 }), { signals, railway } = W, free = { x: W.car.pos.x, y: 1.25, z: W.car.pos.z, yaw: Math.PI, pitch: 0, fov: 60 }; await step('traffic');
   setWindTime(0); restoreFog(); const day = await buildPhotoDay(scene, renderer, quality, { weather: 'clear', baseY: -12, signal }); junk.push(restoreFog); renderer.toneMappingExposure = day.exposure; junk.push(installFilm(renderer, day.balance)); mark('sky');
   const fin = await finishes; junk.push(() => fin.dispose()); mark('finishes');
   const sheet = drawPrint(); T.nodes.forEach((n) => { if (n.signal && n.name) sheet.write('node' + n.i, n.name, '#f3f4f1', '#1b2f6b'); }); for (const name of new Set(T.busStops.map((b) => b.name))) sheet.write('bus' + name, name, '#f7f8f5', '#1c3f74'); const texture = sheet.texture(), leaves = drawLeaves(low ? 512 : 1024);
   const mats = { kit: sewn(kitMaterial(fin, { low })), wire: sewn(kitMaterial(fin, { low, wire: true, side: THREE.DoubleSide })), print: sewn(printMaterial(texture)), leaf: sewn(leafMaterial(leaves)), leafShadow: sewn(leafShadow(leaves)), solid: sewn(new THREE.MeshDepthMaterial()) }, blocks = new Blocks(); junk.push(() => { texture.dispose(); leaves.dispose(); }); await step('sheets');
   const V = facets(S), roads = buildRoads(T, V, low), marks = buildMarks(T, V), repairs = buildRepairs(T, V, roads.material); scene.add(roads.mesh, repairs, marks); junk.push(() => marks.userData.dispose()); await step('roads');
   const life = animate({ T, V, X, S, sheet, texture, mats, signals, railway }), fleet = new Fleet(scene, { low }); scene.add(life.group); junk.push(() => fleet.dispose()); mark('life');
-  const movers = new Movers(W, fleet, { low, fine: low ? 16 : 32 }), own = new OwnCar(scene, W.car, signal), eyes = new Eyes(camera, S), hands = new Hands(signal, shared); junk.push(() => own.dispose()); await own.ready; signal.throwIfAborted(); W.began = W.time; eyes.mode = prefs.mode;
+  const movers = new Movers(W, fleet, { low, fine: low ? 16 : 32 }), own = new OwnCar(scene, W.car, signal), eyes = new Eyes(camera, S); junk.push(() => own.dispose()); await own.ready; signal.throwIfAborted(); W.began = W.time; eyes.mode = prefs.mode;
   const navi = new Navi(T, { scale: low ? 1.4 : 2 }), cabin = new Cabin(await inner, { renderer, world: scene, day, navi, low, paint: own.view.tailMat?.userData.paintColor }), mirrors = new Mirrors(renderer, scene, cabin, own, { level }); junk.push(() => { mirrors.dispose(); cabin.dispose(); navi.dispose(); }); await step('cabin');
   const people = new People(await folk, scene, { low }), gear = new Gear(scene), crowd = new Crowd(W, scene, people, gear, { low }), racks = new Racks(T, S, V); junk.push(() => people.dispose()); mark('people');
   const driverId = 6, driverPose = new Pose(), driverFrame = new Float32Array(12);
@@ -92,13 +93,18 @@ export async function mountTown({ draft, raw, tireMode = 'r5', base: files = './
   const hud = new Hud({ world: W, navi, hands, prefs, touch, level, volume, on: (a, v) => act(a, v), signal }); junk.push(() => hud.dispose());
   const story = new Story(W, {
     toast: (kind, ...a) => { hud.toast(kind, ...a); sound.chime(kind); }, offer: (...a) => hud.offer(...a), dark: (k) => hud.dark(k), again: (...a) => hud.again(...a),
-    hurt: (v) => { hud.hurt(v); sound.knock(v); eyes.hit(v); if (hands.controls.device === 'gamepad') playRumble(hands.controls.pads(), rumbleEffect(shared.rumble, v / 9, v / 5)); }, heard: (e) => { if (e.type === 'crash' || e.type === 'fall' || e.type === 'wall' && e.by !== W.car) sound.crash(e.x, e.z, e.v); },
+    hurt: (v, e) => { hud.hurt(v); sound.knock(v, e); eyes.hit(v); if (hands.controls.device === 'gamepad') playRumble(hands.controls.pads(), rumbleEffect(shared.rumble, v / 9, v / 5)); }, heard: (e) => { if (e.type === 'crash' || e.type === 'fall' || e.type === 'wall' && e.by !== W.car) sound.crash(e.x, e.z, e.v); },
   }); story.coach = prefs.coach; story.onBack = () => { eyes.fresh = true; };
   const pause = (on) => { if (paused === on || view === 'free') return; paused = on; hud.show(on); if (!on) savePrefs(prefs); };
   const act = (a, v) => {
-    const D = W.driver, c = W.car; if (a === 'pause') return pause(!paused); if (a === 'mute') { hud.toast('info', sound.toggleMute() ? '消音しました' : '音を出します', '', 'mute'); return; } if (a === 'set') { if (v === 'volume') sound.setVolume(prefs.volume); else if (v === 'mood') W.temper(prefs.mood); else if (v === 'coach') story.coach = prefs.coach; savePrefs(prefs); return; }
+    const D = W.driver, c = W.car; if (a === 'pause') return pause(!paused); if (a === 'mute') { hud.toast('info', sound.toggleMute() ? '消音しました' : '音を出します', '', 'mute'); return; } if (a === 'set') { if (v === 'volume') sound.setVolume(prefs.volume); else if (v === 'auto') { c.auto = prefs.auto; if (c.auto && !c.gear) c.gear = c.shiftTarget = 1; } else if (v === 'mood') W.temper(prefs.mood); else if (v === 'coach') story.coach = prefs.coach; savePrefs(prefs); return; }
     if (['resume', 'rewind', 'road', 'again', 'home'].includes(a)) pause(false); if (a === 'home') return leave(); if (a === 'resume') return; if (story.hold) return;
-    if (a === 'signalL') D.signal(1); else if (a === 'signalR') D.signal(-1); else if (a === 'hazard') D.hazard = !D.hazard; else if (a === 'lever+' || a === 'lever-') { if (!D.lever(a === 'lever+' ? 1 : -1)) hud.toast('info', 'ブレーキを踏みながらレバーを動かします', '', 'lever'); } else if (a === 'leverD') c.select('D'); else if (a === 'leverR') { if (c.vLocal.z < 1) c.select('R'); }
+    if (a === 'signalL') D.signal(1); else if (a === 'signalR') D.signal(-1); else if (a === 'hazard') D.hazard = !D.hazard;
+    else if (a === 'padShiftUp' || a === 'padShiftDown') c.paddleShift(a === 'padShiftUp' ? 1 : -1);
+    else if (a === 'shiftUp' || a === 'shiftDown') {
+      if (c.auto) { c.auto = false; hud.toast('info', 'マニュアル変速', 'メニューでATに戻せます', 'shift'); }
+      c.shift(a === 'shiftUp' ? 1 : -1);
+    }
     else if (a === 'camera') { prefs.mode = eyes.next(); savePrefs(prefs); } else if (a === 'rewind') story.back(); else if (a === 'road') story.cut(() => { W.toRoad(); eyes.fresh = true; }); else if (a === 'again') story.cut(() => { W.again(); eyes.fresh = true; });
   };
   // Dragging on the picture looks round.
@@ -106,10 +112,10 @@ export async function mountTown({ draft, raw, tireMode = 'r5', base: files = './
   document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(true); sound.step(.016, W, camera, { inside: true, rate: 0, paused: true }); } }, { signal });
 
   // Town time runs on in whole milliseconds; what is drawn lies between two steps of the traffic.
-  const live = (dt) => { acc = Math.min(100, acc + dt * 1000); const n = Math.floor(acc); acc -= n; if (!n) return; const raw = hook.drive ? hook.drive(W, n) : hands.raw, how = hook.how || hands.how; alpha = W.run(n, raw, how); };
+  const live = (dt) => { acc = Math.min(100, acc + dt * 1000); const n = Math.floor(acc); acc -= n; if (!n) return; const raw = hook.drive ? hook.drive(W, n) : hands.raw, how = hook.how; alpha = W.run(n, raw, how); };
   renderer.info.autoReset = false; const render = (dt) => {
     renderer.info.reset(); const f = own.place(W.car, W.driver); if (view === 'free') { place(); own.inside(false); } else { eyes.update(dt, f, W.car, W.driver, hands.look); own.inside(eyes.mode === 'seat'); free.x = camera.position.x; free.z = camera.position.z; }
-    seated = view !== 'free' && eyes.mode === 'seat'; navi.update(dt, W.car.pos.x, W.car.pos.z, Math.atan2(W.car.fwd.x, W.car.fwd.z)); cabin.update(dt, f, W.car, W.driver, W); if (seated) cabin.see(camera);
+    seated = view !== 'free' && eyes.mode === 'seat'; navi.patrols = W.traffic.list; navi.update(dt, W.car.pos.x, W.car.pos.z, Math.atan2(W.car.fwd.x, W.car.fwd.z)); cabin.update(dt, f, W.car, W.driver, W); if (seated) cabin.see(camera);
     scenery.update(free.x, free.z); life.update(W.time); fleet.begin(); movers.draw(camera, alpha, seated ? 130 : 16); parked.draw(fleet, camera, seated ? 90 : 16); fleet.end(); people.begin(); if (view === 'free' || eyes.mode === 'chase') drawDriver(f); gear.begin(); crowd.draw(camera, alpha, dt, seated ? 70 : 12); racks.draw(gear, camera, seated ? 40 : 12, low ? 45 : 80); people.end(); gear.end(); positionSun(camera.position, camera, day.sun, day.sunDir); if (seated) mirrors.place(prefs.inset && !low, camera.aspect, touch ? { y: .75 } : undefined); if (lens) lens.render(camera, dt, W.time, 0, seated); else draw(null);
     if (seated) mirrors.step(f, cabin.camera.position, mirrors.wanted(eyes.look, prefs.inset && !low, W.car));
   };
@@ -123,7 +129,7 @@ export async function mountTown({ draft, raw, tireMode = 'r5', base: files = './
     if (resize) { resize = false; renderer.setPixelRatio(base * scale); renderer.setSize(innerWidth, innerHeight); lens?.size(base * scale); camera.aspect = innerWidth / innerHeight; }
     setWindTime(W.time); render(still ? 0 : dt * story.rate); const mode = view === 'free' ? 'free' : eyes.mode; hud.pollPad(); if (!still) hud.step(dt, { mode, blocked: story.hold }); sound.step(dt, W, camera, { inside: mode !== 'chase' && mode !== 'free', rate: story.rate, paused: still });
   };
-  story.cut(() => {}, .001); sound.start(); hud.toast('info', '谷保駅前', 'アクセルを踏むとDに入って走り出します', 'start');
+  story.cut(() => {}, .001); sound.start(); hud.toast('info', '谷保駅前', W.car.auto ? '停車後もブレーキを押し続けると後退します' : 'マニュアル変速で出発します', 'start');
   mark('ready');
   if (params.has('townDebug')) window.__town = { T, S, X, V, scene, camera, renderer, free, clock, scenery, homes, life, fleet, parked, railway, signals, W, eyes, hands, own, movers, cabin, mirrors, navi, people, gear, crowd, hook, hud, story, sound, prefs, act, get time() { return W.time; }, get rate() { return story.rate; }, set paused(v) { paused = v; }, ride(mode) { view = 'car'; eyes.mode = mode; eyes.fresh = true; scenery.settle(W.car.pos.x, W.car.pos.z); }, view(o) { view = 'free'; Object.assign(free, o); scenery.settle(free.x, free.z); } };
   last = performance.now(); frame = requestAnimationFrame(tick);

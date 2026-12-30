@@ -11,7 +11,7 @@ from geo import Elevation, en, tiles
 from network import HALF, VIEW, Line, Tiles, area, left, polys, unit
 from paint import lines
 
-STEP, REACH, DATUM = 4., 520., 71.
+STEP, REACH, DATUM = 4., HALF + 90., 71.
 
 
 def ground(N, raw):
@@ -21,7 +21,9 @@ def ground(N, raw):
     fill = np.isnan(H); H[fill] = np.nanmedian(H); W = np.where(fill, .02, .6)
     P, Z, G = [], [], []
     def follow(line, sigma, half, weight):
-        s = np.arange(0, line.length + .1, 3); z = np.array([dem.at(*line.at(v)[0]) for v in s]); z = np.where(np.isnan(z), np.nanmedian(z), z)
+        s = np.arange(0, line.length + .1, 3); z = np.array([dem.at(*line.at(v)[0]) for v in s])
+        if np.isnan(z).all(): return
+        z = np.where(np.isnan(z), np.nanmedian(z), z)
         k = np.exp(-.5 * ((s[:, None] - s[None]) / sigma) ** 2); z = (k * z).sum(1) / k.sum(1)
         for v, h in zip(s, z): P.append(line.at(v)[0]); Z.append(h); G.append((half, weight))
     for e in N.edges: follow(e.axis, 11, e.width / 2 + 1, 5)
@@ -36,6 +38,7 @@ def ground(N, raw):
     road = den > 0; W = np.where(road, W * .15 + np.minimum(den, 9), W); H = np.where(road, (H * .1 + num) / (.1 + den), H)
     N1 = n * n; D = sp.diags([1, -2, 1], [0, 1, 2], shape=(n - 2, n), dtype=float); I = sp.identity(n)
     A = sp.diags(W.ravel()) + 2.2 * (sp.kron(I, D.T @ D) + sp.kron(D.T @ D, I)); x, info = spl.cg(A.tocsr(), W.ravel() * H.ravel(), x0=H.ravel(), rtol=1e-7, maxiter=1500)
+    if info or not np.isfinite(x).all(): raise ValueError('Invalid elevation grid')
     N.height = x.reshape(n, n) - DATUM
     return N.height
 
@@ -53,7 +56,7 @@ def buildings(N, raw):
         p = max(polys(area(p)), key=lambda q: q.area, default=None)
         if p is None or p.area < 3.5: continue
         c = p.centroid; r = max(abs(c.x), abs(c.y)); h = b['measured'] or b['height']
-        if r > 760: continue
+        if r > VIEW + 100: continue
         b.update(shape=tidy(p), far=r > VIEW - 5, h=max(2.2, h)); got.append(b)
     corridor = unary_union([LineString(t.p).buffer(3.2) for t in N.tracks]) if N.tracks else Polygon()
     for b in got:

@@ -19,6 +19,15 @@ export class Lanes {
     for (const t of this.turns) { t.gate = null; if (t.way !== STRAIGHT) for (const r of t.to.rail) if (r.stop - t.enter < -.3) t.gate = { i: r.i, end: t.length + r.s1 - t.enter }; }
     // Through traffic keeps to streets that lead on, or out of the map.
     const out = (n) => Math.max(Math.abs(T.nodes[n].x), Math.abs(T.nodes[n].z)) > T.half - 2; for (const l of this.lanes) l.open = l.car; for (let more = true; more;) { more = false; for (const l of this.lanes) if (l.open && !out(l.to) && !l.next.some((t) => t.car && t.to.open)) { l.open = false; more = true; } }
+    // A through route needs an entrance as well as an exit. Do not spawn
+    // traffic out of landlocked alleys in the residential district.
+    for (let more = true; more;) {
+      more = false;
+      for (const l of this.lanes) if (l.open && !out(l.from) && !l.prev.some(t => t.car && t.from.open)) {
+        l.open = false;
+        more = true;
+      }
+    }
     for (const l of this.lanes) { l.edgeOut = out(l.to); l.edgeIn = out(l.from); l.ride = !l.edge.square; }
     // The same for cyclists, who turn left or go straight on.
     for (let more = true; more;) { more = false; for (const l of this.lanes) if (l.ride && !out(l.to) && !l.next.some((t) => t.way !== RIGHT && t.to.ride)) { l.ride = false; more = true; } }

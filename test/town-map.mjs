@@ -12,12 +12,12 @@ const file = new URL('../assets/town/yaho.json', import.meta.url), T = readTown(
 const inside = (x, z, m = 0) => Math.max(Math.abs(x), Math.abs(z)) < T.half - m;
 
 // ---- the file ----
-assert.ok(statSync(file).size < 3e6, 'the map stays small enough to fetch'); for (const name of ['OpenStreetMap', 'PLATEAU', '国土地理院']) assert.ok(T.credit.some((c) => c.includes(name)), 'credits ' + name);
-assert.ok(T.edges.length > 300 && T.buildings.length > 2000 && T.nodes.filter((n) => n.signal).length >= 8 && T.crossings.length === 3);
+assert.ok(statSync(file).size < 6e6, 'the map stays small enough to fetch'); for (const name of ['OpenStreetMap', 'PLATEAU', '国土地理院']) assert.ok(T.credit.some((c) => c.includes(name)), 'credits ' + name);
+assert.ok(T.half >= 700 && T.edges.length > 700 && T.buildings.length > 4500 && T.nodes.filter((n) => n.signal).length >= 8 && T.crossings.length === 4);
 for (const e of T.edges) { assert.ok(e.width > 1.4 && e.width < 32, `width ${e.width}`); assert.ok(e.limit >= 20 && e.limit <= 60); assert.ok(T.nodes[e.a] && T.nodes[e.b]); if (e.rank < 3 && !e.oneway && e.lanes.length === 1 && !e.pocket) assert.ok(e.limit <= 40); }
 
 // ---- the ground: no holes, no steps in the road ----
-for (let z = -470; z < 470; z += 7) for (let x = -470; x < 470; x += 7) { const h = S.height(x, z); assert.ok(Number.isFinite(h) && h > -20 && h < 12, `height at ${x},${z}`); }
+for (let z = -T.view; z < T.view; z += 7) for (let x = -T.view; x < T.view; x += 7) { const h = S.height(x, z); assert.ok(Number.isFinite(h) && h > -20 && h < 12, `height at ${x},${z}`); }
 const open = L.lanes.filter((l) => l.open), P = { nx: 0, ny: 1, nz: 0 }; let rough = 0, off = 0, tight = 0, len = 0;
 for (const l of open) for (let s = 1; s < l.length - 1; s += 1) {
   l.line.smooth(s, Q); if (!inside(Q.x, Q.z, 4)) continue; len++; const a = S.height(Q.x, Q.z), b = S.height(Q.x + Q.tx * .5, Q.z + Q.tz * .5); if (Math.abs(b - a) > .09) rough++;

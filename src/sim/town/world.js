@@ -7,6 +7,7 @@ import { KIND, TownSurface } from './surface.js';
 import { extras } from './extras.js';
 import { MOODS, STEP, Traffic } from './traffic.js';
 import { TownCar } from './car.js';
+import { Dispatch } from './dispatch.js';
 import { Driver } from './driver.js';
 import { Walkers } from './walkers.js';
 import { Coach } from './coach.js';
@@ -17,22 +18,22 @@ export const DT = .001;
 const SUB = Math.round(STEP / DT), KEEP = 75, LIGHT = {}, GATE = {}, Q = {}, Q2 = {}, A = {}, B = {}, RUNS = [];
 
 export class TownWorld {
-  constructor(T, { seed = 11, mood = 'normal', counts = {}, walkers = 34, S = new TownSurface(T), X = extras(T, S), start = null, time = 30, tireMode = 'r5' } = {}) {
+  constructor(T, { seed = 11, mood = 'normal', counts = {}, walkers = 34, S = new TownSurface(T), X = extras(T, S), start = null, time = 30, tireMode = 'r5', controls } = {}) {
     this.T = T; this.S = S; this.X = X; this.lanes = new Lanes(T, S); this.signals = new Signals(T); this.railway = new Railway(T); this.bodies = new Bodies(); this.time = time; this.events = []; this.pool = []; this.sub = 0; this.mood = MOODS[mood] || MOODS.normal; this.uprooted = [];
-    this.car = new TownCar(S, undefined, tireMode); this.driver = new Driver(this.car); this.self = { kind: 'player', still: 0, edge: false, reason: false }; this.intent = null; this.eye = { x: 0, z: 0, fx: 0, fz: 1 }; this.past = []; this.trip = 0; this.touched = 0;
+    this.car = new TownCar(S, undefined, tireMode); this.driver = new Driver(this.car, controls); this.self = { kind: 'player', still: 0, edge: false, reason: false }; this.intent = null; this.eye = { x: 0, z: 0, fx: 0, fz: 1 }; this.past = []; this.trip = 0; this.touched = 0;
     this.traffic = new Traffic(this, { seed, mood, ...counts }); this.walkers = this.people = new Walkers(this, { seed: seed + 12, count: walkers }); this.contact = new Contact(this); this.coach = new Coach(this); this.lots = new Map(); for (const p of X.parked) { const k = Math.floor(p.x / 16) * 4096 + Math.floor(p.z / 16); let l = this.lots.get(k); if (!l) this.lots.set(k, l = []); l.push(p); }
     this.place(start || this.begin()); this.gather(); this.traffic.settle(); this.walkers.settle();
     // A few seconds unseen, so that nobody starts out inside somebody else.
-    this.quiet = true; for (let i = 0; i < 200; i++) { this.time += STEP; this.sub += SUB; this.tick(); } this.quiet = false; this.sub = 0; this.past.length = 0; this.events.length = 0; this.traffic.events.length = 0; this.gather(); this.keep();
+    this.quiet = true; for (let i = 0; i < 200; i++) { this.time += STEP; this.sub += SUB; this.tick(); } this.quiet = false; this.dispatch = new Dispatch(this, seed, mood); this.sub = 0; this.past.length = 0; this.events.length = 0; this.traffic.events.length = 0; this.gather(); this.keep();
   }
   // Pulled up at the kerb of the loop in front of the station.
   begin() {
     const e = this.T.edges.filter((e) => e.square).sort((a, b) => b.length - a.length)[0], l = e ? e.line : this.lanes.lanes.find((l) => l.open).line, S = this.S; l.smooth(l.length * .42, Q); const { x, z, tx, tz } = Q, clear = (k) => { for (const u of [-2.3, -1.2, 0, 1.2, 2.3]) for (const w of [-1.1, 0, 1.1]) if (S.at(x + tx * u + tz * (w - k), z + tz * u - tx * (w - k)) !== KIND.road) return false; return true; };
     let k = 0; while (k < 4 && !clear(k)) k += .1; if (k >= 4) k = 0; return { x: x - tz * k, z: z + tx * k, yaw: Math.atan2(tx, tz) };
   }
-  place({ x, z, yaw }) { const c = this.car; c.reset(new V3(x, this.S.height(x, z) + 1, z), yaw); c.lever = 'P'; c.gear = 0; c.shiftTarget = 0; c.hits.length = 0; this.driver.reset(); this.look(); }
+  place({ x, z, yaw }) { const c = this.car; c.reset(new V3(x, this.S.height(x, z) + 1, z), yaw); c.scrape = null; c.hits.length = 0; this.driver.reset(); this.look(); }
   look() { const c = this.car, b = c.box(Q), e = this.eye; e.x = b.x; e.z = b.z; e.fx = b.fx; e.fz = b.fz; }
-  note(e) { e.t = this.time; this.events.push(e); }
+  note(e) { e.t = this.time; this.events.push(e); this.dispatch?.report(e); }
 
   // ---- the clock ----
   // Runs n milliseconds of town time with the driver's hands and feet as given.
@@ -41,8 +42,8 @@ export class TownWorld {
     return (this.sub % SUB) / SUB;
   }
   tick() {
-    this.look(); this.gather(); if (this.sub % (SUB * 5) === 0) { this.#mind(); if (!this.quiet) this.coach.step(STEP * 5); } this.traffic.step(this.time); this.walkers.step(this.time, STEP); if (!this.quiet) this.contact.step(STEP);
-    if (this.sub % (SUB * 10) === 0) this.keep();
+    this.look(); this.gather(); if (this.sub % (SUB * 5) === 0) { this.#mind(); if (!this.quiet) { this.coach.step(STEP * 5); this.dispatch.step(STEP * 5); } } this.traffic.step(this.time); this.walkers.step(this.time, STEP); if (!this.quiet) this.contact.step(STEP);
+    if (!this.quiet && this.sub % (SUB * 10) === 0) this.keep();
   }
   // Put everyone where the others can see them.
   gather() {
@@ -76,7 +77,7 @@ export class TownWorld {
   }
 
   // How everybody else behaves: calm, normal or chaos.
-  temper(mood) { this.mood = this.traffic.mood = MOODS[mood] || MOODS.normal; }
+  temper(mood) { this.dispatch.mode = mood; if (mood === 'calm') this.dispatch.reset(); this.mood = this.traffic.mood = MOODS[mood] || MOODS.normal; }
   // The town ends here. Whoever drives out of it comes back in on the nearest street.
   get outside() { const p = this.car.pos; return Math.max(Math.abs(p.x), Math.abs(p.z)) > this.T.half + 3; }
   turnBack() {
@@ -90,22 +91,22 @@ export class TownWorld {
   }
   #onto(lane, s, v) {
     lane.line.smooth(s, Q); const { x, z, tx, tz } = Q, c = this.car; for (const m of this.traffic.list) if (Math.hypot(m.px - x, m.pz - z) < (v ? 16 : 7)) this.traffic.drop(m); for (const m of this.walkers.list) if (Math.hypot(m.px - x, m.pz - z) < 3) this.walkers.drop(m);
-    this.place({ x, z, yaw: Math.atan2(tx, tz) }); if (v) { c.lever = 'D'; c.gear = c.shiftTarget = 1; c.vel.set(tx * v, 0, tz * v); c.prevVel.copy(c.vel); for (const w of c.wheels) w.omega = v / c.spec.wheelRadius; } this.#anew(); return true;
+    this.place({ x, z, yaw: Math.atan2(tx, tz) }); if (v) { c.vel.set(tx * v, 0, tz * v); c.prevVel.copy(c.vel); for (const w of c.wheels) w.omega = v / c.spec.wheelRadius; } this.#anew(); return true;
   }
   // From the station again, with the street as it is.
   again() { const at = this.begin(); for (const m of this.traffic.list) if (Math.hypot(m.px - at.x, m.pz - at.z) < 9) this.traffic.drop(m); this.place(at); this.trip = 0; this.#anew(); }
-  #anew() { this.past.length = 0; this.events.length = 0; this.touched = 0; this.struck = 0; this.coach.reset(); this.gather(); this.keep(); }
+  #anew() { this.dispatch.reset(); this.past.length = 0; this.events.length = 0; this.touched = 0; this.struck = 0; this.coach.reset(); this.gather(); this.keep(); }
 
   // ---- memory ----
   keep() {
-    const c = this.car, D = this.driver, q = c.q; this.past.push({ time: this.time, sub: this.sub, trip: this.trip, car: { x: c.pos.x, y: c.pos.y, z: c.pos.z, q: [q.x, q.y, q.z, q.w], v: [c.vel.x, c.vel.y, c.vel.z], w: [c.angVel.x, c.angVel.y, c.angVel.z], wheels: c.wheels.map((w) => [w.omega, w.angle, w.s]), gear: c.gear, lever: c.lever, rpm: c.engineW }, hand: { wheel: D.wheel, wheelRate: D.wheelRate, steeringActive: D.steeringActive, turned: D.turned, gas: D.gas, foot: D.foot, side: D.side, hazard: D.hazard }, cars: this.traffic.list.map((m) => ({ m, s: { ...m, plan: m.plan.slice(), seen: [], ahead: null } })), folk: this.walkers.list.map((m) => ({ m, s: { ...m } })), uprooted: this.uprooted.length });
+    const c = this.car, D = this.driver, q = c.q; this.past.push({ dispatch: { ...this.dispatch.state }, time: this.time, sub: this.sub, trip: this.trip, car: { x: c.pos.x, y: c.pos.y, z: c.pos.z, q: [q.x, q.y, q.z, q.w], v: [c.vel.x, c.vel.y, c.vel.z], w: [c.angVel.x, c.angVel.y, c.angVel.z], wheels: c.wheels.map((w) => [w.omega, w.angle, w.s]), gear: c.gear, auto: c.auto, rpm: c.engineW }, hand: D.snapshot(), cars: this.traffic.list.map((m) => ({ m, s: { ...m, plan: m.plan.slice(), seen: [], ahead: null } })), folk: this.walkers.list.map((m) => ({ m, s: { ...m } })), uprooted: this.uprooted.length });
     if (this.past.length > KEEP) this.past.shift();
   }
   // Goes back about `sec` seconds. The people are the same, but what they do next is up to them.
   rewind(sec = 10) {
-    const P = this.past; if (!P.length) return 0; const from = this.time; let i = P.length - 1; while (i > 0 && (P[i].time > from - sec || Math.hypot(...P[i].car.v) > 17)) i--; const k = P[i], c = this.car, D = this.driver; P.length = i + 1; this.struck = 0; this.time = k.time; this.sub = k.sub; this.trip = k.trip; this.events.length = 0; this.touched = 0; this.coach.reset();
+    const P = this.past; if (!P.length) return 0; const from = this.time; let i = P.length - 1; while (i > 0 && (P[i].time > from - sec || Math.hypot(...P[i].car.v) > 17)) i--; const k = P[i], c = this.car, D = this.driver; P.length = i + 1; this.struck = 0; this.time = k.time; this.dispatch.state = { ...k.dispatch }; this.dispatch.target = this.dispatch.paths = null; this.sub = k.sub; this.trip = k.trip; this.events.length = 0; this.touched = 0; this.coach.reset();
     while (this.uprooted.length > k.uprooted) { const p = this.uprooted.pop(); p.gone = false; for (const q of p.walls) q.off = false; for (const q of p.posts) q.off = false; }
-    c.reset(new V3(k.car.x, k.car.y, k.car.z), 0, true); c.pos.set(k.car.x, k.car.y, k.car.z); [c.q.x, c.q.y, c.q.z, c.q.w] = k.car.q; c.vel.set(...k.car.v); c.prevVel.copy(c.vel); c.angVel.set(...k.car.w); c._updateBasis(); c.lever = k.car.lever; c.gear = c.shiftTarget = k.car.gear; c.engineW = k.car.rpm; c.wheels.forEach((w, j) => { [w.omega, w.angle, w.s] = k.car.wheels[j]; }); c.hits.length = 0; c.lastWallImpact = 0; Object.assign(D, k.hand); D.held = 0; D.footT = 0;
+    c.reset(new V3(k.car.x, k.car.y, k.car.z), 0, true); c.pos.set(k.car.x, k.car.y, k.car.z); [c.q.x, c.q.y, c.q.z, c.q.w] = k.car.q; c.vel.set(...k.car.v); c.prevVel.copy(c.vel); c.angVel.set(...k.car.w); c._updateBasis(); c.auto = k.car.auto; c.gear = c.shiftTarget = k.car.gear; c.engineW = k.car.rpm; c.wheels.forEach((w, j) => { [w.omega, w.angle, w.s] = k.car.wheels[j]; }); c.scrape = null; c.hits.length = 0; c.lastWallImpact = 0; D.restore(k.hand);
     // Back to where they were, but not sharing the plans that have been kept.
     this.traffic.recall(k.cars.map(({ m, s }) => Object.assign(m, s, { plan: s.plan.slice(), seen: [], dead: false }))); this.walkers.recall(k.folk.map(({ m, s }) => Object.assign(m, s, { dead: false }))); this.look(); this.gather(); return from - this.time;
   }

@@ -48,7 +48,7 @@ function tracks(){
  if(draft.mode==='drive')return panelHead('走る場所を選ぶ','湾岸と街は、それぞれ別のマップです。')+'<div class="l-grid l-places">'+[['wangan',pathPreview(courses.find(c=>c.id==='wangan')),'湾岸ループ','一般車が行き交う4車線の高速道路。昼と夜を選べます。接触判定なし。'],[TOWN.id,townPreview(),TOWN.jp,'国立市の谷保駅前を、実際の地図から再現。信号、踏切、歩行者、自転車。接触判定あり。']].map(([id,map,title,desc])=>button('course:'+id,map+'<b>'+title+'</b><small>'+desc+'</small>','l-card','aria-pressed="'+(draft.course===id)+'"')).join('')+'</div><div class="l-actions">'+button('step:0','戻る','ghost')+'</div>';
  const f=course();return panelHead('コースを選ぶ','軽量な地図で、走るコースを見比べる。')+'<div class="l-tabs" aria-label="コースの種類">'+kinds.map(([id,n])=>button('filter:'+id,n,'','aria-pressed="'+(filter===id)+'"')).join('')+'</div><div class="l-grid l-course-grid">'+getFiltered().map(o=>button('course:'+o.id,pathPreview(o)+'<b>'+html(o.jp||o.name)+'</b><small>'+html(fmtCourse(o))+'</small>','l-card','aria-pressed="'+(o.id===draft.course)+'"')).join('')+'</div>'+(f?'<p class="l-detail">'+html(f.desc||f.tag)+'</p>':'')+'<div class="l-actions">'+button('step:0','戻る','ghost')+'</div>';
 }
-const moods=[['calm','平穏','みんながルールを守り、よく周りを見ています。'],['normal','ふつう','ときどき、よそ見や一時停止の見落としがあります。'],['chaos','カオス','よそ見、車間の詰めすぎ、止まらない車が増えます。']];
+const moods=[['calm','平穏','交通は穏やか。警察の追跡や突発イベントはありません。'],['normal','ふつう','故障車や急ぐ車が出現。危険運転で警察が追跡します。'],['chaos','カオス','突発イベントが増え、速度超過で警察に追われやすくなります。']];
 function townDetails(){
  const now=townMood;
  return '<div class="l-tabs l-mood" aria-label="街の様子"><span>街の様子</span>'+moods.map(([id,label])=>button('mood:'+id,label,'','aria-pressed="'+(now===id)+'"')).join('')+'</div><p class="l-detail">'+moods.find(m=>m[0]===now)[2]+'</p>';
@@ -60,7 +60,7 @@ function raceDetails(){
  return '<details id="l-race" class="l-advanced" '+(detailsOpen?'open':'')+'><summary>レースの詳細設定</summary><div class="opts">'+opts.map(([k,n,ls])=>k==='rLaps'&&course()?.sprint?'<label>走行区間<select disabled><option>片道1本</option></select></label>':'<label>'+n+'<select data-option="'+k+'">'+ls.map(([id,title])=>'<option value="'+id+'" '+(String(draft[k])===String(id)?'selected':'')+'>'+title+'</option>').join('')+'</select></label>').join('')+'</div></details>';
 }
 function cars(){
- if(inTown())return panelHead('86 GTで走る','トヨタ 86 GT　2.0L 水平対向4気筒・FR・6速オートシフト')+townDetails()+'<div class="l-actions">'+button('step:1','戻る','ghost')+'</div>';
+ if(inTown())return panelHead('86 GTで走る','トヨタ 86 GT　2.0L 水平対向4気筒・FR・6速（AT／MT切り替え可）')+townDetails()+'<div class="l-actions">'+button('step:1','戻る','ghost')+'</div>';
  const x=car();return panelHead('車両を選ぶ','マシンの特徴を見比べて、出走条件を決める。')+'<div class="l-grid">'+vehicles.map(o=>button('car:'+o.id,'<b>'+html(o.name)+'</b><small>'+html(o.desc)+'</small>','l-card','aria-pressed="'+(o.id===draft.car)+'"')).join('')+'</div>'+(x?'<p class="l-detail">'+html(x.name)+' ／ '+html(x.drive==='RWD'?'後輪駆動':x.drive==='AWD'?'4WD':x.drive==='FWD'?'前輪駆動':x.custom?'エンジンと駆動方式を変更可':'')+'<br>セッティングは出走後、ポーズの「ガレージ」から変更できます。</p>':'')+raceDetails()+'<div class="l-actions">'+button('step:1','戻る','ghost')+'</div>';
 }
 function settings(){

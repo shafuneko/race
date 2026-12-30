@@ -57,18 +57,19 @@ export class Story {
   // ---- what to say ----
   #once(key, sec) { const t = performance.now() / 1000; if (t < (this.dull[key] || 0)) return false; this.dull[key] = t + sec; return true; }
   #tell(e) {
+    if (e.type === 'dispatch') { this.ui.toast('info', e.title, e.detail, 'dispatch'); return; }
     const W = this.w, U = this.ui, car = W.car; if (e.type === 'rule') { if (this.coach && RULES[e.key]) { const [a, b] = RULES[e.key](e); U.toast('rule', a, b, e.key); } return; }
     if (e.type === 'person' || e.type === 'train') {
       this.mine = e.t;
       const title = e.type === 'train' ? '踏切で列車と衝突' : (PEOPLE[e.kind] || '歩行者') + 'と接触';
-      this.#bump(e.v, title, '衝突速度 ' + kmh(e.v) + 'km/h', true);
+      this.#bump(e, title, '衝突速度 ' + kmh(e.v) + 'km/h', true);
       return;
     }
-    if (e.type === 'hit') { this.mine = e.t; const [a, b] = this.#knock(e); this.#bump(e.v, a, b, e.kind === 'cycle' || e.kind === 'scooter' || e.kind === 'moto'); return; }
-    if (e.type === 'post' || e.type === 'wall' && e.by === car) { const what = THINGS[e.tag] || '壁'; this.#bump(e.v, `${what}に${e.v > 3 ? '衝突' : '接触'}`, `時速${kmh(e.v)}km`); return; }
+    if (e.type === 'hit') { this.mine = e.t; const [a, b] = this.#knock(e); this.#bump(e, a, b, e.kind === 'cycle' || e.kind === 'scooter' || e.kind === 'moto'); return; }
+    if (e.type === 'post' || e.type === 'wall' && e.by === car) { const what = THINGS[e.tag] || '壁'; this.#bump(e, `${what}に${e.v > 3 ? '衝突' : '接触'}`, `時速${kmh(e.v)}km`); return; }
     this.#news(e);
   }
-  #bump(v, title, sub, other) { this.ui.hurt(v); if (v > 2.4 || other) { if (this.#once('offer', 1.2)) this.ui.offer(title, sub); } else if (v > .8 && this.#once('touch', 2.5)) this.ui.toast('bad', title, sub); }
+  #bump(e, title, sub, other) { const v = e.v; this.ui.hurt(v, e); if (v > 2.4 || other) { if (this.#once('offer', 1.2)) this.ui.offer(title, sub); } else if (v > .8 && this.#once('touch', 2.5)) this.ui.toast('bad', title, sub); }
   #knock(e) {
     const q = e.who, b = this.w.car.box({}), dx = q.px - b.x, dz = q.pz - b.z, u = dx * b.fx + dz * b.fz, same = q.fx * b.fx + q.fz * b.fz, n = name(q), v = `時速${kmh(e.v)}km`; if (e.kind === 'parked' || q.stray) return ['駐車中の車に' + (e.v > 3 ? '衝突' : '接触'), v]; if (e.own < .5 && e.v > .5) return [u < 0 ? `後ろから${n}に追突されました` : `${n}がぶつかってきました`, v];
     return [same > .7 && u > 0 ? `前の${n}に追突` : same < -.7 ? `対向の${n}と衝突` : Math.abs(same) < .7 ? `${n}と出会い頭に衝突` : `${n}と接触`, v];

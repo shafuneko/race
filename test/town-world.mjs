@@ -7,20 +7,20 @@ import { KIND } from '../src/sim/town/surface.js';
 
 const raw = JSON.parse(readFileSync(new URL('../assets/town/yaho.json', import.meta.url), 'utf8')), T = readTown(raw);
 const make = (o = {}) => new TownWorld(T, { seed: 5, mood: 'calm', counts: { cars: 0, cycles: 0, bikes: 0, stopped: 0 }, walkers: 0, ...o });
-const pad = { device: 'gamepad', easy: true }, raws = (throttle, brake, steer = 0) => ({ steer, throttle, brake, handbrake: 0, clutch: 0 });
-const roll = (W, v) => { const c = W.car; c.lever = 'D'; c.gear = c.shiftTarget = 1; c.vel.set(c.fwd.x * v, 0, c.fwd.z * v); c.prevVel.copy(c.vel); for (const w of c.wheels) w.omega = v / c.spec.wheelRadius; };
+const pad = { device: 'gamepad' }, raws = (throttle, brake, steer = 0) => ({ steer, throttle, brake, handbrake: 0, clutch: 0 });
+const roll = (W, v) => { const c = W.car; c.gear = c.shiftTarget = 1; c.vel.set(c.fwd.x * v, 0, c.fwd.z * v); c.prevVel.copy(c.vel); for (const w of c.wheels) w.omega = v / c.spec.wheelRadius; };
 const Q = {};
 
-// ---- starts at the station, in P, off the kerb ----
+// ---- starts at the station, in D, off the kerb ----
 {
   const W = make(), { x, z } = W.car.pos, [sx, sz] = T.station.passage;
-  assert.equal(W.car.lever, 'P');
+  assert.equal(W.car.lever, 'D');
   assert.ok(Math.hypot(x - sx, z - sz) < 20, 'near the station entrance');
   assert.equal(W.S.at(x, z), KIND.road);
   assert.equal(W.outside, false);
   assert.ok(W.past.length >= 1);
   W.run(1500, raws(0, .3), pad);
-  assert.ok(Math.abs(W.car.vLocal.z) < .05, 'stands still in P');
+  assert.ok(Math.abs(W.car.vLocal.z) < .05, 'stands still in D');
   assert.equal(W.events.length, 0);
 }
 

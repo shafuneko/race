@@ -1,5 +1,5 @@
 import { COURSES, VEHICLES } from './launch-catalog.generated.js';
-import { TOWN, modelFor, isR5LaunchContext, isR5TestLaunchContext, validateLaunchContext, stageR5LaunchStorage, launchPreferences } from './launch-data.js';
+import { TOWN, modelFor, r5RackMode, isR5LaunchContext, isR5TestLaunchContext, validateLaunchContext, stageR5LaunchStorage, launchPreferences } from './launch-data.js';
 
 let live = null;
 let pending = false;
@@ -24,7 +24,7 @@ async function enterTown({ draft, scope: { signal }, onStage, end, cleanup, audi
   try { saved = JSON.parse((tx?.storage ?? localStorage).getItem(launchContext?.store) || '{}') || {}; } catch { /* play with the defaults */ }
   const settings = { ...saved.settings, ...changed };
   live = end;
-  await mountTown({ draft, raw, signal, tireMode: isR5LaunchContext(launchContext) ? 'r5' : 'mf', onExit: end, onProgress: (k) => onStage('initialize', k), registerCleanup: (dispose) => cleanup.push(dispose), audioContext, settings, changed });
+  await mountTown({ draft, raw, signal, tireMode: isR5LaunchContext(launchContext) ? 'r5' : 'mf', onExit: end, onProgress: (k) => onStage('initialize', k), registerCleanup: (dispose) => cleanup.push(dispose), audioContext, settings: { ...settings, driftRack: r5RackMode(launchContext) }, changed });
   signal.throwIfAborted();
   if (tx) {
     if (Object.keys(changed).length) tx.storage.setItem(launchContext.store, JSON.stringify({ ...saved, settings }));

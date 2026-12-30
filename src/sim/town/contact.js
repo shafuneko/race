@@ -8,6 +8,17 @@ const GRIP = 6.4, NEAR = [], A = {}, B = {}, clamp = (v, a, b) => Math.max(a, Ma
 // Yaw inertia of a body L long and W wide.
 const inertia = (c) => c.m * (c.L * c.L + c.W * c.W) / 12 * (c.two ? 1 : 1.15);
 
+// Solve the normal impulse first, then friction at the contact point.
+// The tangential lever arm generally differs from the normal one.
+export function contactImpulse(vn, vt, invMass, an, at, ai, bn, bt, bi) {
+  const rebound = .04 + .19 * Math.exp(-Math.abs(vn) / 5);
+  const normal = Math.max(0, -vn * (1 + rebound)) / (invMass + an*an*ai + bn*bn*bi);
+  const slip = vt + normal * (an*at*ai + bn*bt*bi);
+  const friction = .36 * normal;
+  const tangent = clamp(-slip / (invMass + at*at*ai + bt*bt*bi), -friction, friction);
+  return { normal, tangent };
+}
+
 export class Contact {
   constructor(world) { this.w = world; this.pairs = new Map(); this.beat = 0; }
 
@@ -33,8 +44,15 @@ export class Contact {
     // A brush at walking pace bends nothing: the one that ran up stops.
     if (vn > -1.3 && p.state === 'drive' && q.state !== 'loose') { if (vn < 0 || pen > .03) { const front = (x - p.px) * p.fx + (z - p.pz) * p.fz > 0; if (front || q.state !== 'drive') this.#part(p, nx, nz, pen); else this.#part(q, -nx, -nz, pen); } return; }
     if (vn >= 0 && pen < .02) return; const hard = -vn; this.loosen(p); this.loosen(q);
-    const crA = raz * nx - rax * nz, crB = rbz * nx - rbx * nz, k = 1 / p.m + 1 / q.m + crA * crA / inertia(p) + crB * crB / inertia(q); let j = vn < 0 ? -1.12 * vn / k : 0; j += Math.min(pen, .12) * 3.2 / k;
-    const tx = rvx - nx * vn, tz = rvz - nz * vn, tl = Math.hypot(tx, tz), f = tl > .01 ? Math.min(.38 * j, tl / k) / tl : 0, ix = nx * j - tx * f, iz = nz * j - tz * f; this.push(p, -ix, -iz, rax, raz); this.push(q, ix, iz, rbx, rbz); if (hard > .8) this.#crash(p, q, hard, x, z);
+    const { normal, tangent } = contactImpulse(vn, rvx*nz - rvz*nx, 1/p.m + 1/q.m,
+      raz*nx - rax*nz, raz*nz + rax*nx, 1/inertia(p),
+      rbz*nx - rbx*nz, rbz*nz + rbx*nx, 1/inertia(q));
+    const ix = nx*normal + nz*tangent, iz = nz*normal - nx*tangent;
+    // Correct overlap separately so a deep contact cannot add kinetic energy.
+    const gap = Math.min(.18, Math.max(0, pen-.003)) * .72 / (p.m + q.m);
+    p.px -= nx * gap * q.m; p.pz -= nz * gap * q.m;
+    q.px += nx * gap * p.m; q.pz += nz * gap * p.m;
+    this.push(p, -ix, -iz, rax, raz); this.push(q, ix, iz, rbx, rbz); if (hard > .8) this.#crash(p, q, hard, x, z);
   }
   // Ease one car off the other along its route: n points from it towards what it touches.
   #part(c, nx, nz, pen) { const along = nx * c.fx + nz * c.fz, side = nx * c.fz - nz * c.fx, m = Math.min(pen, .08); c.x -= along * m; c.off -= side * m; if (along > .4) { c.v = Math.min(c.v, 0); c.a = 0; } else if (along > -.4) c.v = Math.min(c.v, 1.2); }
@@ -43,7 +61,13 @@ export class Contact {
   #crash(p, q, v, x, z) { for (const c of [p, q]) { if (c.two && !c.fallen && v > (c.cycle ? 1.3 : 2)) { c.fallen = (c.fz * (x - c.px) - c.fx * (z - c.pz)) > 0 ? -1 : 1; } c.hurt = Math.max(c.hurt || 0, v); } this.w.note({ type: 'crash', x, z, v, by: p, who: q }); }
 
   #slide(c, dt) {
-    const S = this.w.S, a = (c.fallen ? 5 : GRIP) * dt, v = Math.hypot(c.vx, c.vz); if (v > a) { c.vx -= c.vx / v * a; c.vz -= c.vz / v * a; } else c.vx = c.vz = 0; const s = 7.5 * dt; c.spin = Math.abs(c.spin) > s ? c.spin - Math.sign(c.spin) * s : 0;
+    const S = this.w.S, a = (c.fallen ? 5 : GRIP) * dt, v0 = Math.hypot(c.vx, c.vz); if (v0 > a && !c.fallen && !c.two) {
+      // Sliding tyres resist sideways motion more than rolling forwards.
+      const lateral = c.vx * c.fz - c.vz * c.fx, drag = clamp(lateral, -dt * 3.8, dt * 3.8);
+      c.vx -= drag * c.fz; c.vz += drag * c.fx;
+    }
+    const v = Math.hypot(c.vx,c.vz);
+    if (v > a) { c.vx -= c.vx / v * a; c.vz -= c.vz / v * a; } else c.vx = c.vz = 0; const s = 7.5 * dt; c.spin = Math.abs(c.spin) > s ? c.spin - Math.sign(c.spin) * s : 0;
     c.ox = c.px; c.oz = c.pz; c.ofx = c.fx; c.ofz = c.fz; c.px += c.vx * dt; c.pz += c.vz * dt; const da = c.spin * dt, cs = Math.cos(da), sn = Math.sin(da), fx = c.fx * cs + c.fz * sn, fz = c.fz * cs - c.fx * sn; c.fx = fx; c.fz = fz; if (c.fallen) c.tip = clamp((c.tip || 0) + c.fallen * 4.2 * dt, -1.42, 1.42);
     // Corners against walls.
     for (const g of [1, -1]) for (const l of [1, -1]) { const rx = fx * c.L / 2 * g + fz * c.W / 2 * l, rz = fz * c.L / 2 * g - fx * c.W / 2 * l, h = S.wallAt(c.px + rx, c.pz + rz); if (!h) continue; const vx = c.vx + c.spin * rz, vz = c.vz - c.spin * rx, vn = vx * h.nx + vz * h.nz; c.px += h.nx * Math.min(h.pen, .2); c.pz += h.nz * Math.min(h.pen, .2); if (vn < 0) { const cr = rz * h.nx - rx * h.nz, j = -1.2 * vn / (1 / c.m + cr * cr / inertia(c)); this.push(c, h.nx * j, h.nz * j, rx, rz); if (vn < -1.5) this.w.note({ type: 'wall', x: c.px + rx, z: c.pz + rz, v: -vn, by: c }); } }
@@ -64,9 +88,23 @@ export class Contact {
         // The impact transfers momentum while the player stays in control.
         w.note({ type: 'person', x, z, v, own: mine, who: q, kind: o.kind }); if (walker) w.walkers.fall(q, nx * v, nz * v); else { this.loosen(q); q.fallen = (q.fz * (x - q.px) - q.fx * (z - q.pz)) > 0 ? -1 : 1; q.vx += nx * v * .8; q.vz += nz * v * .8; } applyImpulse(car, -nx * v * 60, -nz * v * 60, rax, raz); worst = Math.max(worst, v); continue;
       }
-      if (vn >= 0 && pen < .01) continue; if (!loose && (vn < -.35 || pen > .06)) this.loosen(q); const free = q.state === 'loose', crA = raz * nx - rax * nz, crB = rbz * nx - rbx * nz, k = 1 / car.mTot + crA * crA / car.I.y + (free ? 1 / q.m + crB * crB / inertia(q) : 0);
-      let j = vn < 0 ? -1.12 * vn / k : 0; j += Math.min(pen, .1) * 1.6 / k; const tx = rvx - nx * vn, tz = rvz - nz * vn, tl = Math.hypot(tx, tz), f = tl > .01 ? Math.min(.35 * j, tl / k) / tl : 0, ix = nx * j - tx * f, iz = nz * j - tz * f; applyImpulse(car, -ix, -iz, rax, raz); if (free) { this.push(q, ix, iz, rbx, rbz); if (vn < -.25) q.rest = 0; }
-      if (pen > .004) { const m = Math.min(pen, .2) * .35; car.pos.x -= nx * m; car.pos.z -= nz * m; } const v = -vn; if (v > .45) { if (q.two && v > 1.5 && !q.fallen) q.fallen = 1; q.hurt = Math.max(q.hurt || 0, v); w.note({ type: 'hit', x, z, v, own: mine, who: q, kind: o.kind }); worst = Math.max(worst, v); }
+      const vt = rvx*nz - rvz*nx;
+      if (Math.abs(vt) > .5) car.scrape = { x, z, vt: Math.abs(vt), t: .08, tag: 'panel' };
+      if (vn >= 0 && pen < .01) continue;
+      if (!loose && (vn < -.35 || pen > .06)) this.loosen(q);
+      const free = q.state === 'loose';
+      const { normal, tangent } = contactImpulse(vn, vt, 1/car.mTot + (free ? 1/q.m : 0),
+        raz*nx - rax*nz, raz*nz + rax*nx, 1/car.I.y,
+        rbz*nx - rbx*nz, rbz*nz + rbx*nx, free ? 1/inertia(q) : 0);
+      const ix = nx*normal + nz*tangent, iz = nz*normal - nx*tangent;
+      applyImpulse(car, -ix, -iz, rax, raz);
+      if (free) { this.push(q, ix, iz, rbx, rbz); if (vn < -.25) q.rest = 0; }
+      if (pen > .004) {
+        const m = Math.min(pen - .004, .2) * .68, share = free ? q.m / (q.m + car.mTot) : 1;
+        car.pos.x -= nx * m * share; car.pos.z -= nz * m * share;
+        if (free) { q.px += nx * m * (1-share); q.pz += nz * m * (1-share); }
+      }
+      const v = -vn; if (v > .45) { if (q.two && v > 1.5 && !q.fallen) q.fallen = 1; q.hurt = Math.max(q.hurt || 0, v); w.note({ type: 'hit', x, z, v, own: mine, who: q, kind: o.kind }); worst = Math.max(worst, v); }
     }
     return worst;
   }

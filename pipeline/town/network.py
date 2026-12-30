@@ -142,6 +142,18 @@ class Network:
             for s in S:
                 p, t = e.raw.smooth(s, 3); got.append(self.cross(p, left(t)))
             full = sorted(sum(g) for g in got if g and sum(g) < 24); e.width = full[len(full) // 2] if full else 4.
+            # Keep surveyed overrides. On newly covered streets, take speed
+            # and lane count from OSM; the PLATEAU polygon includes sidewalks.
+            if not e.spec and not e.square:
+                limit = e.tags.get('maxspeed', '')
+                if limit.isdigit() and 20 <= int(limit) <= 60:
+                    e.spec['limit'] = int(limit)
+                if not e.oneway and e.rank >= 3 and e.width >= 6:
+                    wide = e.tags.get('lanes') == '4' and e.width >= 11
+                    half = min(5.75 if wide else 3.35, e.width / 2 - .25)
+                    e.spec.update(left=half, right=half, lanes=4 if wide else 2,
+                                  centre='solid' if wide or e.rank >= 4 else 'dash', edge='both')
+                    if e.width > 2 * half + 2.4: e.spec['kerb'] = 'both'
             ok = [g is not None and abs(sum(g) - e.width) < max(.9, e.width * .16) for g in got]
             shift = np.array([(g[0] - g[1]) / 2 if o else 0. for g, o in zip(got, ok)]); w = np.array(ok, float)
             e.half = max(1.2, e.width / 2 - (.5 if e.width >= 5.3 else 0.)); osm = e.spec.get('axis') == 'osm' or e.square

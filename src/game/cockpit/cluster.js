@@ -147,7 +147,7 @@ export class Cluster {
     const k = 1 - Math.exp(-dt * 14), kmh = Math.abs(car.vLocal.z) * 3.6; this.v += (kmh - this.v) * k; this.r += ((car.engineW * 9.5493) / 1000 - this.r) * k; this.needles[0].rotation.z = -angle(this.r, 9); this.needles[1].rotation.z = -angle(this.v, 180); const set = (m, on) => m.material.color.copy(on ? m.userData.on : this.dark); set(this.left, driver?.left); set(this.right, driver?.right); const held = car.lever === 'P' || car.input.handbrake > 0; set(this.park, held); set(this.park2, held);
     if ((this.wait -= dt) > 0) return;
     this.wait = .05;
-    const gear = car.lever === 'D' ? 'D' + Math.max(1, car.gear) : car.lever || (car.gear < 0 ? 'R' : car.gear || 'N');
+    const gear = car.lever === 'D' ? (car.auto ? 'D' : 'M') + Math.max(1, car.gear) : car.lever || (car.gear < 0 ? 'R' : car.gear || 'N');
     const speed = Math.round(kmh), distance = (trip / 1000).toFixed(1);
     const shift = car.rpm > car.spec.redline - 550;
     const text = [speed, gear, distance, shift].join();

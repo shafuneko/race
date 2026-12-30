@@ -6,7 +6,7 @@ import { World, DT } from '../sim/world.js';
 import { sprintReturnDue } from './sprint-return.js';
 import { Controls } from './input.js';
 import { playRumble, rumbleEffect, rumbleLevel } from '../input/rumble.js';
-import { setTractionMode } from '../sim/control/traction-mode.js';
+import { DRIVING_DEFAULTS, applyDrivingStyle, configureDriving } from '../sim/control/driving-style.js';
 import { CarAudio } from './audio.js';
 import { resolveEngineAudioMode } from './enginesound/rate.js';
 import { barrierCameraPan } from './enginesound/barrier-camera.js';
@@ -124,7 +124,7 @@ function saveStore(o, optionalBoostRecord, changedSettings = [], removedBestKey 
   }
 }
 const store = loadStore();
-const settings = Object.assign({ driftAssist: true, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', assistLevel: 'std', engine: 'F', drive: 'RWD', warmers: true, post: true, auto: true, abs: true, tc: true, steerAssist: true, tilt: false, camera: 0, volume: 0.8, ghost: true, engineSynth: 'auto', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, preRace, draft.race, { course: draft.course, car: draft.car, quality: preferredQuality ?? '' });
+const settings = Object.assign({ ...DRIVING_DEFAULTS, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', engine: 'F', drive: 'RWD', warmers: true, post: true, camera: 0, volume: 0.8, ghost: true, engineSynth: 'auto', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, preRace, draft.race, { course: draft.course, car: draft.car, quality: preferredQuality ?? '' });
 const rackMode = r5RackMode(launchContext);
 if (rackMode) settings.driftRack = rackMode;
 else delete settings.driftRack;
@@ -425,16 +425,8 @@ const hud = new HUD(track, signal);
 persistence?.onVolatile(() => hud.message('記録を保存できません', 'bad', 3));
 hud.resetSectors();
 
-// driving styles: one choice instead of four aid switches ('custom' keeps the individual switches)
-const STYLES = {
-  grip: { abs: true, tc: true, driftAssist: false, assistLevel: 'std' },
-  drift: { abs: true, tc: 'drift', driftAssist: true, assistLevel: 'std' },
-  sim: { abs: true, tc: 'sport', driftAssist: false, assistLevel: 'light' },
-};
-if (!settings.style) settings.style = Object.keys(STYLES).find((k) => Object.entries(STYLES[k]).every(([a, v]) => settings[a] === v)) || (settings.driftAssist || settings.tc === 'sport' || settings.tc === 'drift' ? 'drift' : 'grip');
 // R2: real off-track physics on every course; timing strictness remains course-specific.
 const strictTiming = () => LAY.theme !== 'highway' && LAY.theme !== 'touge';
-const tyreStart = () => (car.spec && car.spec.slick ? 85 : 45);
 let engineAudioChoice;
 const requestedEngineAudio = () => resolveEngineAudioMode(settings.engineSynth);
 function prepareEngineAudio() {
@@ -442,11 +434,10 @@ function prepareEngineAudio() {
   audio.setSynth(requestedEngineAudio());
 }
 function applySettings(changedSettings = []) {
-  if (STYLES[settings.style]) Object.assign(settings, STYLES[settings.style]);
-  settings.steerAssist = settings.assistLevel !== 'off';
+  applyDrivingStyle(settings);
   document.body.classList.toggle('at', !!settings.auto);
   for (const id of ['tele', 'scrimBl']) { const el = document.getElementById(id); if (el) el.style.display = settings.tele === false ? 'none' : ''; }
-  car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
+  configureDriving(car, settings);
   setOffTrack('real'); world.timing.strict = strictTiming();
   audio.setVolume(settings.volume); audio.setIR('D');
   // Automatic mode is latched while driving. Only an explicit menu choice
@@ -541,7 +532,7 @@ function applyLayout() {
   car.setSpec(buildSpec(settings.engine, settings.drive, store.setups[setupCode()] || null, settings.motor, settings.car));
   // Garage can change the engine while paused; resolve before resuming.
   if (car.spec?.sound !== previousSound) prepareEngineAudio();
-  car.auto = settings.auto; car.abs = settings.abs; setTractionMode(car, settings.tc); car.tireStartT = tyreStart();
+  configureDriving(car, settings);
   buildViews();
   loadBest();
   medalSet = CITY || traffic ? [] : medals(idealLap(track, car.spec).time);
