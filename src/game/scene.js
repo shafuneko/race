@@ -5,6 +5,8 @@ import { highwayFinishes, highwayHardware, highwayLamp, lampCoverage, lampHalos,
 import { detailPools } from './detail-pools.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { cullStaticBands } from './ribbon-culling.js';
+import { bands, plant, stitch, thin, tiles } from './stitch.js';
+import { Quilt, sewn } from './town/quilt.js';
 import { mirrorPanelsInPlace, paintPrintedPanels } from './barrier-signs.js';
 import { paintWoodlandAtlas, woodlandCover, woodlandProbability, woodlandSpecies } from './sugo-woodland.js';
 import { suzukaWoodland, suzukaRidge, suzukaRidgeFacet } from './suzuka-woodland.js';
@@ -111,6 +113,7 @@ function photoConcrete(hex) {
         normal = normalize(getTangentFrame(-vViewPosition,normal,cementUV)*cementN);`);
   };
   m.customProgramCacheKey = () => 'photo-concrete';
+  m.userData.dye = true;
   return m;
 }
 const steelMat = new THREE.MeshStandardMaterial({ color: 0x9aa0a4, roughness: 0.45, metalness: 0.8 });
@@ -237,8 +240,9 @@ function photoSteelMaterial(hex, { galvanised = false, rail = false } = {}) {
   const mat = new THREE.MeshStandardMaterial({ color: hex, roughness: galvanised ? 0.34 : 0.39, metalness: galvanised ? 0.78 : rail ? 0.36 : 0.04 });
   mat.onBeforeCompile = (sh) => {
     withWorldPos(sh);
-    // rail: uv.y runs 0..1 up the W-beam profile; posts: height from the instance base
-    sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying float vProf;\nvoid main() {\n vProf = ' + (rail ? 'uv.y' : 'position.y') + ';');
+    // rail: uv.y runs 0..1 up the W-beam profile; posts: height from the instance base, carried along once they are sewn together
+    sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying float vProf;\n#ifdef RISE\nattribute float rise;\n#define PROFILE rise\n#else\n#define PROFILE '
+      + (rail ? 'uv.y' : 'position.y') + '\n#endif\nvoid main() {\n vProf = PROFILE;');
     sh.fragmentShader = 'varying float vProf;\n' + sh.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
       float steelDirt, steelGrain;
       {
@@ -262,7 +266,8 @@ function photoSteelMaterial(hex, { galvanised = false, rail = false } = {}) {
         .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
           metalnessFactor *= 1. - .89*steelDirt;`);
   };
-  if (rail) mat.userData.courseFinish = 'rail';
+  if (rail) mat.userData.courseFinish = 'rail'; else mat.userData.rise = true;
+  if (galvanised) mat.userData.dye = true; // no rust, so nothing is mixed into the colour
   mat.customProgramCacheKey = () => galvanised ? 'photo-galv' : rail ? 'photo-rail' : 'photo-steel';
   return mat;
 }
@@ -620,6 +625,12 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
     g.computeVertexNormals();
     return g;
   }
+  // Ribbons of one material as a single mesh that draws only the lengths in view. See stitch.js.
+  const shade = sewn(new THREE.MeshDepthMaterial());
+  const lay = (ribbons, material, { cast = false, ...how } = {}) => {
+    const { geometry, lists } = bands(ribbons), patches = lists.flat();
+    if (patches.length) scene.add(new Quilt(geometry, patches, sewn(material), { depth: cast ? shade : null, ...how }));
+  };
   // drawn ranges: the whole loop, or for a pass everything except the hidden connector
   const full = [];
   { let a = -1; for (let i = 0; i <= N; i++) { const on = i < N && !hid[i]; if (on && a < 0) a = i; if (!on && a >= 0) { full.push([a, i === N && !track.sprint ? N : i - 1]); a = -1; } } }
@@ -815,7 +826,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
   };
   roadMat.customProgramCacheKey = () => (PA ? 'asphalt-photo' + (roadLike ? '' : '-track') : 'asphalt-dry-grazing')
     + (hwy ? '-lanes-'+lanePitch+'-'+track.hw[0] : '') + (litRoad?'-lit':'');
-  const road = new THREE.Mesh(ribbon(full, hwy ? 16 : 26, (i, f) => -track.hw[i] + 2 * track.hw[i] * f, {
+  const road = ribbon(full, hwy ? 16 : 26, (i, f) => -track.hw[i] + 2 * track.hw[i] * f, {
     u: (i, d) => d / 4, v: (i, v) => v / 4,
     color: (i, d) => {
       // rubbered racing line: darker & smoother where cars run; extra deposit in braking zones
@@ -830,16 +841,12 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
       const c = 1 - r * (hwy ? .12 : .55) + edge;
       return [c, c, c * 1.01];
     },
-  }), roadMat);
-  if(litRoad) road.geometry.setAttribute('lampFill',lampCoverage(track,16));
-  road.receiveShadow = true;
-  scene.add(cullStaticBands(road, (hwy ? 16 : 26) * 64));
+  });
+  if(litRoad) road.setAttribute('lampFill',lampCoverage(track,16));
+  lay([{ geometry: road, cols: hwy ? 16 : 26, steps: [[2, 1, .5], [2, 4, 1]] }], roadMat, { order: 4 });
   // rubbered racing groove (subtle darker band), edge lines
   const lineMat = photoTex.ready ? (hwy ? highwayPaint() : roadLike ? photoPaintMaterial(0xd8d8d0) : photoPaintMaterial(0xe2e2dc, photoTex.track, photoTex.trackMeanR, photoTex.trackGain, 2.1)) : new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-  for (const side of [1, -1]) {
-    const m = new THREE.Mesh(ribbon(full, 1, (i, f) => side * (track.hw[i] - 0.17 + 0.15 * f), { lift: 0.003, flip: side < 0 }), lineMat);
-    m.receiveShadow = true; scene.add(hwy ? cullStaticBands(m, 128) : m);
-  }
+  lay([1, -1].map((side) => ({ geometry: ribbon(full, 1, (i, f) => side * (track.hw[i] - 0.17 + 0.15 * f), { lift: 0.003, flip: side < 0 }), cols: 1, steps: [[1, 4, .5]] })), lineMat);
   // start line (checker) & sector stripes
   if (!freeDrive) {
     const si = Math.round(track.layout.startS / ds);
@@ -880,12 +887,11 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
     }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('alpha', new THREE.Float32BufferAttribute(A, 1)); g.setIndex(I);
-    const m = new THREE.Mesh(g, new THREE.ShaderMaterial({
+    lay([{ geometry: g, cols: 1 }], new THREE.ShaderMaterial({
       transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3,
       vertexShader: 'attribute float alpha; varying float va; void main(){ va = alpha; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
       fragmentShader: 'varying float va; void main(){ gl_FragColor = vec4(0.035,0.035,0.04, va); }',
-    }));
-    scene.add(m);
+    }), { receive: false, sort: false });
   }
 
   // ---------- curbs ----------
@@ -907,7 +913,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
     };
     curbMat.customProgramCacheKey = () => 'photo-curb';
   }
-  for (const [arr, side] of [[track.curbL, 1], [track.curbR, -1]]) {
+  lay([[track.curbL, 1], [track.curbR, -1]].map(([arr, side]) => {
     const ranges = [];
     let st = -1;
     for (let i = 0; i <= N; i++) {
@@ -918,8 +924,8 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
     const g = ribbon(ranges, 6, (i, f) => side * (track.hw[i] + (arr[i] > 0.05 ? arr[i] : 0.0) * f), {
       u: (i, d, f) => f, v: (i, v) => v / 3, lift: 0.002, flip: side < 0,
     });
-    const m = new THREE.Mesh(g, curbMat); m.receiveShadow = true; scene.add(m);
-  }
+    return { geometry: g, cols: 6 };
+  }), curbMat);
 
   // ---------- runoff (grass / gravel / paved) ----------
   const runColor = (t) => t === SURF.GRAVEL ? [0.74, 0.67, 0.53] : t === SURF.PAVED ? [0.33, 0.34, 0.36] : [0.29, 0.44, 0.17];
@@ -997,7 +1003,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
     };
     runMat.customProgramCacheKey = () => 'photo-runoff';
   } else runMat = groundMaterial(tex.grassDet, true, sugoGround);
-  for (const side of [1, -1]) {
+  lay([1, -1].map((side) => {
     const curb = side > 0 ? track.curbL : track.curbR, wall = side > 0 ? track.wallL : track.wallR, run = side > 0 ? track.runL : track.runR;
     const g = ribbon(full, 8, (i, f) => side * (track.hw[i] + curb[i] + (wall[i] + 1.5 - track.hw[i] - curb[i]) * f), {
       u: (i, d) => (sugoGround ? Math.max(0, Math.abs(d) - track.hw[i] - curb[i]) : d) / 4, v: (i, v) => v / 4, flip: side < 0,
@@ -1009,8 +1015,8 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
         return [c[0] * k, c[1] * k, c[2] * k];
       },
     });
-    const m = new THREE.Mesh(g, runMat); m.receiveShadow = true; scene.add(cullStaticBands(m, 8 * 64));
-  }
+    return { geometry: g, cols: 8 };
+  }), runMat, { order: 5 });
 
   // photo look: stacks of five used car tyres (two rows) bolted behind a conveyor belt, red and white belt panels
   function buildTyreWalls() {
@@ -1024,7 +1030,9 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
     }
     const top = Y0 + NT * TH;
     pts.push(new THREE.Vector2(0.272, top - 0.004), new THREE.Vector2(0.24, top), new THREE.Vector2(0.19, top - 0.012), new THREE.Vector2(0.168, top - 0.05), new THREE.Vector2(0.162, top - 0.22));
-    const geo = new THREE.LatheGeometry(pts, seg);
+    // From afar the joints between the tyres are the shader's alone.
+    const plain = [[0.307, Y0], [0.307, top - 0.06], [0.3, top - 0.01], [0.24, top], [0.168, top - 0.04], [0.162, top - 0.22]].map(([r, y]) => new THREE.Vector2(r, y));
+    const slim = thin(new THREE.LatheGeometry(pts, seg), [{ geometry: new THREE.LatheGeometry(plain, seg), err: .04 }]);
     const stackMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.93, metalness: 0 });
     stackMat.onBeforeCompile = (sh) => {
       sh.vertexShader = sh.vertexShader.replace('void main() {', 'varying vec3 vLoc; varying vec3 vTW; varying vec2 vTU;\nvoid main() {\n vLoc = position; vTU = uv;')
@@ -1118,17 +1126,17 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
             if (o[i] < 0.04 + ROW * (row + 1)) continue;
             if (row === 1 && quality.level === 'low') continue;
             const d = side * (wall[i] + 0.04 + TR + row * ROW);
-            pos.push([track.x[i] + track.lx[i] * d, H(i, side * wall[i]), track.z[i] + track.lz[i] * d, Math.floor(i / 120) * 2 + (side > 0 ? 0 : 1)]);
+            pos.push([track.x[i] + track.lx[i] * d, H(i, side * wall[i]), track.z[i] + track.lz[i] * d, Math.floor(i * ds / 50) * 2 + (side > 0 ? 0 : 1)]);
           }
         }
       }
     }
-    // chunked along the track (120 samples a side) so the frustum culls the stacks out of view
+    // chunked along the track (50 m a side) so the frustum culls the stacks out of view
     const chunks = new Map();
     for (const p of pos) { if (!chunks.has(p[3])) chunks.set(p[3], []); chunks.get(p[3]).push(p); }
     const m4 = new THREE.Matrix4(), col = new THREE.Color(), RR = rand(4417);
     for (const list of chunks.values()) {
-      const im = new THREE.InstancedMesh(geo, stackMat, list.length);
+      const im = slim(new THREE.InstancedMesh(null, stackMat, list.length));
       list.forEach((p, k) => {
         m4.makeRotationY(RR() * 6.283); m4.setPosition(p[0], p[1], p[2]); im.setMatrixAt(k, m4);
         const g = 0.85 + RR() * 0.35; im.setColorAt(k, col.setRGB(g, g, g * (0.97 + RR() * 0.06)));
@@ -1136,13 +1144,13 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
       im.castShadow = quality.level === 'high'; im.receiveShadow = true; im.computeBoundingSphere();
       scene.add(im);
     }
-    for (const { side, r } of beltRanges) {
+    if (beltRanges.length) lay(beltRanges.map(({ side, r }) => {
       const wall = side > 0 ? track.wallL : track.wallR;
       const g = ribbon([r], 1, (i) => side * (wall[i] + 0.012), {
         yAt: (i, d, f) => H(i, side * wall[i]) + Y0 + 0.04 + f * (NT * TH - 0.1), u: (i, d, f) => f, v: (i, v) => v, flip: side < 0,
       });
-      const m = new THREE.Mesh(g, beltMat); m.castShadow = quality.level === 'high'; m.receiveShadow = true; scene.add(m);
-    }
+      return { geometry: g, cols: 1 };
+    }), beltMat, { cast: quality.level === 'high' });
   }
   // ---------- tyre-wall depth (photo circuits) ----------
   // At the gravel traps a stack of old tyres stands in front of the barrier. The tyre face stays on the collision
@@ -1209,15 +1217,15 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
     const PH = photoTex.ready;
     const railMat = PH ? photoSteelMaterial(0xbdbdb5, { rail: true }) : new THREE.MeshStandardMaterial({ map: railTex, roughness: 0.38, metalness: 0.55, side: THREE.DoubleSide });
     if (PH) railMat.side = THREE.DoubleSide;
-    for (const side of [1, -1]) {
+    lay([1, -1].map((side) => {
       const wall = side > 0 ? track.wallL : track.wallR;
       // W-beam: two rounded ridges toward the road, 0.31 m tall, ~8 cm deep
       const wb = (f) => 0.085 - 0.075 * Math.pow(Math.sin(f * Math.PI * 2), 2);
       const g = PH ? ribbon(full, 16, (i, f) => side * (wall[i] + wb(f)), { yAt: (i, d, f) => H(i, side * wall[i]) + 0.48 + f * 0.31, u: (i, d, f) => 0, v: (i, v) => v / 4, flip: side < 0 })
         : ribbon(full, 2, (i, f) => side * (wall[i] + 0.06 * Math.sin(f * Math.PI)), { yAt: (i, d, f) => H(i, side * wall[i]) + 0.48 + f * 0.32, u: (i, d, f) => 0, v: (i, v) => v / 4, flip: side < 0 });
       const uvA = g.getAttribute('uv'), cols = PH ? 16 : 2; for (let k = 0; k < uvA.count; k++) uvA.setXY(k, uvA.getY(k), (k % (cols + 1)) / cols);
-      const m = new THREE.Mesh(g, railMat); m.castShadow = true; m.receiveShadow = true; scene.add(m);
-    }
+      return { geometry: g, cols, steps: PH ? [[2, 1, .03], [2, 2, .06], [4, 4, .16]] : [] };
+    }), railMat, { cast: true });
     const postGeo = PH ? new THREE.CylinderGeometry(0.07, 0.07, 1, 14) : new THREE.BoxGeometry(0.12, 1, 0.12); postGeo.translate(0, 0.5, 0);
     const P = [];
     for (const [a, b] of full) for (let i = a; i < b; i += Math.max(1, Math.round(4 / ds))) for (const side of [1, -1]) {
@@ -1226,12 +1234,14 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
     }
     const posts = new THREE.InstancedMesh(postGeo, PH ? photoSteelMaterial(0xb8b8b0) : new THREE.MeshStandardMaterial({ color: 0xe8e8e4, roughness: 0.6 }), P.length);
     const m4 = new THREE.Matrix4(); P.forEach((p, k) => { m4.makeScale(1, 1.08, 1).setPosition(p[0], p[1], p[2]); posts.setMatrixAt(k, m4); });
-    posts.castShadow = quality.level === 'high'; posts.receiveShadow = true; posts.computeBoundingSphere(); scene.add(posts);
+    posts.castShadow = quality.level === 'high'; posts.receiveShadow = true;
+    const slim = (sides, open) => new THREE.CylinderGeometry(0.07, 0.07, 1, sides, 1, open).translate(0, 0.5, 0);
+    scene.add(plant([posts], { sway: 0, light: PH ? [{ geometry: slim(6, false), err: .012 }, { geometry: slim(4, true), err: .06 }] : [] }));
     // centre line (solid yellow: no overtaking on a mountain road)
     const yel = photoTex.ready ? photoPaintMaterial(0xd49a12) : new THREE.MeshStandardMaterial({ color: 0xe8b21c, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    for (const o of [-0.12, 0.12]) { const m = new THREE.Mesh(ribbon(full, 1, (i, f) => o - 0.06 + 0.12 * f, { lift: 0.003 }), yel); m.receiveShadow = true; scene.add(m); }
+    lay([-0.12, 0.12].map((o) => ({ geometry: ribbon(full, 1, (i, f) => o - 0.06 + 0.12 * f, { lift: 0.003 }), cols: 1, steps: [[1, 4, .5]] })), yel);
   }
-  for (const side of (touge ? [] : [1, -1])) {
+  const boards = (touge ? [] : [1, -1]).map((side) => {
     const wall = side > 0 ? track.wallL : track.wallR;
     const yb = (i) => H(i, side * wall[i]);
     const g = ribbon(full, 1, (i, f) => side * (wall[i] + tOff(side, i)), {
@@ -1242,10 +1252,14 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
     for (let k = 0; k < uvA.count; k++) { const u = uvA.getX(k), v = uvA.getY(k); uvA.setXY(k, v, 1 - u); }
     // fix u for column (0 bottom, 1 top)
     for (let k = 0; k < uvA.count; k++) uvA.setY(k, k%2 ? (highway ? 1.35/4 : 1) : 0);
-    const m = new THREE.Mesh(g, side < 0 ? rightBoardMat : barMat); m.castShadow = true; m.receiveShadow = true;
-    scene.add(highway ? cullStaticBands(m, 128) : m);
-    const back = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: 0x9a9a94, roughness: 0.9, side: THREE.BackSide }));
-    if (!highway) scene.add(back);
+    return { geometry: g, cols: 1 };
+  });
+  if (boards.length) {
+    // both faces and both sides of the road share one set of vertices
+    const { geometry, lists } = bands(boards), how = { depth: shade };
+    if (rightBoardMat === barMat) scene.add(new Quilt(geometry, lists.flat(), sewn(barMat), how));
+    else scene.add(new Quilt(geometry, lists[0], sewn(barMat), how), new Quilt(geometry, lists[1], sewn(rightBoardMat), how));
+    if (!highway) scene.add(new Quilt(geometry, lists.flat(), sewn(new THREE.MeshStandardMaterial({ color: 0x9a9a94, roughness: 0.9, side: THREE.BackSide })), { receive: false }));
   }
 
   // ---------- expressway: sound walls, lane lines, lights, city ----------
@@ -1459,39 +1473,36 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
     meshTex.anisotropy = 4;
     const PH = photoTex.ready;
     // photo look: galvanised steel (light, dull) - a dark fence reads as a painted line, real mesh reads as a grey veil
-    const fenceMat = new THREE.MeshStandardMaterial({ color: PH ? 0x9ea4a8 : 0x4a4e54, alphaMap: meshTex, transparent: true, depthWrite: false, side: THREE.DoubleSide, roughness: PH ? 0.33 : 0.5, metalness: PH ? 0.77 : 0.5 });
+    const fenceMat = new THREE.MeshStandardMaterial({ color: PH ? 0x9ea4a8 : 0x4a4e54, alphaMap: meshTex, transparent: true, forceSinglePass: true, depthWrite: false, side: THREE.DoubleSide, roughness: PH ? 0.33 : 0.5, metalness: PH ? 0.77 : 0.5 });
     if (PH) fenceMat.opacity = 0.9;
     const railMat = PH ? photoSteelMaterial(0xa9aeb1, { galvanised: true }) : new THREE.MeshStandardMaterial({ color: 0x5a5f66, roughness: 0.5, metalness: 0.6 });
     const postGeo = PH ? new THREE.CylinderGeometry(0.045, 0.05, 3.9, 10) : new THREE.BoxGeometry(0.09, 3.9, 0.09); postGeo.translate(0, 1.95, 0);
-    const CH = 160;
+    const slim = PH ? [{ geometry: new THREE.CylinderGeometry(0.045, 0.05, 3.9, 5, 1, true).translate(0, 1.95, 0), err: .03 }] : [];
+    const nets = [], rails = [], P = [];
     for (const side of [1, -1]) {
       const wall = side > 0 ? track.wallL : track.wallR;
       const dF = (i) => side * (wall[i] + tOff(side, i) + 0.14);
       const g = ribbon(full, 1, (i) => dF(i), {
         yAt: (i, d, f) => H(i, side * wall[i]) + 1.05 + f * 2.5, u: (i, d, f) => f * 2.5 / 0.14, v: (i, v) => v / 0.14, flip: side < 0,
       });
-      const fm = new THREE.Mesh(g, fenceMat); fm.renderOrder = 2; scene.add(fm);
+      nets.push({ geometry: g, cols: 1 });
       // top and mid rails
       for (const hgt of [3.55, 1.08]) {
         const rg = ribbon(full, 1, (i) => dF(i), { yAt: (i, d, f) => H(i, side * wall[i]) + hgt + f * 0.06, flip: side < 0 });
-        scene.add(new THREE.Mesh(rg, railMat));
+        rails.push({ geometry: rg, cols: 1 });
       }
-      // posts, chunked along the track for frustum culling
-      const chunks = Array.from({ length: Math.ceil(N / CH) }, () => []);
       let acc = 0;
       for (let i = 0; i < N; i++) {
         acc += ds; if (acc < 3.2) continue; acc = 0;
         const d = dF(i);
-        chunks[Math.floor(i / CH)].push([track.x[i] + track.lx[i] * d, H(i, side * wall[i]) - 0.3, track.z[i] + track.lz[i] * d]);
-      }
-      const m4 = new THREE.Matrix4();
-      for (const list of chunks) {
-        if (!list.length) continue;
-        const im = new THREE.InstancedMesh(postGeo, railMat, list.length);
-        list.forEach((p, k) => { m4.makeTranslation(p[0], p[1], p[2]); im.setMatrixAt(k, m4); });
-        im.castShadow = quality.level === 'high'; im.computeBoundingSphere(); scene.add(im);
+        P.push([track.x[i] + track.lx[i] * d, H(i, side * wall[i]) - 0.3, track.z[i] + track.lz[i] * d]);
       }
     }
+    const posts = new THREE.InstancedMesh(postGeo, railMat, P.length), m4 = new THREE.Matrix4();
+    P.forEach((p, k) => posts.setMatrixAt(k, m4.makeTranslation(...p))); posts.castShadow = quality.level === 'high';
+    lay(nets, fenceMat, { order: 2, receive: false, sort: 'far' });
+    lay(rails, railMat, { receive: false });
+    scene.add(plant([posts], { light: slim, sway: 0 }));
   }
 
   // coast theme: the land slopes down to a beach and the sea on the +z side of the circuit
@@ -2097,13 +2108,13 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
         }
       }
     }
-    for (const list of chunks) {
-      if (!list.length) continue;
+    const list = chunks.flat();
+    if (list.length) {
       const im = new THREE.InstancedMesh(merged, mat, list.length);
       list.forEach((m, k) => im.setMatrixAt(k, m));
-      im.computeBoundingSphere(); im.receiveShadow = quality.level !== 'low';
+      im.receiveShadow = quality.level !== 'low';
       im.layers.set(2); // main view only (kept out of the reflection probe)
-      scene.add(im);
+      scene.add(plant([im], { reach: 40 }));
     }
   }
 
@@ -2323,11 +2334,21 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
       g.traverse((o) => { o.castShadow = quality.level === 'high'; });
       return g;
     };
-    const plate = (n) => canvasTex(128, 96, (g, w, h) => {
-      g.fillStyle = '#f1f1ec'; g.fillRect(0, 0, w, h); g.strokeStyle = '#111'; g.lineWidth = 6; g.strokeRect(4, 4, w - 8, h - 8);
-      g.fillStyle = '#111'; g.font = 'bold 66px "Noto Sans JP", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), w / 2, h / 2 + 4);
-      g.fillStyle = 'rgba(80,60,30,0.12)'; g.fillRect(0, h * 0.7, w, h * 0.3);
-    }, false);
+    // every number on one sheet of 4 x 4, so that all plates share a material
+    const num = new THREE.MeshStandardMaterial({ map: canvasTex(512, 384, (g) => {
+      const w = 128, h = 96;
+      for (let k = 0; k < 16; k++) {
+        g.setTransform(1, 0, 0, 1, k % 4 * w, Math.floor(k / 4) * h);
+        g.fillStyle = '#f1f1ec'; g.fillRect(0, 0, w, h); g.strokeStyle = '#111'; g.lineWidth = 6; g.strokeRect(4, 4, w - 8, h - 8);
+        g.fillStyle = '#111'; g.font = 'bold 66px "Noto Sans JP", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(k + 1), w / 2, h / 2 + 4);
+        g.fillStyle = 'rgba(80,60,30,0.12)'; g.fillRect(0, h * 0.7, w, h * 0.3);
+      }
+    }, false), roughness: 0.6 });
+    const plate = (n) => {
+      const g = B(0.72, 0.54, 0.05), uv = g.attributes.uv, k = (n - 1) % 16;
+      for (let v = 16; v < 20; v++) uv.setXY(v, (k % 4 + uv.getX(v)) / 4, 1 - (Math.floor(k / 4) + 1 - uv.getY(v)) / 4);   // the face toward the track
+      return g;
+    };
     const post = (n, R) => {
       const g = new THREE.Group();
       // local +Z faces the track; origin on the ground at the front edge of the slab
@@ -2337,8 +2358,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
       const front = new THREE.Mesh(B(3.0, 1.0, 0.1), white); front.position.set(0, 0.65, -0.42); g.add(front);
       const sill = new THREE.Mesh(B(3.1, 0.06, 0.34), slab); sill.position.set(0, 1.18, -0.42); g.add(sill);
       const roof = new THREE.Mesh(B(3.5, 0.14, 3.3), roofMat); roof.position.set(0, 2.62, -1.5); roof.rotation.x = 0.05; g.add(roof);
-      const num = new THREE.MeshStandardMaterial({ map: plate(n), roughness: 0.6 });
-      const pl = new THREE.Mesh(B(0.72, 0.54, 0.05), [white, white, white, white, num, white]); pl.position.set(0, 3.0, -0.3); g.add(pl);
+      const pl = new THREE.Mesh(plate(n), [white, white, white, white, num, white]); pl.position.set(0, 3.0, -0.3); g.add(pl);
       const plp = new THREE.Mesh(B(0.06, 0.4, 0.06), steelMat); plp.position.set(0, 2.72, -0.33); g.add(plp);
       // light panel on a galvanised pole (off), fire extinguishers by the door
       const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 2.9, 10), steelMat); pole.position.set(2.15, 1.45, -0.4); g.add(pole);
@@ -2407,28 +2427,44 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
       0, 0, .014, skinC, 0);
     part(profile([[.111,1.555],[.10,1.633],[0,1.671]], 6, 1.15),
       0, 0, .009, [.11,.078,.05], 0);
-    const geoP = new THREE.BufferGeometry();
-    for (const name of ['position', 'normal', 'color', 'aShirt', 'armSide']) {
-      const arrs = parts.map((g) => g.getAttribute(name).array), size = parts[0].getAttribute(name).itemSize;
-      const out = new Float32Array(arrs.reduce((a, b) => a + b.length, 0)); let o = 0; for (const a of arrs) { out.set(a, o); o += a.length; }
-      geoP.setAttribute(name, new THREE.BufferAttribute(out, size));
-    }
-    const seated = geoP.clone();
-    const legVertices = parts[0].getAttribute('position').count;
-    const { position: points, normal: normals } = seated.attributes;
-    for (let j = 0; j < points.count; j++) {
-      const partIndex = Math.floor(j / legVertices);
-      const y = points.getY(j), z = points.getZ(j);
-      if (partIndex >= 4) points.setY(j, y - .40);
-      else if (partIndex % 2 === 0) points.setZ(j, z + .40);
-      else {
-        points.setXYZ(j, points.getX(j), .42 + z, .82 - y);
-        normals.setXYZ(j, normals.getX(j), normals.getZ(j), -normals.getY(j));
+    const postures = (parts) => {
+      const geoP = new THREE.BufferGeometry();
+      for (const name of ['position', 'normal', 'color', 'aShirt', 'armSide']) {
+        const arrs = parts.map((g) => g.getAttribute(name).array), size = parts[0].getAttribute(name).itemSize;
+        const out = new Float32Array(arrs.reduce((a, b) => a + b.length, 0)); let o = 0; for (const a of arrs) { out.set(a, o); o += a.length; }
+        geoP.setAttribute(name, new THREE.BufferAttribute(out, size));
       }
+      const seated = geoP.clone();
+      const legVertices = parts[0].getAttribute('position').count;
+      const { position: points, normal: normals } = seated.attributes;
+      for (let j = 0; j < points.count; j++) {
+        const partIndex = Math.floor(j / legVertices);
+        const y = points.getY(j), z = points.getZ(j);
+        if (partIndex >= 4) points.setY(j, y - .40);
+        else if (partIndex % 2 === 0) points.setZ(j, z + .40);
+        else {
+          points.setXYZ(j, points.getX(j), .42 + z, .82 - y);
+          normals.setXYZ(j, normals.getX(j), normals.getZ(j), -normals.getY(j));
+        }
+      }
+      for (const [body, offset] of [[geoP, 0], [seated, .40]]) {
+        body.setAttribute('seatedOffset', new THREE.BufferAttribute(new Float32Array(points.count).fill(offset), 1));
+      }
+      return [geoP, seated];
+    };
+    const [geoP, seated] = postures(parts.splice(0));
+    // The same person from afar, with the joints in the same places.
+    for (const x of [-.09, .09]) for (const [w, h, d, y] of [[.125, .42, .14, .21], [.148, .40, .17, .62]]) {
+      const g = new THREE.BoxGeometry(w, h, d); g.setIndex([...g.index.array].filter((_, k) => k < 12 || k >= 24)); part(g, x, y, 0, jeans, 0); // no ends
     }
-    for (const [body, offset] of [[geoP, 0], [seated, .40]]) {
-      body.setAttribute('seatedOffset', new THREE.BufferAttribute(new Float32Array(points.count).fill(offset), 1));
+    part(profile([[.165,.77],[.2,1.29],[.079,1.37]], 5, .66), 0, 0, 0, white, 1);
+    for (const sign of [-1,1]) {
+      part(profile([[.055,1.035],[.072,1.276],[.018,1.33]], 3, 1), sign*.206, 0, 0, white, 1, sign);
+      part(profile([[.03,.758],[.052,1.035]], 3, 1), sign*.206, 0, 0, skinC, 0, sign);
     }
+    part(profile([[.07,1.35],[.108,1.555]], 5, 1.13), 0, 0, .014, skinC, 0);
+    part(profile([[.111,1.555],[.09,1.64],[0,1.671]], 5, 1.15), 0, 0, .009, [.11,.078,.05], 0);
+    const afar = postures(parts.splice(0)), figure = new Map([geoP, seated].map((body, i) => [body, thin(body, [{ geometry: afar[i], err: .04 }])]));
     const pMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 });
     // Share the posed silhouette with the directional shadow pass.
     const poseCrowd = (sh) => {
@@ -2549,7 +2585,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
           const shift = .68*Math.sin(e*1.92 + k*.41) + .32*Math.sin(e*31.7 + k*5.3);
           const px = x + shift*track.lz[i], pz = z - shift*track.lx[i];
           const yaw = Math.atan2(-b.side * track.lx[i], -b.side * track.lz[i]) + (R() - 0.5) * 0.9;
-          list.push([px, groundAt(px, pz) - .02, pz, yaw + .27*group, 0.82 + R() * 0.29, sit]);
+          list.push([px, groundAt(px, pz) - .02, pz, yaw + .27*group, 0.82 + R() * 0.29, sit, Math.floor((k + n0) / (2 * n0 + 1) * 4)]);
         }
         if (k % Math.round(14 / ds) === 0 && R() < 0.55) {   // a few parasols on the top of the bank
           const d = b.side * (wall[i] + tOff(b.side, i) + 22 + R() * 5);
@@ -2561,17 +2597,19 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
       }
       for (const body of [geoP, seated]) {
         const group = list.filter(p => p[5] === (body === seated));
-        if (!group.length) continue;
-        const im = new THREE.InstancedMesh(body, pMat, group.length);
-        im.customDepthMaterial = peopleDepth;
+        const blocks = [0, 1, 2, 3].map((b) => group.filter((p) => p[6] === b)).map((g) => g.length && figure.get(body)(new THREE.InstancedMesh(null, pMat, g.length))), seat = [0, 0, 0, 0];
         group.forEach((p, k) => {
+          const im = blocks[p[6]], n = seat[p[6]]++;
           q4.setFromAxisAngle(up, p[3]);
           const width = p[4] * (1.01 + .17 * Math.sin(k * 73.4));
-          m4.compose(p3.set(p[0], p[1], p[2]), q4, sc3.set(width, p[4], width)); im.setMatrixAt(k, m4);
-          im.setColorAt(k, col.setHex(shirts[Math.floor(R() * shirts.length)]).multiplyScalar(0.54 + R() * 0.37));
+          m4.compose(p3.set(p[0], p[1], p[2]), q4, sc3.set(width, p[4], width)); im.setMatrixAt(n, m4);
+          im.setColorAt(n, col.setHex(shirts[Math.floor(R() * shirts.length)]).multiplyScalar(0.54 + R() * 0.37));
         });
-        im.castShadow = quality.level === 'high'; im.receiveShadow = true; im.computeBoundingSphere(); props.add(im);
-        crowdDetail.get(body)?.(im);
+        for (const im of blocks) if (im) {
+          im.customDepthMaterial = peopleDepth;
+          im.castShadow = quality.level === 'high'; im.receiveShadow = true; im.computeBoundingSphere(); props.add(im);
+          crowdDetail.get(body)?.(im);
+        }
       }
       // keep trees off the bank
       for (let k = -n0 - Math.round(30 / ds); k <= n0 + Math.round(30 / ds); k += Math.round(12 / ds)) {
@@ -2589,7 +2627,10 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
     }
   }
   // Paddock fitting above can still move ground vertices. Bound only the final grid.
-  if (groundMesh) cullStaticBands(groundMesh, groundGeo.parameters.widthSegments * 8);
+  if (groundMesh) {
+    scene.remove(groundMesh);
+    scene.add(new Quilt(groundGeo, tiles(groundGeo), sewn(groundMesh.material), { order: 5, depth: groundMesh.castShadow ? shade : null }));
+  }
   // distance boards before heavy braking zones
   if (!hwy && !touge) {
     let acc = 0;
@@ -2605,24 +2646,27 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
       push(i0, N, kind);
       return out;
     })();
-    const boardTex = (n) => canvasTex(128, 128, (g, w, h) => {
-      g.fillStyle = '#fff'; g.fillRect(0, 0, w, h);
-      g.fillStyle = '#111'; g.font = 'bold 60px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), w / 2, h / 2 + 4);
-      g.strokeStyle = '#111'; g.lineWidth = 6; g.strokeRect(3, 3, w - 6, h - 6);
-    }, false);
-    const tx = { 150: boardTex(150), 100: boardTex(100), 50: boardTex(50) };
+    const marks = [150, 100, 50], boardMat = new THREE.MeshStandardMaterial({ side: THREE.DoubleSide, map: canvasTex(384, 128, (g, w, h) => {
+      for (const n of marks) {
+        g.fillStyle = '#fff'; g.fillRect(0, 0, h, h);
+        g.fillStyle = '#111'; g.font = 'bold 60px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(String(n), h / 2, h / 2 + 4);
+        g.strokeStyle = '#111'; g.lineWidth = 6; g.strokeRect(3, 3, h - 6, h - 6);
+        g.translate(h, 0);
+      }
+    }, false) });
     const postMat = new THREE.MeshStandardMaterial({ color: 0x777777 });
     for (let k = 0; k < segs.length; k++) {
       const sg = segs[k];
       const len = sg[0] === 'S' ? sg[1] : sg[1] * Math.abs(sg[2] * Math.PI / 180);
       if (sg[0] === 'A' && k > 0 && segs[k - 1][0] === 'S' && segs[k - 1][1] > 180 && sg[1] < 100) {
         const outside = sg[2] < 0 ? 1 : -1; // right turn -> outside is left
-        for (const dist of [150, 100, 50]) {
+        for (const dist of marks) {
           const s = acc - dist;
           const i = Math.round(((s % track.length) + track.length) % track.length / ds);
           const d = outside * (track.hw[i] + 3.5);
           const p = poseFrame(s, d);
-          const board = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), new THREE.MeshStandardMaterial({ map: tx[dist], side: THREE.DoubleSide }));
+          const board = new THREE.Mesh(new THREE.PlaneGeometry(1.4, 1.4), boardMat), uv = board.geometry.attributes.uv;
+          for (let v = 0; v < 4; v++) uv.setX(v, (marks.indexOf(dist) + uv.getX(v)) / 3);
           board.position.set(p.x, p.y + 1.3, p.z); board.rotation.y = p.yaw + Math.PI; board.castShadow = true;
           props.add(board);
           const post = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.05, 0.7), postMat);
@@ -2632,6 +2676,8 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
       acc += len;
     }
   }
+  // Every prop is in place: a few hundred small meshes become one per material.
+  scene.add(...stitch(props));
   // trees: instanced crossed-quad billboards (painted conifer / broadleaf atlas), spatially chunked
   let addTrees = null;
   {
@@ -2874,6 +2920,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
       nearTrees[t] = addDetail(mergeGeometries(fans),mat,84,64);
     }
     addTrees = (items) => {
+      const woods = [], shades = [];
       if (lightField) {
         for (const group of items) for (const [x,,z,h] of group) lightField.tree(x,z,h);
         lightField.map.needsUpdate = true;
@@ -2904,7 +2951,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
             }
           });
           im.computeBoundingSphere(); im.castShadow = quality.level !== 'low'; im.receiveShadow = quality.level === 'high';
-          scene.add(im);
+          woods.push(im);
           nearTrees[t]?.(im);
         }
       }
@@ -2920,9 +2967,10 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
         for (const list of chunks.values()) {
           const im = new THREE.InstancedMesh(sg, sm, list.length);
           list.forEach((it, k) => { pv.set(it[0] + it[3] * 0.14, it[1] + 0.25, it[2] - it[3] * 0.08); q.identity(); sv.set(it[3] * 0.62, 1, it[3] * 0.62); m4.compose(pv, q, sv); im.setMatrixAt(k, m4); });
-          im.computeBoundingSphere(); scene.add(im);
+          shades.push(im);
         }
       }
+      if (woods.length) scene.add(plant(woods), plant(shades, { most: 160, reach: 160, sway: 0, order: -1, sort: false }));
     };
     addTrees(items);
     if (groveSites.length && PT) {
@@ -3053,8 +3101,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
       }
       batch.count = used;
       batch.layers.set(2);
-      batch.computeBoundingSphere();
-      scene.add(batch);
+      if (used) scene.add(plant([batch], { most: 96, reach: 160 }));
 
       if (photoTex.under && quality.level !== 'low') {
         // One main-view batch, using the mountain pass understory atlas.
@@ -3062,8 +3109,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
         const capacity = shrubLimit + (quality.level === 'high' ? 3000 : 1200);
         const patch = new THREE.PlaneGeometry(1,1).translate(0,.5,0);
         const scrub = mergeGeometries([patch,patch.clone().rotateY(Math.PI/2)]);
-        const slots = new Float32Array(capacity);
-        scrub.setAttribute('plantSlot',new THREE.InstancedBufferAttribute(slots,1));
+        const slots = new Uint8Array(capacity);
         const foliage = new THREE.MeshBasicMaterial({
           map: photoTex.under.map, side: THREE.DoubleSide, alphaTest: .43,
         });
@@ -3071,9 +3117,8 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
           windShader(sh,true);
           // Use angular height, so a telephoto view keeps the individual stems.
           // Sink the whole clump together before the alpha mask becomes speckled.
-          sh.vertexShader = 'attribute float plantSlot; varying float plantDetail;\n' + sh.vertexShader.replace(
+          sh.vertexShader = 'varying float plantDetail;\n' + sh.vertexShader.replace(
             '#include <uv_vertex>', `#include <uv_vertex>
-              vMapUv.x = (plantSlot + mix(.014,.986,vMapUv.x))*.25;
               float angularHeight = instanceMatrix[1].y * projectionMatrix[1][1] /
                 max(1.,distance(cameraPosition,instanceMatrix[3].xyz));
               plantDetail = smoothstep(.011,.046,angularHeight);`)
@@ -3092,7 +3137,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
         const bushes = new THREE.InstancedMesh(scrub,foliage,capacity);
         const random = rand(8451);
         let filled = 0;
-        const plant = (x,z,outer,size,dry = null) => {
+        const sow = (x,z,outer,size,dry = null) => {
           if (filled >= capacity) return;
           const slot = dry !== null ? (random()<.76 ? 1 : 3) : outer > .68 ? 1 : random() < .18 ? 2 : random() < .5 ? 0 : 3;
           const height = size*(1-.72*outer)*(.65+.6*random())*(slot===2 ? 1.62 : 1);
@@ -3120,7 +3165,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
           const angle = random()*Math.PI*2;
           for (let j=0; j<3; j++) {
             const r = 1+1.65*j;
-            plant(x+r*Math.cos(angle)+random(),z+r*Math.sin(angle)+random(),j*.41,1.56);
+            sow(x+r*Math.cos(angle)+random(),z+r*Math.sin(angle)+random(),j*.41,1.56);
           }
         }
         for (const [x,z,angle] of margins) {
@@ -3128,7 +3173,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
           const reach = 11+random()*14, size = 1.8+random()*1.5;
           for (let j=0; j<10; j++) {
             const t = random(), r = 4+t*reach, theta = angle+(random()-.5)*1.28;
-            plant(x+r*Math.cos(theta),z+r*Math.sin(theta),t,size);
+            sow(x+r*Math.cos(theta),z+r*Math.sin(theta),t,size);
           }
         }
         // Irregular drifts with taller seed heads in the centre, shorter
@@ -3147,14 +3192,24 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
           const stems = 4+Math.floor(random()*9);
           for (let j=0; j<stems; j++) {
             const u = random()*2-1, v = (random()-.5)*3 + u*u;
-            plant(x+c*u*reach-s*v,z+s*u*reach+c*v,.58*Math.abs(u),
+            sow(x+c*u*reach-s*v,z+s*u*reach+c*v,.58*Math.abs(u),
               .64+.52*random(),dry);
           }
         }
-        bushes.count = filled;
-        bushes.layers.set(2);
-        bushes.computeBoundingSphere();
-        scene.add(bushes);
+        // One shape for each plant of the atlas. Far enough away the shader has sunk them all.
+        const kinds = [0,1,2,3].map((slot) => {
+          const shape = scrub.clone(), { uv } = shape.attributes, at = [];
+          for (let i=0; i<uv.count; i++) uv.setX(i,(slot+.014+.972*uv.getX(i))*.25);
+          for (let i=0; i<filled; i++) if (slots[i]===slot) at.push(i);
+          const im = new THREE.InstancedMesh(shape,foliage,at.length);
+          im.layers.set(2);
+          at.forEach((i,k) => { bushes.getMatrixAt(i,matrix); im.setMatrixAt(k,matrix); bushes.getColorAt(i,tint); im.setColorAt(k,tint); });
+          return im;
+        }).filter((im) => im.count);
+        let tallest = 0;
+        for (let i=0; i<filled; i++) tallest = Math.max(tallest,bushes.instanceMatrix.array[i*16+5]);
+        const gone = new THREE.BufferGeometry().setAttribute('position',new THREE.Float32BufferAttribute([],3));
+        if (kinds.length) scene.add(plant(kinds,{ reach: 70, light: [{ geometry: gone, err: .2*tallest }] }));
       }
     }
   }
@@ -3238,7 +3293,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
               normal = normalize(mix(normal, viewMatrix[1].xyz, .12));`);
         };
         mm.customProgramCacheKey = () => 'photo-range';
-        const m2 = new THREE.Mesh(g2, mm); m2.frustumCulled = false; m2.receiveShadow = false; scene.add(m2);
+        const m2 = new THREE.Mesh(g2, mm); m2.frustumCulled = false; m2.receiveShadow = false; m2.renderOrder = 8; scene.add(m2);
         return;
       }
       const P = [], C = [], I = [];
@@ -3255,7 +3310,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
       const g = new THREE.BufferGeometry();
       g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(C, 3)); g.setIndex(I);
       const m = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ vertexColors: true, fog: photoTex.ready, side: THREE.DoubleSide }));
-      m.frustumCulled = false; m.renderOrder = -1; scene.add(m);
+      m.frustumCulled = false; m.renderOrder = 8; scene.add(m);
     };
     if (suzukaFull) {
       ring(6800, 940, 0, [0.34, 0.44, 0.56], [0.47, 0.55, 0.63], 360);
@@ -3324,7 +3379,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
         return b + (grid.at(x, z) + 0.05 - b) * w;
       };
       // verge ribbons (fine strip from the guardrail out to the natural slope)
-      const vergeMat = groundMaterial(tex.grassDet, false);
+      const vergeMat = groundMaterial(tex.grassDet, false), verges = [];
       for (const side of [1, -1]) {
         const wall = side > 0 ? track.wallL : track.wallR;
         const dAt = (i, f) => side * (wall[i] + 0.6 + (vergeW(i, side) + 2) * f);
@@ -3338,12 +3393,13 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
             return [(0.2 + 0.2 * rock) * n, (0.27 + 0.11 * rock) * n, (0.13 + 0.22 * rock) * n];
           },
         });
-        const m = new THREE.Mesh(g, vergeMat); m.receiveShadow = true; scene.add(cullStaticBands(m, 8 * 64));
+        verges.push({ geometry: g, cols: 8, steps: [[2, 2, .5], [4, 4, 1.5]] });
       }
+      lay(verges, vergeMat, { order: 5 });
       // drawn surface at x, z: the verge ribbon where it reaches, otherwise the grid
       const surfAt = (x, z, q) => (Math.abs(q.d) <= vEdge(q.i, q.d >= 0 ? 1 : -1) ? vergeY(x, z, q.i, q.d) : grid.at(x, z));
       g.setAttribute('color', new THREE.BufferAttribute(col, 3)); g.computeVertexNormals();
-      const tm = new THREE.Mesh(g, groundMaterial(tex.grassDet, false, false, true)); tm.receiveShadow = true; tm.castShadow = quality.level !== 'low'; scene.add(cullStaticBands(tm, gx * 8));
+      scene.add(new Quilt(g, tiles(g), sewn(groundMaterial(tex.grassDet, false, false, true)), { order: 5, depth: quality.level !== 'low' ? shade : null }));
       // forest: a dense band along the road (the trees that rush past) plus the slopes beyond
       if (addTrees) {
         const items = [[], [], [], []], RT = rand(7), vis = []; for (let i = 0; i < N; i++) if (!hid[i]) vis.push(i);
@@ -3395,7 +3451,7 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
               #endif`);
           };
           umat.customProgramCacheKey = () => 'photo-under';
-          const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), sv = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0);
+          const m4 = new THREE.Matrix4(), qq = new THREE.Quaternion(), sv = new THREE.Vector3(), pv = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), low = [], firs = [];
           for (let ty = 0; ty < 4; ty++) {
             const geo = new THREE.BufferGeometry(), P = [], UV = [], NN = [], I = [], u0 = ty * 0.25;
             for (let k = 0; k < 3; k++) {
@@ -3406,15 +3462,12 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
             }
             geo.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(UV, 2));
             geo.setAttribute('normal', new THREE.Float32BufferAttribute(NN, 3)); geo.setIndex(I);
-            const chunks = new Map();
-            for (const it of U[ty]) { const key = Math.floor(it[0] / 120) + ',' + Math.floor(it[2] / 120); if (!chunks.has(key)) chunks.set(key, []); chunks.get(key).push(it); }
-            for (const list of chunks.values()) {
-              const im = new THREE.InstancedMesh(geo, umat, list.length);
-              list.forEach((it, k) => { pv.set(it[0], it[1], it[2]); qq.setFromAxisAngle(up, it[4]); sv.set(it[3] * it[5], it[3], it[3] * it[5]); m4.compose(pv, qq, sv); im.setMatrixAt(k, m4); });
-              im.computeBoundingSphere(); im.receiveShadow = true; im.castShadow = ty === 2 && quality.level === 'high';
-              scene.add(im);
-            }
+            const im = new THREE.InstancedMesh(geo, umat, U[ty].length);
+            U[ty].forEach((it, k) => { pv.set(it[0], it[1], it[2]); qq.setFromAxisAngle(up, it[4]); sv.set(it[3] * it[5], it[3], it[3] * it[5]); m4.compose(pv, qq, sv); im.setMatrixAt(k, m4); });
+            im.receiveShadow = true; im.castShadow = ty === 2 && quality.level === 'high';
+            (im.castShadow ? firs : low).push(im);
           }
+          for (const kinds of [low, firs]) if (kinds.some((im) => im.count)) scene.add(plant(kinds, { most: 80, reach: 40, sway: 0 }));
         }
       }
     };
@@ -3423,6 +3476,12 @@ export function buildWorld(scene, track, quality, terrain, freeDrive = false) {
     else fetch(track.layout.dem).then((r) => r.json()).then(draw).catch((e) => console.warn('DEM load failed', e));
   }
   if (touge && track.layout.dem) tougeTerrain();
+  // Solid things are drawn from front to back, so that little is shaded only to be covered: the cars, what stands beside the road, the road
+  // (4), the ground (5), the hills (8) and last of all the sky. The depth buffer sorts out the rest.
+  scene.traverse((o) => {
+    if (o.name === 'photo-sky') o.renderOrder = 10;
+    else if (o.isMesh && !o.renderOrder && [].concat(o.material).every((m) => !m.transparent)) o.renderOrder = 1;
+  });
   return { tex, highway };
 }
 

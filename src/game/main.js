@@ -20,6 +20,8 @@ import { setWindTime } from './wind.js';
 import { buildWorld, buildSkyAndLights } from './scene.js';
 import { createFrameRateMeter } from './frame-rate.js';
 import { renderReflectionFaces } from './reflection-faces.js';
+import { prime, primePasses } from './town/prime.js';
+import { keepShadows } from './still-shadows.js';
 import { buildPhotoDay, restoreFog, WEATHER } from './look.js';
 import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
@@ -206,6 +208,8 @@ world.freeDrive = !!traffic;
 const { highway } = buildWorld(scene, track, quality, terrain, world.freeDrive);
 if (highway) disposers.push(()=>highway.dispose());
 if (traffic) disposers.push(()=>traffic.dispose());
+// On a course nothing moves but the cars of the race.
+else disposers.push(keepShadows(renderer, scene, sun, sunDir, () => [carView, ...(raceMode?.race.entrants.map((e) => e.view) || [])].filter(Boolean).map((v) => v.root)));
 document.body.classList.toggle('free-drive', !!traffic);
 let backdrop = null;
 // headlights at night
@@ -416,6 +420,13 @@ function buildViews() {
 }
 const effects = new RaceEffects(scene, quality.low);
 window.__sparks = effects.sparks;
+// Order every shader the scene has so far. The driver compiles them side by side while the cars load; the first frame would wait for one after the other.
+function orderShaders() {
+  const cube = localReflection?.target || probe?.rt;
+  prime(renderer, camera, scene, composer ? [composer.readBuffer] : cube ? [null, cube] : [null]);
+}
+orderShaders();
+if (composer) primePasses(renderer, composer.readBuffer, [bloom.materialHighPassFilter, ...bloom.separableBlurMaterials, bloom.compositeMaterial, bloom.blendMaterial, grade.meter.material, grade.ao.material, grade.material]);
 const controls = new Controls(signal);
 controls.settings = settings;
 const audio = new CarAudio(audioContext);
@@ -1250,6 +1261,7 @@ const viewReady = (v) => v.ready || Promise.resolve();
   carView.update();
   if (raceMode) for (const e of raceMode.race.entrants) e.view?.update();
   // Draw once behind the loading overlay to avoid a blank first frame.
+  orderShaders();
   applyResolution();
   if (composer) { focusLens(carView.root.position); composer.render(0); }
   else renderer.render(scene, camera);

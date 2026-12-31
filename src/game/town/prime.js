@@ -12,11 +12,12 @@ export function samples(mats) {
 
 // Everything in a scene, for each of the pictures it is drawn into, and its shadows.
 export function prime(renderer, camera, scene, targets) {
-  const before = renderer.getRenderTarget(), casters = [], loose = new THREE.MeshDepthMaterial(), dark = new THREE.Scene(); for (const t of targets) { renderer.setRenderTarget(t); renderer.compile(scene, camera); }
+  const before = renderer.getRenderTarget(), casters = [], loose = new Map(), dark = new THREE.Scene(), blank = new THREE.WebGLRenderTarget(1, 1); for (const t of targets) { renderer.setRenderTarget(t); renderer.compile(scene, camera); }
   // The shadow pass sets these on a material by itself just before it is used. The number of lights is part of a program even where none shines.
-  scene.traverse((o) => { if (o.isLight) { const l = new o.constructor(); l.castShadow = o.castShadow; dark.add(l); } if (!o.isMesh || !o.castShadow) return; const m = o.material, d = o.customDepthMaterial || loose; d.side = m.shadowSide ?? BACK[m.side]; d.alphaMap = m.alphaMap; d.map = m.map; d.alphaTest = m.alphaToCoverage ? .5 : m.alphaTest; casters.push([o, m, d]); });
-  if (casters.length) { for (const [o, , d] of casters) o.material = d; try { renderer.setRenderTarget(targets.find(Boolean) || null); renderer.compile({ traverse(f) { for (const [o] of casters) f(o); }, traverseVisible() {} }, camera, dark); } finally { for (const [o, m] of casters) o.material = m; } }
-  renderer.setRenderTarget(before);
+  const shadow = (o, m) => { const side = m.shadowSide ?? BACK[m.side], test = m.alphaToCoverage ? .5 : m.alphaTest, key = [side, test, m.alphaMap?.uuid, m.map?.uuid].join(); let d = o.customDepthMaterial || loose.get(key); if (!d) loose.set(key, d = new THREE.MeshDepthMaterial()); d.side = side; d.alphaMap = m.alphaMap; d.map = m.map; d.alphaTest = test; return d; };
+  scene.traverse((o) => { if (o.isLight) { const l = new o.constructor(); l.castShadow = o.castShadow; dark.add(l); } if (!o.isMesh || !o.castShadow) return; const m = o.material; casters.push([o, m, Array.isArray(m) ? m.map((n) => shadow(o, n)) : shadow(o, m)]); });
+  if (casters.length) { for (const [o, , d] of casters) o.material = d; try { renderer.setRenderTarget(targets.find(Boolean) || blank); renderer.compile({ traverse(f) { for (const [o] of casters) f(o); }, traverseVisible() {} }, camera, dark); } finally { for (const [o, m] of casters) o.material = m; } }
+  renderer.setRenderTarget(before); blank.dispose();
 }
 
 // Full-screen passes.

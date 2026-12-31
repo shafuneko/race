@@ -18,6 +18,8 @@ export const WEATHER = {
 };
 
 const directLighting = THREE.ShaderChunk.lights_fragment_begin;
+// The lamp that sparks light is out nearly always, and three.js would still work it out for every pixel of the course.
+export const lampLighting = directLighting.replace(/getPointLightInfo\([\s\S]*?RE_Direct\([^;]*;/, 'if ( pointLight.color != vec3( 0.0 ) ) {\n$&\n}');
 const indirectLighting = THREE.ShaderChunk.lights_fragment_end;
 let courseField;
 export function bindCourseLight(field) {
@@ -154,7 +156,7 @@ function installFog({ base, fall, sunDir, sunColor, inscatter, clear, night }) {
     uniform float fogNear; uniform float fogFar;
   #endif
 #endif`;
-  S.lights_fragment_begin = directLighting;
+  S.lights_fragment_begin = lampLighting;
   if(night) S.fog_pars_fragment+='\n'+nightHorizon;
   bindCloudWind(clear);
   if (clear) {
@@ -174,7 +176,7 @@ float courseSunlight() {
 #endif
 `;
     const sun = 'getDirectionalLightInfo( directionalLight, directLight );';
-    S.lights_fragment_begin = directLighting.replace(sun, sun + `
+    S.lights_fragment_begin = lampLighting.replace(sun, sun + `
 #ifdef COURSE_CLOUDS
     float daylight = courseSunlight();
     directLight.color *= daylight * mix(vec3(.92,.98,1.09),vec3(1.025,1.,.97),daylight);

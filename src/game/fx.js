@@ -127,6 +127,8 @@ export class SkidMarks {
     this.head = 0;
     this.last = [null, null, null, null];
     this.geo = g;
+    this.used = 0;
+    g.setDrawRange(0, 0);
   }
   update(car, last = this.last, dirt, spacing = 0.3) {
     const first = this.head;
@@ -166,6 +168,9 @@ export class SkidMarks {
     }
     if (!written) return;
     const count = Math.min(written, this.max), tail = Math.min(count, this.max - first);
+    // Draw only as far as marks have ever been laid.
+    this.used = Math.max(this.used, Math.min(this.max, first + count));
+    this.geo.setDrawRange(0, this.used * 6);
     for (const attribute of [this.geo.attributes.position, this.geo.attributes.alpha]) {
       const stride = 4 * attribute.itemSize;
       attribute.addUpdateRange(first * stride, tail * stride);
@@ -174,6 +179,8 @@ export class SkidMarks {
     }
   }
   clear() {
+    this.used = 0;
+    this.geo.setDrawRange(0, 0);
     this.alpha.fill(0);
     const attribute = this.geo.attributes.alpha;
     attribute.clearUpdateRanges();

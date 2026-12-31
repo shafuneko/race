@@ -37,13 +37,19 @@ def build(tmp, variant):
         shutil.copy(ROOT / name, work / name)
     if variant == 'reference':
         (work / 'src/game/ribbon-culling.js').write_text('export const cullStaticBands = m => m;')
+        # The scenery sewn together, too: every patch is drawn, seen or not.
+        quilt = work / 'src/game/town/quilt.js'
+        text = quilt.read_text(encoding='utf8')
+        token = 'const seen = look(u, true);'
+        assert text.count(token) == 1
+        quilt.write_text(text.replace(token, 'const seen = 2;'), encoding='utf8')
     # Identical test-only clock shim: drive the real frame callback at 60 Hz.
     main = work / 'src/game/main.js'
     text = main.read_text(encoding='utf8')
     token = 'frameId = requestAnimationFrame(frame);'
     assert text.count(token) == 2 and 'window.__game = {' in text
     text = text.replace(token, 'window.stepFrame = () => frame(last + 1000/60);')
-    text = text.replace('window.__game = {', 'last = 1000; window.__game = { probe, composer, resetRun,')
+    text = text.replace('window.__game = {', 'last = 1000; window.__game = { probe, localReflection, composer, resetRun,')
     main.write_text(text, encoding='utf8')
     subprocess.run(['sh', 'build.sh'], cwd=work, check=True, stdout=subprocess.DEVNULL)
     shutil.move(work / 'dist', tmp / 'out' / variant)
@@ -55,13 +61,16 @@ class Quiet(http.server.SimpleHTTPRequestHandler):
 
 
 MEASURE = """async i => {
-  const {world, camera, car, scene, renderer:r, composer, probe} = __game;
+  const {world, camera, car, scene, renderer:r, composer, probe, localReflection} = __game;
   const gl=r.getContext(), w=gl.drawingBufferWidth, h=gl.drawingBufferHeight, sync=new Uint8Array(4);
   const read=()=>gl.readPixels(0,0,1,1,gl.RGBA,gl.UNSIGNED_BYTE,sync);
   const digest=async v=>Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',v)),
     n=>n.toString(16).padStart(2,'0')).join('');
   r.info.autoReset=false; r.info.reset(); read();
-  const version=probe?.rt.texture.pmremVersion, t=performance.now();
+  // The photo look publishes a finished cube by swapping it with the one shown.
+  const shown=()=>localReflection ? localReflection.display : probe?.rt;
+  const version=()=>localReflection ? shown().texture.uuid : probe?.rt.texture.pmremVersion;
+  const before=version(), t=performance.now();
   if (typeof i==='number') {
     // Replay the same exhaust events. The live AudioWorklet uses wall time,
     // not our simulated frame clock, and can otherwise emit at different frames.
@@ -79,13 +88,13 @@ MEASURE = """async i => {
   const ms=performance.now()-t, {triangles,calls}=r.info.render;
   const pixels=new Uint8Array(w*h*4);
   gl.readPixels(0,0,w,h,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
-  const update=probe && probe.rt.texture.pmremVersion!==version;
+  const update=version()!==before;
   let faces=null;
   if (update) {
-    const size=probe.rt.width, n=size*size*4, prev=r.getRenderTarget();
+    const rt=shown(), size=rt.width, n=size*size*4, prev=r.getRenderTarget();
     faces=new Float32Array(6*n);
     for (let f=0;f<6;f++) {
-      r.setRenderTarget(probe.rt,f);
+      r.setRenderTarget(rt,f);
       gl.readPixels(0,0,size,size,gl.RGBA,gl.FLOAT,faces,f*n);
     }
     r.setRenderTarget(prev);
@@ -155,7 +164,8 @@ with tempfile.TemporaryDirectory(dir=ROOT) as temp, sync_playwright() as playwri
             if isinstance(frame, int) and frame >= 0:
                 rows.append(pair)
         assert rows and rows[-1][0]['state'][0] > 0 and rows[-1][0]['state'][1] > 0
-        assert (args.quality == 'low') == (not any(row[0]['cube'] for row in rows))
+        # Only high quality reflects the course around the car; a cube takes 12 frames.
+        assert (args.quality == 'high' and args.frames >= 12) == any(row[0]['cube'] for row in rows)
         assert any(a['triangles'] > b['triangles'] for a, b in rows)
         print('All moving frames and three fixed views matched exactly.')
         for label, sample in [('all', rows), ('probe', [p for p in rows if p[0]['cube']]),

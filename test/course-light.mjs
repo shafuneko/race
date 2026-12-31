@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { ShaderLib, ShaderChunk, UniformsUtils } from 'three';
 import { courseLight } from '../src/game/course-light.js';
-import { bindCourseLight, restoreFog } from '../src/game/look.js';
+import { bindCourseLight, lampLighting, restoreFog } from '../src/game/look.js';
 
 const field = courseLight({
   N: 1, x: [0], z: [0], lx: [1], lz: [0], hw: [6], wallL: [16], wallR: [18],
@@ -25,4 +25,10 @@ restoreFog();
 assert.equal(released,1);
 assert.equal(ShaderChunk.lights_fragment_end,original);
 assert.equal(ShaderLib.standard.uniforms.uGroundLight,undefined);
-console.log('PASS course light, shading direction, shared texture and cleanup');
+// A lamp that is out is passed over, inside the loop that three.js writes out lamp by lamp.
+const loops = [...lampLighting.matchAll(/#pragma unroll_loop_start\s+for\s*\([^)]*\)\s*{([\s\S]+?)}\s+#pragma unroll_loop_end/g)].map(m => m[1]);
+const lamps = loops.filter(body => body.includes('getPointLightInfo('));
+assert.equal(lamps.length,1);
+assert.match(lamps[0],/^\s*pointLight = pointLights\[ i \];\s*if \( pointLight\.color != vec3\( 0\.0 \) \) \{\s*getPointLightInfo\([\s\S]*RE_Direct\([^;]*;\s*\}\s*$/);
+assert.equal(lampLighting.replace(/if \( pointLight\.color != [^{]*\{\n([\s\S]*?RE_Direct\([^;]*;)\n\}/,'$1'),ShaderChunk.lights_fragment_begin);
+console.log('PASS course light, shading direction, shared texture, unlit lamps and cleanup');

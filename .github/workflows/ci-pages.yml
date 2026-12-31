@@ -42,6 +42,10 @@ jobs:
           node test/r58-tcs-corner-brake.mjs
           node test/reflection-faces.mjs
           node test/grandstand-groups.mjs
+          node test/course-light.mjs
+          node test/course-stitch.mjs
+          node test/still-shadows.mjs
+          node test/detail-pools.mjs
           node test/camera-start-dt.mjs
           node test/r5-draft-clear.mjs
           node test/r5-main-optin.mjs
