@@ -10,7 +10,7 @@ import { DRIVING_DEFAULTS, applyDrivingStyle, configureDriving } from '../sim/co
 import { CarAudio } from './audio.js';
 import { resolveEngineAudioMode } from './enginesound/rate.js';
 import { barrierCameraPan } from './enginesound/barrier-camera.js';
-import { exteriorSourceGains, hasExteriorSources } from './enginesound/exterior.js';
+import { exteriorSourceGains, hasExteriorSources, LEVEL_POSE } from './enginesound/exterior.js';
 import { recordedSourceDelay } from './enginesound/tv-propagation.js';
 import { checkReplayBoost, recordedReplayBoost, readReplayBoost, replayBoostAt, checkReplayCuts, recordedReplayCuts, readReplayCuts, writeReplayStore, audioPeakTorque, engineAudioLoad, checkReplayLoad, recordedReplayLoad, readReplayLoad, replayLoadAt } from './enginesound/replay-source.js';
 import { advanceReplayClock, replayDuration, replayIndex } from './replay-clock.js';
@@ -126,7 +126,7 @@ function saveStore(o, optionalBoostRecord, changedSettings = [], removedBestKey 
   }
 }
 const store = loadStore();
-const settings = Object.assign({ ...DRIVING_DEFAULTS, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', engine: 'F', drive: 'RWD', warmers: true, post: true, camera: 0, volume: 0.8, ghost: true, turnGuide: true, engineSynth: 'auto', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, preRace, draft.race, { course: draft.course, car: draft.car, quality: preferredQuality ?? '' });
+const settings = Object.assign({ ...DRIVING_DEFAULTS, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', engine: 'F', drive: 'RWD', warmers: true, post: true, camera: 0, gFeel: 'mid', volume: 0.8, ghost: true, turnGuide: true, engineSynth: 'auto', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, preRace, draft.race, { course: draft.course, car: draft.car, quality: preferredQuality ?? '' });
 const rackMode = r5RackMode(launchContext);
 if (rackMode) settings.driftRack = rackMode;
 else delete settings.driftRack;
@@ -1183,7 +1183,7 @@ function frame(now) {
     if ((!onboardCam() || nearBumper) && audio.receiver && hasExteriorSources(car.spec)) {
       const pose = carView.root;
       listenerLocal.copy(camera.position).sub(pose.position).applyQuaternion(receiverInvQ.copy(pose.quaternion).invert());
-      audio.listen = { nearBumper, exterior: exteriorSourceGains(car.spec, listenerLocal, CAMP.WIDE) };
+      audio.listen = { nearBumper, exterior: exteriorSourceGains(car.spec, listenerLocal, LEVEL_POSE) };
     } else if (car.spec.sound === 'I4_TURBO') {
       // Nominal front snorkel and rear tail outlet points, not measured
       // chassis mounts. Compute source distances at the current camera.

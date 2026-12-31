@@ -1,6 +1,9 @@
 // Driving exterior only. Source positions are visual approximations in car
 // coordinates (+z forward), not OEM directivity or measured microphone levels.
 const NEAR_M = 0.75;
+// Where the levels were set by ear: behind the car, height above the CG and distance (m). It stays put when the
+// WIDE camera is moved, or every other view would change loudness with it.
+export const LEVEL_POSE = Object.freeze({ h: 1.12, dist: 4.25 });
 
 export function hasExteriorSources(spec) {
   return (spec?.carId === 'TOY_86' && spec.sound === 'F4_NA') ||
@@ -44,7 +47,7 @@ export function exteriorSourceGains(spec, listener, wide) {
   const tailRef = Math.hypot(rear.y - tailY, rear.z - tailZ);
   const inletM = inletDistance(listener), inletRef = inletDistance(rear);
   // Ch2 and Ch3 share the induction distance. Retain Ch3's previous
-  // relative gain at the reference WIDE pose, not a second 1/r multiplier.
+  // relative gain at the reference pose, not a second 1/r multiplier.
   const inletReference = front ? 1 :
     Math.hypot(rear.y - (0.68 - spec.cgHeight), rear.z + 0.48 * len) / inletRef;
   return {

@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import { exteriorPressureGain, exteriorSourceGains, hasExteriorSources } from '../src/game/enginesound/exterior.js';
-import { CAMP } from '../src/game/camera/presets.js';
+import { exteriorPressureGain, exteriorSourceGains, hasExteriorSources, LEVEL_POSE } from '../src/game/enginesound/exterior.js';
 import { buildSpec } from '../src/sim/carspec.js';
 
 const close = (a, b, e = 1e-12) => assert.ok(Math.abs(a-b) < e, `${a} != ${b}`);
 const spec = id => buildSpec('F', 'RWD', null, 'I6_NA', id);
-const rear = { x: 0, y: CAMP.WIDE.h, z: -CAMP.WIDE.dist };
+const rear = { x: 0, y: LEVEL_POSE.h, z: -LEVEL_POSE.dist };
 const front = { x: 0, y: 0.02, z: 2.3 };
-const at = (id, xyz) => exteriorSourceGains(spec(id), xyz, CAMP.WIDE);
+const at = (id, xyz) => exteriorSourceGains(spec(id), xyz, LEVEL_POSE);
 assert.equal(exteriorPressureGain(NaN, 5), 1);
 assert.equal(exteriorPressureGain(-1, 5), 1);
 assert.equal(exteriorPressureGain(5, 5), 1);
@@ -16,9 +15,9 @@ close(exteriorPressureGain(40, 20), 0.5, 0.001);
 assert.equal(hasExteriorSources(spec('NIS_S15')), false);
 assert.equal(at('NIS_S15', front), null);
 assert.equal(at('KAZE_GT', front), null);
-assert.equal(exteriorSourceGains({...spec('TOY_86'),sound:'F4_EJ'}, front, CAMP.WIDE),null);
-assert.equal(exteriorSourceGains({...spec('MCL_720S'),dims:undefined}, front, CAMP.WIDE),null);
-assert.equal(exteriorSourceGains(spec('TOY_86'), { ...front, x: NaN }, CAMP.WIDE), null);
+assert.equal(exteriorSourceGains({...spec('TOY_86'),sound:'F4_EJ'}, front, LEVEL_POSE),null);
+assert.equal(exteriorSourceGains({...spec('MCL_720S'),dims:undefined}, front, LEVEL_POSE),null);
+assert.equal(exteriorSourceGains(spec('TOY_86'), { ...front, x: NaN }, LEVEL_POSE), null);
 for (const id of ['TOY_86', 'MCL_720S']) {
   assert.equal(at(id, rear).tail, 1); // no twin-tip duplication at the reference
   assert.equal(at(id, rear).induction, 1);
@@ -39,4 +38,4 @@ for (const id of ['TOY_86', 'MCL_720S']) {
   }
   console.log(id, 'nominal front pressure gains', JSON.stringify(v));
 }
-console.log('PASS exterior geometry: scope, near-field bound, WIDE reference, continuity & lateral symmetry');
+console.log('PASS exterior geometry: scope, near-field bound, level reference, continuity & lateral symmetry');
