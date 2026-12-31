@@ -17,12 +17,12 @@ try {
       return route.fulfill({ contentType: 'text/css', body: '' });
     const file = url.pathname.slice(1) || 'index.html';
     if (url.origin !== 'http://localhost' || !/^[\w./-]+$/.test(file) || file.includes('..')) return route.abort();
-    const asset = /^(tex|sky)\//.test(file) || (file.endsWith('.json') && !file.startsWith('layouts/'));
+    const asset = /^(tex|sky)\//.test(file) || (file.endsWith('.json') && !/^(layouts|launch)\//.test(file));
     return route.fulfill({ path: path.join(asset ? 'assets' : 'dist', file) });
   });
   await page.goto('http://localhost/?q=high&resolution=fixed');
-  for (const action of ['mode:drive', 'car:KAZE_GT', 'start'])
-    await page.locator('[data-launch="' + action + '"]').click();
+  for (const action of ['course:wangan', 'mode:drive', 'step:1', 'car:KAZE_GT', 'take:KAZE_GT', 'start'])
+    await page.locator('[data-launch="' + action + '"]').first().click();
   await page.waitForFunction(() => window.__game?.world.freeDrive, null, { timeout: 120000 });
   await page.keyboard.down('ArrowUp');
   await page.waitForFunction(() => window.__game.car.speed > 1, null, { timeout: 60000 });

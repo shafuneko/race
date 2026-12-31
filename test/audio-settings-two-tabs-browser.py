@@ -31,10 +31,10 @@ def check(browser, base):
         return pg
 
     def command(pg, name):
-        pg.locator(f'#launch [data-launch="{name}"]:visible').first.click()
+        pg.locator(f'#launch [data-launch="{name}"]:visible:not([inert] *)').first.click()
 
     def launch(pg, car):
-        for step in ("mode:timeattack", "step:1", "course:tsukuba1000", "step:2", f"car:{car}", "start"):
+        for step in ("course:tsukuba1000", "mode:timeattack", "step:1", f"car:{car}", f"take:{car}", "start"):
             command(pg, step)
         pg.wait_for_function("""window.__game?.world.t > 0 && __game.audio.ctx?.state === 'running'
             && !document.body.classList.contains('rr-shell')""", timeout=300000)
@@ -55,8 +55,8 @@ def check(browser, base):
     pause(a)
     b = page()
     command(b, "settings")
-    b.locator('#launch [data-setting="volume"]').select_option("0.25")
-    b.locator('#launch [data-setting="engineSynth"]').select_option("lite")
+    b.locator('#launch [data-setting="volume"]').fill("0.25")
+    command(b, "set:engineSynth:lite")
     command(b, "settings")
     launch(b, "NIS_S15")
     assert b.evaluate("__game.settings.engineSynth") == "lite"
@@ -84,7 +84,7 @@ def check(browser, base):
     b.bring_to_front()
     command(b, "settings")
     title_volume=b.locator('#launch [data-setting="volume"]').input_value()
-    title_mode=b.locator('#launch [data-setting="engineSynth"]').input_value()
+    title_mode=b.locator('#launch [data-launch^="set:engineSynth:"][aria-pressed="true"]').get_attribute("data-launch").split(":")[2]
     print("Title in B after both writes:", title_volume, title_mode, flush=True)
     assert after_camera == [.25, "lite", 1], after_camera
     assert after_volume == [.45, "lite", 1], after_volume

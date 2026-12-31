@@ -104,10 +104,8 @@ def launch(browser, url, errors):
     page.add_init_script("let seed=9915; Math.random=()=>((seed=(Math.imul(1664525,seed)+1013904223)>>>0)/4294967296);"
                          "localStorage.setItem('kirishima_v2:r5-v1',JSON.stringify({settings:" + settings + "}));")
     page.goto(url + '?q=' + args.quality, wait_until='domcontentloaded')
-    for action in ['mode:timeattack', 'step:1', 'course:'+args.course, 'step:2', 'car:'+args.car, 'start']:
+    for action in ['course:'+args.course, 'mode:timeattack', 'step:1', 'car:'+args.car, 'take:'+args.car, 'start']:
         button = 'button[data-launch="' + action + '"]'
-        if action.startswith('step:') and page.locator(button+'[aria-current=step]').count():
-            continue
         page.locator(button+':visible:enabled').first.click()
     page.wait_for_function('window.__game?.carView?.loaded', timeout=120000)
     assert page.evaluate('[__game.world.track.layout.id, __game.settings.car, !!__game.composer]') == [

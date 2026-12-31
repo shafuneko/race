@@ -187,13 +187,8 @@ try:
                     prefs = json.dumps({"settings": {"engineSynth": mode, "camera": 0, "camVer": 2, "post": False, "quality": "low"}})
                     pg.add_init_script("localStorage.setItem('kirishima_v2', JSON.stringify(" + prefs + "));")
                     pg.goto(game_url + "/?physics=mf&q=low&car=none", wait_until="domcontentloaded")
-                    for action in ("mode:timeattack","step:1","course:kirishima","step:2","car:NIS_S15","start"):
+                    for action in ("course:kirishima","mode:timeattack","step:1","car:NIS_S15","take:NIS_S15","start"):
                         selector=pg.locator("button[data-launch='" + action + "']:visible:enabled").first
-                        # Automatic panel advance can make the already-satisfied step button redundant.
-                        if action.startswith("step:"):
-                            optional=pg.locator("button[data-launch='" + action + "'][aria-current='step']")
-                            if optional.count():
-                                continue
                         selector.click(timeout=30000)
                     pg.wait_for_function("window.__game?.audio.receiver && __game.audio.ctx.state==='running' && __game.audio.conv.buffer", timeout=60000)
                     pg.evaluate("""() => {const a=__game.audio, rx=a.receiver, orig=rx.applyS15Tail;window._qa={args:null,rx,sim:a.sim};rx.applyS15Tail=function(v,t){_qa.args=v;return orig.call(rx,v,t);};}""")

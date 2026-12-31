@@ -117,8 +117,7 @@ export function createUI(ctx) {
       const sc = Math.min((W - 40) / (b - a), (H - 40) / (d - c2)), ox = (W - (b - a) * sc) / 2, oz = (H - (d - c2) * sc) / 2;
       g.lineJoin = 'round'; g.lineCap = 'round';
       const path = () => { g.beginPath(); pts.forEach(([x, z], i) => { const X = ox + (x - a) * sc, Y = oz + (z - c2) * sc; i ? g.lineTo(X, Y) : g.moveTo(X, Y); }); if (!pts.open) g.closePath(); };
-      g.strokeStyle = 'rgba(3,7,12,.6)'; g.lineWidth = 12; path(); g.stroke();
-      g.strokeStyle = cv.dataset.pv === settings.course ? '#ffd23f' : 'rgba(244,246,248,.9)'; g.lineWidth = 5; path(); g.stroke();
+      g.strokeStyle = cv.dataset.pv === settings.course ? '#fff' : getComputedStyle(document.body).getPropertyValue('--key'); g.lineWidth = 8; path(); g.stroke();
     }
   }
   scoped($('courses'), 'click', (ev) => { const b = ev.target.closest('[data-crs]'); if (!b) return; if (b.dataset.crs === 'city') return show('map'); if (b.dataset.crs === settings.course) return back(); ctx.selectCourse(b.dataset.crs); });
@@ -189,7 +188,7 @@ export function createUI(ctx) {
   // ---------- race result ----------
   function renderResult() {
     const R = ctx.raceResult(); if (!R) return;
-    $('resTitle').textContent = R.playerPos ? `${R.playerPos}位でフィニッシュ` : 'リザルト';
+    $('resTitle').textContent = R.playerPos ? `${R.playerPos}位でゴール` : 'レース結果';
     $('resSub').textContent = `${R.course}／${R.laps}周／CPU ${R.level}`;
     $('resTable').innerHTML = '<tr><th></th><th>ドライバー</th><th>マシン</th><th>タイム</th><th>ベストラップ</th></tr>' + R.rows.map((r, i) =>
       `<tr class="${r.me ? 'me' : ''}"><td class="p">${i + 1}</td><td><span class="sw" style="background:${r.color}"></span>${esc(r.name)}</td><td>${esc(r.car)}</td><td>${esc(r.time)}</td><td>${r.best ? fmtTime(r.best) : '—'}</td></tr>`).join('');
@@ -199,32 +198,32 @@ export function createUI(ctx) {
   const codeName = (e, d) => (d === 'AWD' ? `${e}-4WD` : e + (d === 'FWD' ? 'F' : 'R'));
   function carSVG(sp) {
     const ey = { F: 22, M: 64, R: 94 }[sp.engine];
-    const wh = (x, y, on) => `<rect x="${x}" y="${y}" width="14" height="26" fill="${on ? '#ffd23f' : 'rgba(242,245,249,.25)'}"/>`;
+    const wh = (x, y, on) => `<rect x="${x}" y="${y}" width="14" height="26" rx="3" fill="${on ? 'var(--route)' : 'var(--rule)'}"/>`;
     const fD = sp.drive !== 'RWD', rD = sp.drive !== 'FWD', wf = Math.round(sp.frontWeight * 100);
     return `<svg viewBox="0 0 140 150" role="img" aria-label="${esc(codeName(sp.engine, sp.drive))} レイアウト図">
-      <path d="M40 14 Q70 2 100 14 L104 136 Q70 146 36 136 Z" fill="rgba(242,245,249,.06)" stroke="rgba(242,245,249,.55)" stroke-width="2"/>
+      <path d="M40 14 Q70 2 100 14 L104 136 Q70 146 36 136 Z" fill="var(--sel)" stroke="var(--mut)" stroke-width="2"/>
       ${wh(22, 20, fD)}${wh(104, 20, fD)}${wh(22, 100, rD)}${wh(104, 100, rD)}
-      ${sp.drive === 'AWD' ? '<line x1="70" y1="34" x2="70" y2="112" stroke="#ffd23f" stroke-width="2" stroke-dasharray="4 4"/>' : ''}
-      <rect x="52" y="${ey}" width="36" height="28" fill="#f2f5f9"/><text x="70" y="${ey + 18}" text-anchor="middle" font-family="Barlow Semi Condensed" font-weight="700" font-size="12" fill="#0c1828">ENGINE</text>
-      <text x="70" y="148" text-anchor="middle" font-family="Barlow Semi Condensed" font-size="12" fill="#93a5bb">前 ${wf} : ${100 - wf} 後</text>
+      ${sp.drive === 'AWD' ? '<line x1="70" y1="34" x2="70" y2="112" stroke="var(--route)" stroke-width="3" stroke-dasharray="4 4"/>' : ''}
+      <rect x="52" y="${ey}" width="36" height="28" rx="4" fill="var(--key)"/><text x="70" y="${ey + 18}" text-anchor="middle" font-weight="700" font-size="9" fill="#fff">エンジン</text>
+      <text x="70" y="148" text-anchor="middle" font-size="11" fill="var(--mut)">前 ${wf} : ${100 - wf} 後</text>
     </svg>`;
   }
   let setupDraft = null, setupGroup = null;
   // torque (solid) and power (dashed) curves of the selected engine; turbo shows the full-boost curve
   function curveSVG(sp) {
     const C = sp.torqueCurveFull || sp.torqueCurve, W = 300, H = 110, rMax = Math.max(...C.map((p) => p[0])), tMax = 760, pMax = 800;
-    const X = (r) => 6 + (r / rMax) * (W - 12), Yt = (t) => H - 14 - (t / tMax) * (H - 24), Yp = (p) => H - 14 - (p / pMax) * (H - 24);
+    const X = (r) => 6 + (r / rMax) * (W - 24), Yt = (t) => H - 14 - (t / tMax) * (H - 24), Yp = (p) => H - 14 - (p / pMax) * (H - 24);
     const tp = C.map(([r, t], i) => `${i ? 'L' : 'M'}${X(r).toFixed(1)} ${Yt(t).toFixed(1)}`).join(' ');
     const pp = C.map(([r, t], i) => `${i ? 'L' : 'M'}${X(r).toFixed(1)} ${Yp(t * r / 9549 * 1.36).toFixed(1)}`).join(' ');
     const na = sp.turbo ? sp.torqueCurve.map(([r, t], i) => `${i ? 'L' : 'M'}${X(r).toFixed(1)} ${Yt(t).toFixed(1)}`).join(' ') : '';
     const red = X(sp.redline);
     return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="トルクと出力の曲線">
-      <rect x="${red.toFixed(1)}" y="4" width="${(W - 6 - red).toFixed(1)}" height="${H - 18}" fill="rgba(255,75,62,.12)"/>
-      ${[2000, 4000, 6000, 8000, 10000].filter((r) => r <= rMax).map((r) => `<line x1="${X(r)}" x2="${X(r)}" y1="4" y2="${H - 14}" stroke="rgba(242,245,249,.08)"/><text x="${X(r)}" y="${H - 2}" text-anchor="middle" font-size="10" fill="#93a5bb" font-family="Barlow Semi Condensed">${r / 1000}k</text>`).join('')}
-      ${na ? `<path d="${na}" fill="none" stroke="rgba(242,245,249,.3)" stroke-width="1.5" stroke-dasharray="2 3"/>` : ''}
-      <path d="${pp}" fill="none" stroke="#ffd23f" stroke-width="1.8" stroke-dasharray="5 3"/>
-      <path d="${tp}" fill="none" stroke="#f2f5f9" stroke-width="2.2"/>
-      <text x="8" y="14" font-size="11" fill="#f2f5f9" font-family="Barlow Semi Condensed">トルク</text><text x="48" y="14" font-size="11" fill="#ffd23f" font-family="Barlow Semi Condensed">出力</text>${sp.turbo ? '<text x="80" y="14" font-size="11" fill="#93a5bb" font-family="Barlow Semi Condensed">点線=過給なし</text>' : ''}
+      <rect x="${red.toFixed(1)}" y="4" width="${(X(rMax) - red).toFixed(1)}" height="${H - 18}" fill="var(--hot)" opacity=".5"/>
+      ${[2000, 4000, 6000, 8000, 10000].filter((r) => r <= rMax).map((r) => `<line x1="${X(r)}" x2="${X(r)}" y1="4" y2="${H - 14}" stroke="var(--rule)"/><text x="${X(r)}" y="${H - 2}" text-anchor="middle">${r}</text>`).join('')}
+      ${na ? `<path d="${na}" fill="none" stroke="var(--mut)" stroke-width="1.5" stroke-dasharray="2 3"/>` : ''}
+      <path d="${pp}" fill="none" stroke="var(--key)" stroke-width="2.4"/>
+      <path d="${tp}" fill="none" stroke="var(--ink)" stroke-width="2.4"/>
+      <text x="8" y="14" style="fill:var(--ink)">トルク</text><text x="46" y="14" style="fill:var(--key)">出力</text>${sp.turbo ? '<text x="76" y="14">点線は過給なし</text>' : ''}
     </svg>`;
   }
   function renderMotors() {
@@ -324,7 +323,7 @@ export function createUI(ctx) {
   function effectiveSetting(key) {
     if (key === 'quality') return ctx.effectiveQuality ?? settings.quality;
     if (key === 'rumble') return rumbleLevel(settings[key]);
-    if (key === 'tele') return settings[key] !== false;
+    if (key === 'tele' || key === 'turnGuide') return settings[key] !== false;
     if (key === 'line' || key === 'wheelMode' || key === 'tilt') return !!settings[key];
     return settings[key];
   }
@@ -346,7 +345,7 @@ export function createUI(ctx) {
     $('setBody').innerHTML = `<p class="bindnote">${pads.length ? 'コントローラー接続中: ' + pads.map((p) => esc(p.id.replace(/\(.*\)/, '').trim() || 'Gamepad')).join(' / ') : 'コントローラー未接続（ボタンを押すと認識されます）'}</p>
       <div class="bindt"><span></span><b>キーボード</b><b>コントローラー</b>
       ${ACTIONS.map(([a, n]) => `<span>${n}</span><button class="bk" data-bk="${a}">${esc((B.key[a] || []).map(keyLabel).join(' / ') || '—')}</button><button class="bp" data-bp="${a}">${esc(padCell(a))}</button>`).join('')}
-      </div><div class="gbtns"><button class="ghost" id="bindReset">標準に戻す</button><span class="sub" style="color:var(--mute);font-size:13px">ボタンを押してから、割り当てたいキー・ボタン・軸（ペダルやハンドル）を操作。Escで取り消し</span></div>`;
+      </div><div class="gbtns"><button class="ghost" id="bindReset">標準に戻す</button><span class="sub" style="color:var(--mut);font-size:13px">ボタンを押してから、割り当てたいキー・ボタン・軸（ペダルやハンドル）を操作。Escで取り消し</span></div>`;
   }
   function startCapture(kind, act, btn) {
     cancelCapture();
@@ -446,11 +445,12 @@ export function createUI(ctx) {
       })(),
       gyro: [gyroRow(!!settings.wheelMode),
         ['操作プレビュー','コントローラー角 × 倍率 = 仮想ハンドル角。前輪の最大舵角は車両設定に従います。',
-          '<div data-gyro-preview style="text-align:center;min-width:105px"><svg width="90" height="90" viewBox="0 0 90 90" aria-hidden="true" style="display:block;margin:auto"><g data-gyro-wheel style="transform-origin:45px 45px" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="45" cy="45" r="35" stroke-width="8"/><path d="M14 37 L45 47 L76 37 M45 47 L45 77" stroke-width="7"/><circle cx="45" cy="47" r="8" fill="currentColor"/><path d="M45 10 L45 16" stroke="#ffd23f" stroke-width="4"/></g></svg><output data-gyro-meter>入力待ち</output></div>'],
+          '<div data-gyro-preview style="text-align:center;min-width:105px"><svg width="90" height="90" viewBox="0 0 90 90" aria-hidden="true" style="display:block;margin:auto"><g data-gyro-wheel style="transform-origin:45px 45px" fill="none" stroke="currentColor" stroke-linecap="round"><circle cx="45" cy="45" r="35" stroke-width="8"/><path d="M14 37 L45 47 L76 37 M45 47 L45 77" stroke-width="7"/><circle cx="45" cy="47" r="8" fill="currentColor"/><path d="M45 10 L45 16" stroke="var(--route)" stroke-width="4"/></g></svg><output data-gyro-meter>入力待ち</output></div>'],
           ...(gyro.isSwitch() ? [['ハンドル倍率', '1.00× なら、コントローラーを回した角度と仮想ハンドルの角度が同じです。', rng('nsGyroWheelRatio', 0.25, 4, 0.05, 1, '×')]] : []),
       ],
       view: [
         ['カメラ', 'Cキーでも切り替え。ワイド＝広角で外側が流れる／固定＝車の向きと完全に連動', seg('camera', [[0, 'ワイド'], [1, '追従'], [2, '近接'], [3, '固定'], [4, 'ボンネット'], [5, 'バンパー']])],
+        ['コーナー案内', '次のコーナーの向き・きつさ・速度の目安を左上に表示', seg('turnGuide', [[true, 'ON'], [false, 'OFF']])],
         ['ゴースト', '自己ベストの走りを半透明で表示', seg('ghost', [[true, 'ON'], [false, 'OFF']])],
         ['走行ライン', '緑=加速 黄=維持 赤=ブレーキ', seg('line', [[true, 'ON'], [false, 'OFF']])],
         ['テレメトリー', 'タイヤ温度・内圧・Gメーター', seg('tele', [[true, 'ON'], [false, 'OFF']])],
@@ -473,7 +473,7 @@ export function createUI(ctx) {
         <kbd>パッド</kbd><span>RT アクセル / LT ブレーキ / 左スティックで操舵 / RB シフトアップ・LB シフトダウン（AT 維持） / B サイドブレーキ / 右スティックを右へ倒すと右、手前へ倒すと後方（離すと戻る） / Y カメラ切替 / ↓ リトライ / START ポーズ</span>
         <kbd>変更</kbd><span>設定 → 割り当て で、キー・ボタン・軸（ハンドルコントローラーやペダル）を自由に割り当てられます</span>
       </div>
-      <p style="margin-top:22px;font-size:12px;color:var(--mute);line-height:1.6">エンジン音は燃焼と排気の流れを物理計算して生成しています。標準音源は <a href="firing-order.LICENSE.txt" target="_blank" rel="noopener">firing-order（Meenic, MIT License）</a> を使用しています。予備音源の手法と排気のインパルス応答は engine-sim（AngeTheGreat, MIT License）に基づきます。</p>`;
+      <p style="margin-top:22px;font-size:12px;color:var(--mut);line-height:1.6">エンジン音は燃焼と排気の流れを物理計算して生成しています。標準音源は <a href="firing-order.LICENSE.txt" target="_blank" rel="noopener">firing-order（Meenic, MIT License）</a> を使用しています。予備音源の手法と排気のインパルス応答は engine-sim（AngeTheGreat, MIT License）に基づきます。</p>`;
       return;
     }
     $('setBody').innerHTML = rows[setTab].map(([t, s, c, gyroReady]) => `<div class="opt"><p>${t}${s ? `<small${gyroReady ? ' data-gyro-ready' : ''}>${s}</small>` : ''}</p>${c}</div>`).join('');

@@ -47,8 +47,7 @@ with sync_playwright() as p:
             payload=json.dumps({"course":course,"quality":quality,"post":False})
             pg.add_init_script("localStorage.setItem('kirishima_v2',JSON.stringify({settings:"+payload+"}));Math.random=(()=>{let a=617288;return()=>{a=(1664525*a+1013904223)>>>0;return a/4294967296}})();")
             pg.goto(f"{BASE}/{variant}/index.html?q={quality}",wait_until="domcontentloaded",timeout=90000)
-            for act in ["mode:timeattack","step:1",f"course:{course}","step:2","car:NIS_S15","start"]:
-                if act.startswith("step:") and pg.locator('button[data-launch="'+act+'"][aria-current="step"]').count(): continue
+            for act in [f"course:{course}","mode:timeattack","step:1","car:NIS_S15","take:NIS_S15","start"]:
                 pg.locator('button[data-launch="'+act+'"]:visible:enabled').first.click(timeout=30000)
             pg.wait_for_function("window.__game?.world?.track && window.__game?.scene?.userData?.sky",timeout=120000)
             pg.evaluate("window.requestAnimationFrame=()=>0")

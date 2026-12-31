@@ -1,5 +1,7 @@
-// HUD: timing, live delta, sectors, rev-arc instrument (canvas), tyre/G telemetry (canvas), minimap, toasts, lap card.
-// Everything is thin white type + hairline instruments over soft scrims; the overlay sways slightly with g-forces.
+// HUD: the turn ahead, timing, live delta, sectors, the meter (canvas), tyre/G telemetry (canvas), the map, toasts, lap card.
+// Everything lies on the plates of the navigation, in its day or night colours; the overlay sways slightly with g-forces.
+import { TurnGuide, turnArrow, turnName } from './turn-guide.js';
+
 export function fmtTime(t, sign = false) {
   if (t == null || !isFinite(t)) return '-:--.---';
   const neg = t < 0; t = Math.abs(t);
@@ -46,9 +48,14 @@ export function tempColor(T, opt = 92) {
 }
 
 const $ = (id) => document.getElementById(id);
-const FONT = '"Barlow Semi Condensed", "Arial Narrow", sans-serif';
-const WHITE = '#f4f6f8';
-const NLED = 13;
+const FONT = '"BIZ UDPGothic", "Hiragino Kaku Gothic ProN", Meiryo, sans-serif';
+// The plates' colours for the canvases, by day or by night.
+function palette() {
+  const c = getComputedStyle(document.body), v = (n) => c.getPropertyValue(n).trim();
+  const dark = document.body.classList.contains('rr-night');
+  return { ink: v('--ink'), mut: v('--mut'), pan: v('--pan'), rule: v('--rule'), sel: v('--sel'), key: v('--key'), hot: v('--hot'), good: v('--good'), bad: v('--bad'), amber: v('--amber'), route: v('--route'),
+    land: dark ? '#22344a' : '#dbe6cc', road: dark ? '#4a6180' : '#ffffff', edge: dark ? '#16263a' : '#b9c4a6' };
+}
 
 function hiDPI(can, w, h) {
   const dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -67,6 +74,8 @@ export class HUD {
     this.sway = $('sway');
     this.dash = $('dash'); this.tele = $('tele');
     this.map = $('minimap'); this.mCtx = this.map.getContext('2d');
+    this.turnEl = $('turn'); this.turnNext = $('turnNext'); this.guide = track.layout.id === 'city' ? null : new TurnGuide(track);
+    this.ink = palette();
     this._buildMap();
     this.toastT = 0; this.cardT = 0;
     this.gTrail = [];
@@ -80,125 +89,98 @@ export class HUD {
   }
 
   _setupCanvases() {
+    this.ink = palette();
     this.dg = hiDPI(this.dash, 560, 150).g;
     this.tg = hiDPI(this.tele, 230, 128).g;
     this._dashKey = '';
   }
 
-  // ---------- centre cluster (bottom centre, GT-style) ----------
-  // A flat, gently curved rev bar of slanted segments across the top (white -> amber -> red, the whole bar flashes
-  // blue at the shift point), the speed big in the middle with the gear in its own box beside it, brake / throttle
-  // columns at the two ends, driver aids along the bottom edge.
+  // ---------- meter (bottom centre) ----------
+  // The rev bar across the top (it turns magenta at the shift point), the speed big in the middle with the gear on its blue plate beside it,
+  // brake / throttle columns at the two ends, driver aids along the bottom edge.
   _geom(spec) {
-    const W = 560, H = 150, x0 = 62, x1 = 498, NS = 44;
     const lim = spec.limiterRpm || spec.limiter || spec.redline + 200;
-    const maxR = Math.ceil((lim + 300) / 1000) * 1000;
-    const yAt = (x) => 30 + 0.00014 * (x - 280) * (x - 280);
-    return { W, H, x0, x1, NS, maxR, yAt };
+    return { W: 560, H: 150, x0: 62, x1: 498, maxR: Math.ceil((lim + 300) / 1000) * 1000 };
   }
   _dashStatic(spec) {
     const key = spec.redline + ':' + (spec.limiterRpm || spec.limiter);
     if (this._dashKey === key && this._dashBg) return this._dashBg;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const { W, H, x0, x1, NS, maxR, yAt } = this._geom(spec);
+    const dpr = Math.min(2, window.devicePixelRatio || 1), P = this.ink;
+    const { W, H, x0, x1, maxR } = this._geom(spec);
     const c = this._dashBg || document.createElement('canvas');
     c.width = W * dpr; c.height = H * dpr;
     const g = c.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0); g.clearRect(0, 0, W, H);
     // rpm numerals over the bar, every 1000
-    g.font = `500 13px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-    for (let r = 1000; r <= maxR; r += 1000) {
-      const x = x0 + (x1 - x0) * r / maxR;
-      g.fillStyle = r >= spec.redline ? '#ff6b5e' : 'rgba(244,246,248,.62)';
-      g.fillText(String(r / 1000), x, yAt(x) - 11);
-    }
-    // redline hairline under the bar
+    g.font = `700 12px ${FONT}`; g.textAlign = 'center'; g.textBaseline = 'alphabetic';
+    for (let r = 1000; r <= maxR; r += 1000) { g.fillStyle = r >= spec.redline ? P.bad : P.mut; g.fillText(String(r / 1000), x0 + (x1 - x0) * r / maxR, 17); }
+    // the bar's groove, with the red zone marked
     const xr = x0 + (x1 - x0) * spec.redline / maxR;
-    g.strokeStyle = '#ff4b3e'; g.lineWidth = 2; g.beginPath();
-    for (let x = xr; x <= x1; x += 4) { const y = yAt(x) + 12; x === xr ? g.moveTo(x, y) : g.lineTo(x, y); }
-    g.stroke();
-    // gear box frame + pedal column tracks
-    g.strokeStyle = 'rgba(244,246,248,.28)'; g.lineWidth = 1.5; g.beginPath(); g.roundRect(386, 62, 48, 54, 6); g.stroke();
-    for (const x of [40, 518]) { g.fillStyle = 'rgba(244,246,248,.12)'; g.fillRect(x - 3, 56, 6, 70); }
-    g.font = `600 10px ${FONT}`; g.fillStyle = 'rgba(244,246,248,.45)'; g.textAlign = 'center';
-    g.fillText('BRK', 40, 140); g.fillText('THR', 518, 140);
+    g.save(); g.beginPath(); g.roundRect(x0, 23, x1 - x0, 14, 7); g.clip(); g.fillStyle = P.rule; g.fillRect(x0, 23, x1 - x0, 14); g.fillStyle = P.hot; g.fillRect(xr, 23, x1 - xr, 14); g.restore();
+    for (const x of [34, 526]) { g.fillStyle = P.rule; g.beginPath(); g.roundRect(x - 6, 24, 12, 96, 6); g.fill(); }
+    g.font = `700 11px ${FONT}`; g.fillStyle = P.mut; g.fillText('BRK', 34, 136); g.fillText('THR', 526, 136);
     this._dashBg = c; this._dashKey = key;
     return c;
   }
 
   _drawDash(dt, car, settings, controls) {
-    const g = this.dg, spec = car.spec;
-    const { W, H, x0, x1, NS, maxR, yAt } = this._geom(spec);
+    const g = this.dg, spec = car.spec, P = this.ink;
+    const { W, H, x0, x1, maxR } = this._geom(spec);
     g.clearRect(0, 0, W, H);
     g.drawImage(this._dashStatic(spec), 0, 0, W, H);
     this._rpmS += (car.rpm - this._rpmS) * Math.min(1, dt * 30);
-    const rpm = this._rpmS, red = spec.redline;
-    const shiftStart = red - 2200, shiftPt = red - 150;
-    const flash = car.rpm > shiftPt && car.gear > 0;
+    const rpm = Math.max(0, Math.min(maxR, this._rpmS)), red = spec.redline;
+    const flash = car.rpm > red - 150 && car.gear > 0;
     const blink = flash && (performance.now() % 120 < 60);
-    // rev bar: slanted segments
-    const segW = (x1 - x0) / NS;
-    for (let i = 0; i < NS; i++) {
-      const r0 = maxR * i / NS, xa = x0 + segW * i + 1.2, xb = xa + segW - 2.4, ya = yAt(xa), yb = yAt(xb);
-      const lit = rpm > r0 + maxR / NS * 0.3;
-      let col = 'rgba(244,246,248,.13)';
-      if (lit) col = flash ? (blink ? '#5cc4ff' : 'rgba(92,196,255,.35)') : r0 >= red ? '#ff4b3e' : r0 >= shiftStart ? '#ffb23f' : '#f4f6f8';
-      g.fillStyle = col;
-      const h = 9 + 6 * (i / NS);                     // the bar thickens toward the top end
-      g.beginPath(); g.moveTo(xa + 3, ya - h / 2); g.lineTo(xb + 3, yb - h / 2); g.lineTo(xb - 3, yb + h / 2); g.lineTo(xa - 3, ya + h / 2); g.closePath(); g.fill();
-    }
-    // speed (hero) and gear
-    const kmh = hudSpeedKmh(car);
+    // rev bar
+    g.save(); g.beginPath(); g.roundRect(x0, 23, x1 - x0, 14, 7); g.clip();
+    g.fillStyle = flash ? (blink ? P.route : P.hot) : rpm >= red - 2200 ? P.amber : P.key; g.fillRect(x0, 23, (x1 - x0) * rpm / maxR, 14); g.restore();
+    // speed and gear
     g.textAlign = 'center'; g.textBaseline = 'alphabetic';
-    g.font = `600 70px ${FONT}`; g.fillStyle = WHITE;
-    g.fillText(String(kmh), 280, 112);
-    g.font = `500 12px ${FONT}`; g.fillStyle = 'rgba(244,246,248,.55)'; g.fillText('km/h', 280, 127);
+    g.font = `700 70px ${FONT}`; g.fillStyle = P.ink; g.fillText(String(hudSpeedKmh(car)), 275, 108);
+    g.font = `400 13px ${FONT}`; g.fillStyle = P.mut; g.textAlign = 'left'; g.fillText('km/h', 353, 107);
     const gear = car.gear === -1 ? 'R' : car.gear === 0 ? 'N' : String(car.gear);
-    if (flash) { g.fillStyle = blink ? 'rgba(92,196,255,.9)' : 'rgba(92,196,255,.25)'; g.beginPath(); g.roundRect(386, 62, 48, 54, 6); g.fill(); }
-    g.font = `600 46px ${FONT}`; g.fillStyle = flash && blink ? '#06121f' : WHITE; g.fillText(gear, 410, 106);
-    g.font = `500 10px ${FONT}`; g.fillStyle = 'rgba(244,246,248,.5)'; g.fillText(car.auto ? 'AUTO' : 'MANUAL', 410, 128);
-    // rpm readout (small, left of the speed)
-    g.textAlign = 'right'; g.font = `500 18px ${FONT}`; g.fillStyle = 'rgba(244,246,248,.8)';
-    g.fillText(String(Math.round(rpm / 10) * 10), 180, 84);
-    g.font = `500 10px ${FONT}`; g.fillStyle = 'rgba(244,246,248,.45)'; g.fillText('RPM', 180, 97);
+    g.textAlign = 'center'; g.fillStyle = flash && blink ? P.route : P.key; g.beginPath(); g.roundRect(402, 50, 58, 60, 9); g.fill();
+    g.font = `700 44px ${FONT}`; g.fillStyle = '#fff'; g.fillText(gear, 431, 96);
+    g.font = `700 11px ${FONT}`; g.fillStyle = P.mut; g.textAlign = 'left'; g.fillText(car.auto ? 'AT' : 'MT', 467, 107);
+    // engine speed, and boost where there is a turbo
+    g.textAlign = 'right'; g.font = `700 19px ${FONT}`; g.fillStyle = P.ink; g.fillText(String(Math.round(this._rpmS / 10) * 10), 150, 70);
+    g.font = `400 11px ${FONT}`; g.fillStyle = P.mut; g.textAlign = 'left'; g.fillText('rpm', 154, 70);
+    if (spec.turbo) {
+      const b = Math.max(0, Math.min(1, car.boost || 0));
+      g.fillText('過給', 68, 101); g.fillText('bar', 154, 101); g.textAlign = 'right'; g.font = `700 15px ${FONT}`; g.fillStyle = P.ink; g.fillText((b * 1.1).toFixed(1), 150, 101);
+      g.fillStyle = P.rule; g.beginPath(); g.roundRect(68, 79, 104, 6, 3); g.fill(); if (b > .03) { g.fillStyle = P.key; g.beginPath(); g.roundRect(68, 79, 104 * b, 6, 3); g.fill(); }
+    }
     // pedal columns (amber while ABS / TC work)
     const thr = car.input.throttle, brk = car.input.brake;
     let absOn = false; for (const w of car.wheels) if (w.absP < 0.98) absOn = true;
     const tc = tcIndicator(car), tcOn = tc.active;
-    g.fillStyle = absOn ? '#ffb23f' : '#ff4b3e'; g.fillRect(37, 126 - 70 * brk, 6, 70 * brk);
-    g.fillStyle = tcOn ? '#ffb23f' : '#2bd27e'; g.fillRect(515, 126 - 70 * thr, 6, 70 * thr);
-    // boost (turbo only): a thin gauge under the rpm readout
-    if (spec.turbo) {
-      const b = Math.max(0, Math.min(1, car.boost || 0));
-      g.fillStyle = 'rgba(244,246,248,.14)'; g.fillRect(100, 106, 80, 4); g.fillStyle = '#5cc4ff'; g.fillRect(100, 106, 80 * b, 4);
-      g.textAlign = 'right'; g.font = `500 11px ${FONT}`; g.fillStyle = 'rgba(244,246,248,.6)'; g.fillText('BOOST ' + (b * 1.1).toFixed(1), 180, 122);
-    }
+    for (const [x, v, col] of [[34, brk, absOn ? P.amber : P.bad], [526, thr, tcOn ? P.amber : P.good]]) if (v > .01) { g.save(); g.beginPath(); g.roundRect(x - 6, 24, 12, 96, 6); g.clip(); g.fillStyle = col; g.fillRect(x - 6, 120 - 96 * v, 12, 96 * v); g.restore(); }
     // aids along the bottom edge
-    g.font = `600 12px ${FONT}`; g.textAlign = 'left'; g.textBaseline = 'alphabetic';
+    g.font = `700 11.5px ${FONT}`; g.textAlign = 'left';
     const chip = (x, txt, on, hot) => {
-      const w = g.measureText(txt).width + 12;
-      g.fillStyle = hot ? '#ffb23f' : on ? 'rgba(244,246,248,.16)' : 'rgba(244,246,248,.05)'; g.beginPath(); g.roundRect(x, 132, w, 15, 3); g.fill();
-      g.fillStyle = hot ? '#06121f' : on ? WHITE : 'rgba(244,246,248,.35)'; g.fillText(txt, x + 6, 143.5); return x + w + 6;
+      const w = g.measureText(txt).width + 14;
+      if (on || hot) { g.fillStyle = hot ? P.amber : P.sel; g.beginPath(); g.roundRect(x, 121, w, 19, 5); g.fill(); }
+      g.globalAlpha = on || hot ? 1 : .55; g.fillStyle = hot ? '#17222d' : on ? P.ink : P.mut; g.fillText(txt, x + 7, 134.5); g.globalAlpha = 1; return x + w + 5;
     };
-    const lvlTxt = 'STEER ' + ({ strong: 'S', std: 'M', light: 'L', off: '–' })[settings.steerAssist === false ? 'off' : settings.assistLevel];
-    const totalW = ['ABS', tc.label, 'DRIFT', lvlTxt].reduce((a, t) => a + g.measureText(t).width + 18, -6);
+    const lvl = settings.steerAssist === false ? 'off' : settings.assistLevel;
+    const lvlTxt = 'STEER ' + ({ strong: 'S', std: 'M', light: 'L', off: '–' })[lvl];
+    const totalW = ['ABS', tc.label, 'DRIFT', lvlTxt].reduce((a, t) => a + g.measureText(t).width + 19, -5);
     let x = 280 - totalW / 2;
     x = chip(x, 'ABS', car.abs, absOn);
     x = chip(x, tc.label, car.tc, tcOn);
     const drift = driftIndicator(car, settings, controls);
     x = chip(x, 'DRIFT', drift.on, drift.active);
-    const lvl = settings.steerAssist === false ? 'off' : settings.assistLevel;
-    chip(x, 'STEER ' + ({ strong: 'S', std: 'M', light: 'L', off: '–' })[lvl], lvl !== 'off', false);
+    chip(x, lvlTxt, lvl !== 'off', false);
   }
 
   // ---------- tyres (top view) + G ----------
   _drawTele(dt, car) {
-    const g = this.tg; g.clearRect(0, 0, 230, 128);
+    const g = this.tg, P = this.ink; g.clearRect(0, 0, 230, 128);
     // car outline
-    const bx = 34, by = 18, bw = 46, bh = 94;
-    g.strokeStyle = 'rgba(244,246,248,.35)'; g.lineWidth = 1.2;
+    const bx = 46, by = 17, bw = 42, bh = 94;
+    g.strokeStyle = P.mut; g.lineWidth = 1.4;
     g.beginPath(); g.roundRect(bx, by, bw, bh, [16, 16, 8, 8]); g.stroke();
     const pos = { 0: [bx - 9, by + 8], 1: [bx + bw - 7, by + 8], 2: [bx - 9, by + bh - 36], 3: [bx + bw - 7, by + bh - 36] };
-    g.font = `500 14px ${FONT}`;
     for (const w of car.wheels) {
       const th = w.therm; const [x, y] = pos[w.i] || pos[0];
       const order = w.left ? [2, 1, 0] : [0, 1, 2];
@@ -207,16 +189,16 @@ export class HUD {
       for (let k = 0; k < 3; k++) sm[k] += (th.zone[k] - sm[k]) * 0.06;
       for (let k = 0; k < 3; k++) { g.fillStyle = tempColor(sm[order[k]], th.optT); g.fillRect(x + k * 5.4, y, 4.6, 28); }
       const u = Math.min(1.6, w.util);
-      if (w.contact && u > 0.85) { g.strokeStyle = u > 1.05 ? '#ff4b3e' : '#ffb23f'; g.lineWidth = 1.5; g.strokeRect(x - 2.5, y - 2.5, 20.5, 33); }
+      if (w.contact && u > 0.85) { g.strokeStyle = u > 1.05 ? P.bad : P.amber; g.lineWidth = 2; g.strokeRect(x - 2.5, y - 2.5, 20.5, 33); }
       const T = Math.round((sm[0] + sm[1] + sm[2]) / 3);
-      g.textAlign = w.left ? 'right' : 'left'; g.fillStyle = WHITE;
-      const tx = w.left ? x - 6 : x + 23;
-      g.font = `500 15px ${FONT}`; g.fillText(T + '°', tx, y + 13);
-      g.font = `400 11px ${FONT}`; g.fillStyle = 'rgba(244,246,248,.55)'; g.fillText((th.pressure / 100).toFixed(2), tx, y + 27);
+      g.textAlign = w.left ? 'right' : 'left'; g.fillStyle = P.ink;
+      const tx = w.left ? x - 5 : x + 21;
+      g.font = `700 13px ${FONT}`; g.fillText(T + '°', tx, y + 12);
+      g.font = `400 11px ${FONT}`; g.fillStyle = P.mut; g.fillText((th.pressure / 100).toFixed(2), tx, y + 26);
     }
     // G (felt direction: left turn pushes the dot right, braking pushes it up)
-    const cx = 176, cy = 62, Rg = 44, S = 2;
-    g.strokeStyle = 'rgba(244,246,248,.22)'; g.lineWidth = 1;
+    const cx = 178, cy = 56, Rg = 42, S = 2;
+    g.strokeStyle = P.rule; g.lineWidth = 1.4;
     for (const r of [1, 2]) { g.beginPath(); g.arc(cx, cy, Rg * r / S, 0, 7); g.stroke(); }
     g.beginPath(); g.moveTo(cx - Rg, cy); g.lineTo(cx + Rg, cy); g.moveTo(cx, cy - Rg); g.lineTo(cx, cy + Rg); g.stroke();
     const a = car.acc;
@@ -224,11 +206,11 @@ export class HUD {
     const lon = (a.x * car.fwd.x + a.y * car.fwd.y + a.z * car.fwd.z) / 9.81;
     this._gs[0] += (lat - this._gs[0]) * Math.min(1, dt * 12); this._gs[1] += (lon - this._gs[1]) * Math.min(1, dt * 12);
     this.gTrail.push([this._gs[0], this._gs[1]]); if (this.gTrail.length > 40) this.gTrail.shift();
-    g.fillStyle = 'rgba(244,246,248,.25)';
+    g.globalAlpha = .4; g.fillStyle = P.key;
     for (const p of this.gTrail) g.fillRect(cx + p[0] / S * Rg - 1, cy + p[1] / S * Rg - 1, 2, 2);
-    g.fillStyle = WHITE; g.beginPath(); g.arc(cx + this._gs[0] / S * Rg, cy + this._gs[1] / S * Rg, 4, 0, 7); g.fill();
-    g.font = `500 14px ${FONT}`; g.textAlign = 'center'; g.fillStyle = WHITE;
-    g.fillText(Math.hypot(this._gs[0], this._gs[1]).toFixed(2) + ' G', cx, 124);
+    g.globalAlpha = 1; g.beginPath(); g.arc(cx + this._gs[0] / S * Rg, cy + this._gs[1] / S * Rg, 5, 0, 7); g.fill();
+    g.font = `700 14px ${FONT}`; g.textAlign = 'center'; g.fillStyle = P.ink;
+    g.fillText(Math.hypot(this._gs[0], this._gs[1]).toFixed(2) + ' G', cx, 119);
   }
 
   _buildMap() {
@@ -239,32 +221,51 @@ export class HUD {
       this.mapT = () => [W / 2, H / 2]; this.mapBg = null;
       return;
     }
-    let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9;
-    for (let i = 0; i < tr.N; i++) { if (tr.hiddenI && tr.hiddenI[i]) continue; minx = Math.min(minx, tr.x[i]); maxx = Math.max(maxx, tr.x[i]); minz = Math.min(minz, tr.z[i]); maxz = Math.max(maxz, tr.z[i]); }
-    const pad = 24, sc = Math.min((W - pad * 2) / (maxx - minx), (H - pad * 2) / (maxz - minz));
-    const ox = (W - (maxx - minx) * sc) / 2, oz = (H - (maxz - minz) * sc) / 2;
-    this.mapT = (x, z) => [ox + (x - minx) * sc, oz + (z - minz) * sc];
-    const c = document.createElement('canvas'); c.width = W; c.height = H;
-    const g = c.getContext('2d'); g.lineJoin = 'round'; g.lineCap = 'round';
-    const path = (a, b) => { g.beginPath(); let pen = false; for (let i = a; i <= b; i += 2) { if (tr.hiddenI && tr.hiddenI[i % tr.N]) { pen = false; continue; } const p = this.mapT(tr.x[i % tr.N], tr.z[i % tr.N]); pen ? g.lineTo(p[0], p[1]) : g.moveTo(p[0], p[1]); pen = true; } if (!tr.sprint) g.closePath(); };
-    g.strokeStyle = 'rgba(3,7,12,.55)'; g.lineWidth = 11; path(0, tr.N); g.stroke();
-    g.strokeStyle = 'rgba(244,246,248,.9)'; g.lineWidth = 4; path(0, tr.N); g.stroke();
-    // sector boundaries + start line
-    const tick = (s, col, len) => {
-      const p = tr.poseAt(s, 0); const q = this.mapT(p.x, p.z); const q2 = this.mapT(p.x + Math.cos(p.yaw) * 1, p.z - Math.sin(p.yaw) * 1);
-      const dx = q2[0] - q[0], dy = q2[1] - q[1], l = Math.hypot(dx, dy) || 1;
-      g.strokeStyle = col; g.lineWidth = 3; g.beginPath(); g.moveTo(q[0] - dx / l * len, q[1] - dy / l * len); g.lineTo(q[0] + dx / l * len, q[1] + dy / l * len); g.stroke();
-    };
-    try { for (const s of tr.layout.sectors || []) tick(s, 'rgba(244,246,248,.7)', 7); tick(tr.layout.startS, '#ffd23f', 11); if (tr.sprint) tick(tr.sprint.finishS, '#ff4d6d', 11); } catch (e) { /* layout without poses */ }
-    this.mapBg = c;
+    // The course as one line on the ground, for the map that turns with the car; and once more small, for its corner.
+    let minx = 1e9, maxx = -1e9, minz = 1e9, maxz = -1e9; const way = new Path2D(), step = Math.max(1, Math.round(3 / tr.ds)); let pen = false;
+    for (let i = 0; i < tr.N; i += step) {
+      if (tr.hiddenI && tr.hiddenI[i]) { pen = false; continue; }
+      const x = tr.x[i], z = tr.z[i]; minx = Math.min(minx, x); maxx = Math.max(maxx, x); minz = Math.min(minz, z); maxz = Math.max(maxz, z); pen ? way.lineTo(x, z) : way.moveTo(x, z); pen = true;
+    }
+    if (!tr.sprint) way.closePath(); this.way = way;
+    const size = 148, sc = Math.min((size - 24) / (maxx - minx), (size - 24) / (maxz - minz)), ox = W - 12 - size / 2 - (minx + maxx) / 2 * sc, oz = 12 + size / 2 - (minz + maxz) / 2 * sc;
+    this.mapT = (x, z) => [ox + x * sc, oz + z * sc]; this.mapScale = sc; this.mapAt = [ox, oz]; this.mapSize = size;
+    // sector boundaries, start and finish, as strokes across the road
+    this.lines = []; const mark = (s, col) => { const p = tr.poseAt(s, 0); this.lines.push([p.x, p.z, Math.cos(p.yaw), -Math.sin(p.yaw), col]); };
+    try { for (const s of tr.layout.sectors || []) mark(s, 0); mark(tr.layout.startS, 1); if (tr.sprint) mark(tr.sprint.finishS, 1); } catch (e) { /* layout without poses */ }
+  }
+  // Heading up, the car a third from the bottom; the whole course stays in the corner with everyone on it.
+  _drawMap(m, car, ghostPos) {
+    const W = this.map.width, H = this.map.height, P = this.ink, k = 1.05, cx = W / 2, cy = H * .7, turn = Math.atan2(car.fwd.x, car.fwd.z) + Math.PI, cs = Math.cos(turn), sn = Math.sin(turn);
+    m.setTransform(1, 0, 0, 1, 0, 0); m.fillStyle = P.land; m.fillRect(0, 0, W, H); m.lineJoin = m.lineCap = 'round';
+    m.setTransform(k * cs, k * sn, -k * sn, k * cs, cx - k * (car.pos.x * cs - car.pos.z * sn), cy - k * (car.pos.x * sn + car.pos.z * cs));
+    m.strokeStyle = P.edge; m.lineWidth = 30; m.stroke(this.way); m.strokeStyle = P.road; m.lineWidth = 26; m.stroke(this.way); m.strokeStyle = P.route; m.lineWidth = 13; m.stroke(this.way);
+    m.lineCap = 'butt'; for (const [x, z, a, b, main] of this.lines) { m.strokeStyle = main ? P.ink : P.road; m.lineWidth = main ? 6 : 4; m.beginPath(); m.moveTo(x - a * 14, z - b * 14); m.lineTo(x + a * 14, z + b * 14); m.stroke(); }
+    m.setTransform(1, 0, 0, 1, 0, 0);
+    const at = (x, z) => { const a = (x - car.pos.x) * k, b = (z - car.pos.z) * k; return [cx + a * cs - b * sn, cy + a * sn + b * cs]; }, dot = ([x, y], r, col) => { m.fillStyle = col; m.strokeStyle = '#fff'; m.lineWidth = r > 8 ? 4 : 2.5; m.beginPath(); m.arc(x, y, r, 0, 7); m.fill(); m.stroke(); };
+    if (ghostPos) dot(at(ghostPos[0], ghostPos[2]), 11, '#3d9be0'); if (this.others) for (const o of this.others) dot(at(o.x, o.z), 11, o.color);
+    m.save(); m.translate(cx, cy); m.beginPath(); m.moveTo(0, -28); m.lineTo(21, 22); m.lineTo(0, 10); m.lineTo(-21, 22); m.closePath(); m.fillStyle = P.amber; m.strokeStyle = '#17222d'; m.lineWidth = 5; m.lineJoin = 'round'; m.stroke(); m.fill(); m.restore();
+    // the corner
+    const z = this.mapSize, sc = this.mapScale; m.fillStyle = P.pan; m.globalAlpha = .93; m.beginPath(); m.roundRect(W - z - 12, 12, z, z, 10); m.fill(); m.globalAlpha = 1;
+    m.setTransform(sc, 0, 0, sc, ...this.mapAt); m.strokeStyle = P.route; m.lineWidth = 5 / sc; m.lineCap = 'round'; m.stroke(this.way); m.setTransform(1, 0, 0, 1, 0, 0);
+    if (ghostPos) dot(this.mapT(ghostPos[0], ghostPos[2]), 6, '#3d9be0'); if (this.others) for (const o of this.others) dot(this.mapT(o.x, o.z), 6, o.color); { const [x, y] = this.mapT(car.pos.x, car.pos.z); m.fillStyle = P.amber; m.strokeStyle = '#17222d'; m.lineWidth = 3; m.beginPath(); m.arc(x, y, 8, 0, 7); m.fill(); m.stroke(); }
+  }
+  // The banner of the turn ahead: how far, which way, and the speed to come down to.
+  _turnBanner(world, car, settings) {
+    const a = settings.turnGuide === false || !this.guide || car.gear === -1 ? null : this.guide.ahead(world.proj.s ?? world.proj.i * this.track.ds, hudSpeedKmh(car)), on = !!a;
+    if (this._cache.tn !== on) { this._cache.tn = on; this.turnEl.classList.toggle('on', on); } const then = on && a.then ? 'そのあと　' + turnName(a.then) : ''; if (this._cache.tt !== then) { this._cache.tt = then; this.turnNext.textContent = then; this.turnNext.classList.toggle('on', !!then); } if (!on) return;
+    if (this._cache.ta !== a.turn) { this._cache.ta = a.turn; $('turnWay').setAttribute('d', turnArrow(a.turn.dir, a.turn.deg)); }
+    this._set($('turnD'), 'td', a.distance < 5 ? 0 : a.distance < 100 ? Math.round(a.distance / 5) * 5 : Math.round(a.distance / 10) * 10);
+    this._set($('turnT'), 'tx', a.slow ? a.turn.speed + 'km/hまで減速' : turnName(a.turn) + (a.turn.speed ? '　目安' + a.turn.speed + 'km/h' : ''));
+    if (this._cache.ts !== a.slow) { this._cache.ts = a.slow; this.turnEl.classList.toggle('slow', a.slow); }
   }
 
   // ---- race: position, lap, gaps to the cars around, standings tower, start lights ----
   raceUpdate(dt, race, me, speedOf) {
     const ord = race.order(), n = ord.length, pos = ord.indexOf(me) + 1;
     const pe = $('rpPos'); const key = pos + '/' + n;
-    if (this._cache.rposk !== key) { this._cache.rposk = key; pe.innerHTML = `P${pos}<small>/${n}</small>`; }
-    const lapTxt = me.finish != null ? 'FINISH' : race.state === 'grid' ? `0/${race.laps}` : `${race.lapOf(me)}/${race.laps}`;
+    if (this._cache.rposk !== key) { this._cache.rposk = key; pe.innerHTML = `${pos}<small>/${n}位</small>`; }
+    const lapTxt = me.finish != null ? 'ゴール' : race.state === 'grid' ? `0/${race.laps}` : `${race.lapOf(me)}/${race.laps}`;
     this._set($('rpLapN'), 'rlap', lapTxt);
     // time gaps ≈ distance gap / own speed (what a pit wall board would show)
     const v = Math.max(12, speedOf(me));
@@ -304,7 +305,7 @@ export class HUD {
   raceClear() { $('lights').classList.remove('show', 'go'); $('tower').innerHTML = ''; this._cache.tow = ''; this._cache.lk = -1; this.others = null; }
 
   message(text, cls = '', dur = 2.2) {
-    this.toastEl.textContent = text; this.toastEl.className = 'show ' + cls; this.toastT = dur;
+    this.toastEl.textContent = text; this.toastEl.className = 'plate show ' + cls; this.toastT = dur;
   }
 
   lapCard(lap, pbBefore, medal, saveState = 'saved') {
@@ -360,10 +361,9 @@ export class HUD {
     if (d == null) { this._set(this.deltaEl, 'dl', ''); this.dBar.style.width = '0'; }
     else {
       this._set(this.deltaEl, 'dl', fmtTime(d, true));
-      this.deltaEl.className = 'n ' + (d <= 0 ? 'neg' : 'pos');
+      this.deltaEl.className = 'n ' + (d <= 0 ? 'neg' : 'pos'); this.dBar.className = d <= 0 ? 'neg' : 'pos';
       const w = Math.min(1, Math.abs(d)) * 50;
       this.dBar.style.width = w + '%'; this.dBar.style.left = d <= 0 ? (50 - w) + '%' : '50%';
-      this.dBar.style.background = d <= 0 ? '#2bd27e' : '#ff6b5e';
     }
     this._drawDash(dt, car, settings, controls);
     if (this.tele.offsetParent !== null) this._drawTele(dt, car);
@@ -371,11 +371,7 @@ export class HUD {
     const m = this.mCtx;
     m.clearRect(0, 0, this.map.width, this.map.height);
     if (this.city) { this._cityMap(m, car); this._timers(dt); return; }
-    m.drawImage(this.mapBg, 0, 0);
-    if (ghostPos) { const q = this.mapT(ghostPos[0], ghostPos[2]); m.fillStyle = 'rgba(120,200,255,.95)'; m.beginPath(); m.arc(q[0], q[1], 6, 0, 7); m.fill(); }
-    if (this.others) for (const o of this.others) { const q = this.mapT(o.x, o.z); m.fillStyle = o.color; m.strokeStyle = 'rgba(3,7,12,.8)'; m.lineWidth = 2; m.beginPath(); m.arc(q[0], q[1], 6, 0, 7); m.fill(); m.stroke(); }
-    const p = this.mapT(car.pos.x, car.pos.z);
-    m.fillStyle = '#ffffff'; m.strokeStyle = 'rgba(3,7,12,.8)'; m.lineWidth = 3; m.beginPath(); m.arc(p[0], p[1], 8, 0, 7); m.fill(); m.stroke();
+    this._drawMap(m, car, ghostPos); this._turnBanner(world, car, settings);
     this._timers(dt);
   }
   _cityMap(m, car) {
@@ -394,7 +390,7 @@ export class HUD {
     m.beginPath(); m.moveTo(W / 2, H / 2 - 16); m.lineTo(W / 2 + 11, H / 2 + 12); m.lineTo(W / 2, H / 2 + 6); m.lineTo(W / 2 - 11, H / 2 + 12); m.closePath(); m.fill(); m.stroke();
   }
   _timers(dt) {
-    if (this.toastT > 0) { this.toastT -= dt; if (this.toastT <= 0) this.toastEl.className = ''; }
+    if (this.toastT > 0) { this.toastT -= dt; if (this.toastT <= 0) this.toastEl.classList.remove('show'); }
     if (this.cardT > 0) { this.cardT -= dt; if (this.cardT <= 0) this.card.classList.remove('show'); }
   }
 }

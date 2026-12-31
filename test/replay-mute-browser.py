@@ -26,7 +26,7 @@ def check(page, base):
     page.route("**/*", lambda route: route.continue_()
                if route.request.url.startswith((base, "blob:", "data:")) else route.abort())
     page.goto(base + "?q=low&car=none", wait_until="domcontentloaded")
-    for step in ("mode:timeattack", "step:1", "course:sugo", "step:2", "car:TOY_86", "start"):
+    for step in ("course:sugo", "mode:timeattack", "step:1", "car:TOY_86", "take:TOY_86", "start"):
         page.locator(f'#launch [data-launch="{step}"]:visible').first.click()
     page.wait_for_function("window.__game?.world.t > 0 && __game.audio.ctx.state === 'running'", timeout=300000)
     page.evaluate("document.activeElement?.blur()")

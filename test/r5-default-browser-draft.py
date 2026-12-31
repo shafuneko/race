@@ -18,7 +18,7 @@ MARKER = "58.321"
 # Exact index.html font CSS only: locally supply an empty stylesheet in this offline test.
 # Typography is out of scope. Host networking must independently enforce loopback-only egress
 # (Playwright request routing does not control speculative preconnect sockets).
-FONT_STYLESHEET = "https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@300;400;500;600;700&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap"
+FONT_STYLESHEET = "https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..800&family=BIZ+UDPGothic:wght@400;700&family=M+PLUS+1:wght@500;700;800&display=swap"
 
 SNAP = """() => {
   const {world,car,raceMode,renderer,controls,ui} = window.__game;
@@ -103,11 +103,10 @@ def main():
 
             def choose(url, race=False):
                 page.goto(url, wait_until="domcontentloaded")
-                for key in ("mode:race" if race else "mode:timeattack", "course:sugo", "step:2", "car:TOY_86"):
+                for key in ("course:sugo", "mode:race" if race else "mode:timeattack", "step:1", "car:TOY_86", "take:TOY_86"):
                     page.locator(f'#launch [data-launch="{key}"]:visible').first.click()
                 if race:
-                    page.locator('#l-race summary:visible').click()
-                    page.locator('#l-race [data-option="rOpps"]:visible').select_option("1")
+                    page.locator('#launch [data-launch="opt:rOpps:1"]:visible').click()
                 page.locator('#launch [data-launch="start"]:visible').first.click()
                 page.wait_for_function("window.__game && !document.body.classList.contains('rr-shell')")
 

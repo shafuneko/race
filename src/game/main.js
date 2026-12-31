@@ -124,7 +124,7 @@ function saveStore(o, optionalBoostRecord, changedSettings = [], removedBestKey 
   }
 }
 const store = loadStore();
-const settings = Object.assign({ ...DRIVING_DEFAULTS, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', engine: 'F', drive: 'RWD', warmers: true, post: true, camera: 0, volume: 0.8, ghost: true, engineSynth: 'auto', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, preRace, draft.race, { course: draft.course, car: draft.car, quality: preferredQuality ?? '' });
+const settings = Object.assign({ ...DRIVING_DEFAULTS, offTrack: 'arcade', course: 'kirishima', rOpps: isTouch ? 3 : 5, rLaps: 3, rLevel: 'normal', rGrid: 'back', engine: 'F', drive: 'RWD', warmers: true, post: true, camera: 0, volume: 0.8, ghost: true, turnGuide: true, engineSynth: 'auto', motor: 'I6_NA', car: 'KAZE_GT' }, store.settings || {}, preRace, draft.race, { course: draft.course, car: draft.car, quality: preferredQuality ?? '' });
 const rackMode = r5RackMode(launchContext);
 if (rackMode) settings.driftRack = rackMode;
 else delete settings.driftRack;
@@ -535,7 +535,9 @@ function applyLayout() {
   configureDriving(car, settings);
   buildViews();
   loadBest();
-  medalSet = CITY || traffic ? [] : medals(idealLap(track, car.spec).time);
+  const ideal = CITY ? null : idealLap(track, car.spec);
+  medalSet = CITY || traffic ? [] : medals(ideal.time);
+  if (ideal) hud.guide.pace(ideal.v);
   buildLineMesh();
   respawnHome();
   resetRun();
@@ -687,7 +689,7 @@ function onEvent(e) {
       hud.message(`${e.lap === R.laps ? 'ファイナルラップ' : `${e.lap}周目`}　前の周 ${fmtTime(lt)}`, e.lap === R.laps ? 'best' : '', 2.2);
     } else if (e.type === 'finish' && e.player) {
       const pos = R.order().indexOf(e.who) + 1;
-      hud.message(`${pos}位でフィニッシュ`, pos === 1 ? 'best' : 'good', 3.5);
+      hud.message(`${pos}位でゴール`, pos === 1 ? 'best' : 'good', 3.5);
       raceMode.finished = true; raceMode.resT = 4;
     }
     return;

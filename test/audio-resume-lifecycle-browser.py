@@ -36,7 +36,7 @@ def check(page, base):
         page.keyboard.press("Escape")
         page.wait_for_selector("#scrPause:visible")
 
-    launch("mode:timeattack", "step:1", "course:tsukuba1000", "step:2", "car:TOY_86")
+    launch("course:tsukuba1000", "mode:timeattack", "step:1", "car:TOY_86", "take:TOY_86")
     pause()
     hit = page.evaluate("""async () => {
         const {audio,car} = __game;

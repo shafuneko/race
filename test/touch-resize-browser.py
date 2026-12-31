@@ -26,7 +26,7 @@ def launch(context, origin, errors):
     page.goto(origin + "?q=low&car=none", wait_until="domcontentloaded")
     page.evaluate("""() => localStorage.setItem('kirishima_v2:r5-v1',
       JSON.stringify({settings:{post:false, volume:0}}))""")
-    for action in ["mode:timeattack", "course:kirishima", "step:2", "car:TOY_86", "start"]:
+    for action in ["course:kirishima", "mode:timeattack", "step:1", "car:TOY_86", "take:TOY_86", "start"]:
         page.locator(f'[data-launch="{action}"]:visible:enabled').first.click(timeout=30000)
     page.wait_for_function("""() => window.__game?.world.t > .01 &&
       document.body.classList.contains('driving') && !document.body.classList.contains('rr-shell')""",

@@ -47,6 +47,8 @@ jobs:
           node test/r5-main-optin.mjs
           node test/r5-drift-rack.mjs
           node test/r5-launch-storage.mjs
+          node test/launch-assets.mjs
+          node test/turn-guide.mjs
           node test/r5-legacy-reaction-angle.mjs
           node test/r5-powered-drift-recovery.mjs
           node test/r5-gyro.mjs
@@ -67,6 +69,10 @@ jobs:
         run: |
           test -s dist/index.html
           test -s dist/launch.js
+          test -s dist/launch/japan.json
+          test -s dist/launch/atlas.json
+          test -s dist/launch/cars.json
+          test -s dist/launch/car-KAZE_GT_front.webp
           test -s dist/layouts/kirishima.json
           test -s dist/town/yaho.json
           test -s dist/gt86.json

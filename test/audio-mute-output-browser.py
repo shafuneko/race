@@ -33,10 +33,10 @@ def check(page, base):
     page.goto(base + "?q=low&car=none", wait_until="domcontentloaded")
 
     def command(name):
-        page.locator(f'#launch [data-launch="{name}"]:visible').first.click()
+        page.locator(f'#launch [data-launch="{name}"]:visible:not([inert] *)').first.click()
 
     def launch(car):
-        for step in ("mode:timeattack", "step:1", "course:tsukuba1000", "step:2", f"car:{car}", "start"):
+        for step in ("course:tsukuba1000", "mode:timeattack", "step:1", f"car:{car}", f"take:{car}", "start"):
             command(step)
         page.wait_for_function("""window.__game?.world.t > 0 && __game.audio.ctx?.state === 'running'
             && !document.body.classList.contains('rr-shell')""", timeout=300000)
@@ -66,7 +66,7 @@ def check(page, base):
         page.locator("#optVol").fill(str(vol))
 
     command("settings")
-    page.locator('#launch [data-setting="volume"]').select_option("0.65")
+    page.locator('#launch [data-setting="volume"]').fill("0.65")
     command("settings")
     launch("TOY_86")
     verify("first launch", .65, .65)

@@ -16,15 +16,15 @@ with sync_playwright() as playwright:
     page.on("pageerror", lambda error: errors.append(str(error)))
     try:
         page.goto("http://127.0.0.1:8765/?physics=mf&q=low", wait_until="domcontentloaded")
-        def launch(action): return page.locator('#launch [data-launch="' + action + '"]:visible').first
+        def launch(action): return page.locator('#launch [data-launch="' + action + '"]:visible:not([inert] *)').first
         launch("settings").click()
-        page.locator("#launch [data-setting=quality]").select_option("low")
+        launch("set:quality:low").click()
         launch("settings").click()
+        launch("course:sugo").click()
         launch("mode:timeattack").click()
         launch("step:1").click()
-        launch("course:sugo").click()
-        launch("step:2").click()
         launch("car:TOY_86").click()
+        launch("take:TOY_86").click()
         launch("start").click()
         page.wait_for_function("window.__game?.car && window.__game?.ui", timeout=120_000)
         if page.locator('#scrTitle [data-go=drive]:visible').count():

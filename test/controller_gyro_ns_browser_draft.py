@@ -31,9 +31,7 @@ with sync_playwright() as playwright:
     page.on("pageerror", lambda error: errors.append(str(error)))
     try:
         page.goto("http://127.0.0.1:8765/?physics=mf&q=low&car=none", wait_until="domcontentloaded")
-        for action in ("mode:timeattack","step:1","course:kirishima","step:2","car:NIS_S15","start"):
-            if action.startswith("step:") and page.locator("button[data-launch='" + action + "'][aria-current='step']").count():
-                continue
+        for action in ("course:kirishima","mode:timeattack","step:1","car:NIS_S15","take:NIS_S15","start"):
             page.locator("button[data-launch='" + action + "']:visible:enabled").first.click(timeout=30000)
         page.wait_for_function("window.__game?.car && window.__game?.ui", timeout=120_000)
         if page.locator('#scrTitle [data-go=drive]:visible').count():

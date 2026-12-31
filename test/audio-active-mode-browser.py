@@ -45,12 +45,12 @@ def check(browser, base, allow_install):
     page.goto(base + "?q=low&car=none", wait_until="domcontentloaded")
 
     def command(name):
-        page.locator(f'#launch [data-launch="{name}"]:visible').first.click()
+        page.locator(f'#launch [data-launch="{name}"]:visible:not([inert] *)').first.click()
 
     command("settings")
-    page.locator('#launch [data-setting="engineSynth"]').select_option("mech")
+    command("set:engineSynth:mech")
     command("settings")
-    for step in ("mode:timeattack", "step:1", "course:tsukuba1000", "step:2", "car:TOY_86", "start"):
+    for step in ("course:tsukuba1000", "mode:timeattack", "step:1", "car:TOY_86", "take:TOY_86", "start"):
         command(step)
     page.wait_for_function("""window.__game?.world.t > 0 && __game.audio.ctx?.state === 'running'
         && !__game.audio.sim && __game.audio.eGain.gain.value > 0.05

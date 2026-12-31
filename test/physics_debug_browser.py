@@ -23,8 +23,7 @@ with sync_playwright() as p:
     errors=[]
     page.on("pageerror",lambda ex: errors.append(str(ex)))
     page.goto("http://127.0.0.1:8765/?q=low",wait_until="domcontentloaded")
-    for act in ["mode:timeattack","step:1","course:kirishima","step:2","car:TOY_86","start"]:
-        if act.startswith("step:") and page.locator('button[data-launch="'+act+'"][aria-current="step"]').count(): continue
+    for act in ["course:kirishima","mode:timeattack","step:1","car:TOY_86","take:TOY_86","start"]:
         target=page.locator('button[data-launch="'+act+'"]:visible:enabled').first
         target.click(timeout=30000)
     page.wait_for_function("window.__game?.car && window.__game?.ui", timeout=120000)

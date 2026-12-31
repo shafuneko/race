@@ -10,7 +10,7 @@ from playwright.sync_api import expect, sync_playwright
 
 BASE = "http://127.0.0.1:8765/"
 ORIGIN = ("http", "127.0.0.1", 8765)
-FONT = "https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@300;400;500;600;700&family=Zen+Kaku+Gothic+New:wght@500;700&display=swap"
+FONT = "https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,500..800&family=BIZ+UDPGothic:wght@400;700&family=M+PLUS+1:wght@500;700;800&display=swap"
 MF, R5 = "kirishima_v2", "kirishima_v2:r5-v1"
 URL = BASE + "?physics=mf&q=mid#settings-proof"
 AFTER = BASE + "?physics=mf#settings-proof"
@@ -80,10 +80,13 @@ def main():
                 return page.evaluate("(keys) => keys.map(k => localStorage.getItem(k))", [MF, R5])
 
             def launch(action):
-                return page.locator(f'#launch [data-launch="{action}"]:visible').first
+                return page.locator(f'#launch [data-launch="{action}"]:visible:not([inert] *)').first
 
             def setting(key):
                 return page.locator(f'#launch [data-setting="{key}"]:visible')
+
+            def expect_choice(key, value):
+                expect(page.locator(f'#launch [data-launch^="set:{key}:"][aria-pressed="true"]:visible')).to_have_attribute("data-launch", f"set:{key}:{value}")
 
             def expect_segment(key, value, root="#setBody"):
                 active = page.locator(f'{root} [data-key="{key}"] [aria-pressed="true"]')
@@ -101,22 +104,22 @@ def main():
             requests.clear()
             page.goto(URL, wait_until="domcontentloaded")
             launch("settings").click()
-            expect(setting("quality")).to_have_value("high")
+            expect_choice("quality", "high")
             setting("volume").focus()
             expect(setting("volume")).to_be_focused()
-            setting("volume").press("ArrowDown")
+            setting("volume").press("ArrowRight")
             expect(setting("volume")).to_have_value("0.85")
-            setting("volume").select_option("0.35")
-            setting("auto").select_option("false")
-            expect(setting("engineSynth")).to_have_value("auto")
+            setting("volume").fill("0.35")
+            launch("set:auto:false").click()
+            expect_choice("engineSynth", "auto")
             expect(setting("steerSens")).to_have_value("1")
             launch("settings").click()
             launch("settings").click()
             expect(setting("volume")).to_have_value("0.35")
-            expect(setting("auto")).to_have_value("false")
+            expect_choice("auto", "false")
             assert saved() == seed, saved()
             launch("settings").click()
-            for action in ("mode:timeattack", "course:sugo", "step:2", "car:TOY_86"):
+            for action in ("course:sugo", "mode:timeattack", "step:1", "car:TOY_86", "take:TOY_86"):
                 launch(action).click()
             assert saved() == seed, saved()
             assert page.evaluate("!window.__game && window.__glCalls === 0 && !document.querySelector('#app > canvas')")
@@ -129,7 +132,8 @@ def main():
             assert "/launch.js" in loaded_js and loaded_js <= static_js.keys(), (loaded_js, static_js)
             assert sum(static_js.values()) <= 80_000, static_js
             data = [path for path in requests if path.endswith((".json", ".glb", ".gltf", ".wasm", ".ktx2", ".bin"))]
-            assert not data, (data, requests)
+            # The map, the courses and the catalogue figures are the only data the title may read.
+            assert set(data) <= {"/launch/japan.json", "/launch/atlas.json", "/launch/cars.json"}, (data, requests)
             print("Title: real focus, settings draft, zero WebGL/model fetch, no persistence", flush=True)
 
             requests.clear()
@@ -174,7 +178,7 @@ def main():
             page.locator('#setBody [data-key="quality"] [data-v="low"]').click()
             page.wait_for_url(AFTER, wait_until="domcontentloaded")
             launch("settings").click()
-            expect(setting("quality")).to_have_value("low")
+            expect_choice("quality", "low")
             prefs, r5 = saved()
             prefs = json.loads(prefs)["settings"]
             assert (prefs["quality"], prefs["volume"], prefs["auto"], r5) == ("low", .35, False, seed[1])

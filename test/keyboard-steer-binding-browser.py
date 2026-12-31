@@ -18,7 +18,7 @@ class QuietHandler(SimpleHTTPRequestHandler):
 
 def start(page, origin):
     page.goto(origin + "?q=low&car=none", wait_until="domcontentloaded")
-    for action in ["mode:timeattack", "course:kirishima", "step:2", "car:TOY_86", "start"]:
+    for action in ["course:kirishima", "mode:timeattack", "step:1", "car:TOY_86", "take:TOY_86", "start"]:
         page.locator(f'[data-launch="{action}"]:visible:enabled').first.click(timeout=30000)
     page.wait_for_function("""() => window.__game?.world.t > .01 &&
       !document.body.classList.contains('rr-shell')""", timeout=160000)

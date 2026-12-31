@@ -33,8 +33,8 @@ with sync_playwright() as pw:
       try { navigator.getGamepads(); } catch (e) { return e.name === 'SecurityError'; }
       return false;
     }"""), 'the test browser did not enforce the policy'
-    page.locator('[data-launch="mode:timeattack"]').click()
-    page.locator('[data-launch="course:sugo"]').wait_for()
+    page.locator('[data-launch="course:sugo"]').click()
+    page.locator('[data-launch="mode:timeattack"]').wait_for()
     # Use the real controls and menu on the same page, without loading WebGL.
     page.evaluate("""async () => {
       const { Controls } = await import('/src/game/input.js');
