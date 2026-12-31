@@ -92,7 +92,7 @@ export class Car {
   get rpm() { return this.engineW * 30 / Math.PI; }
 
   _resetControlHistory() {
-    this._tcI = this._tcCut = this._ebI = this._eb = this._overB = 0;
+    this._tcI = this._tcCut = this._tcSlide = this._ebI = this._eb = this._overB = 0;
     this._bPrevTC = undefined;
     this._atCool = this._slideHold = this._limT = this._revTimer = 0;
     this._thrAT = undefined;

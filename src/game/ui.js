@@ -435,7 +435,7 @@ export function createUI(ctx) {
           ...(settings.style === 'custom' ? [
             ['　ステアリング補正', '強いほど高速時の舵角・ドリフト中の修正舵を抑える（OFFは直接入力）', seg('assistLevel', [['strong', '強'], ['std', '中'], ['light', '弱'], ['off', 'OFF']])],
             ['　ABS', 'ブレーキのロックを防ぐ', seg('abs', [[true, 'ON'], [false, 'OFF']])],
-            ['　トラクションコントロール', 'SPORT：姿勢安定化あり／DRIFT：横滑り角による出力制限なし（空転制御・個別輪ブレーキは維持）', seg('tc', [[true, 'ON'], ['sport', 'SPORT'], ['drift', 'DRIFT'], [false, 'OFF']])],
+            ['　トラクションコントロール', 'SPORT：姿勢安定化あり／DRIFT：ドリフト中は介入しない（グリップ走行・スピン直前・未舗装では作動）', seg('tc', [[true, 'ON'], ['sport', 'SPORT'], ['drift', 'DRIFT'], [false, 'OFF']])],
             ['　ドリフトアシスト', '滑り出した後は自動カウンターを基準に修正舵を加算（ステアリング補正OFF時は無効）', seg('driftAssist', [[true, 'オン'], [false, 'オフ']])],
           ] : []),
           ['変速', 'キーボードは E/Q（操作すると MT）／パッドは RB でアップ・LB でダウン（AT のまま操作可）', seg('auto', [[true, 'AT'], [false, 'MT']])],

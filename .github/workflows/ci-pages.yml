@@ -51,6 +51,7 @@ jobs:
           node test/turn-guide.mjs
           node test/r5-legacy-reaction-angle.mjs
           node test/r5-powered-drift-recovery.mjs
+          node test/r5-drift-tcs.mjs
           node test/r5-gyro.mjs
           node test/r49-controller-gyro.mjs
           node test/context-loss-retry.mjs

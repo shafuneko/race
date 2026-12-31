@@ -1,7 +1,46 @@
-import { sqrt, abs, min, max, clamp, atan, atan2, smoothstep, PI } from '../dmath.js';
+import { sqrt, abs, min, max, clamp, lerp, sign, atan, atan2, smoothstep, PI } from '../dmath.js';
+import { G } from '../physics/scratch.js';
+
+const DEG = PI / 180;
+const FREE_SLIP = 3; // a slip target nothing reaches: kappa saturates at 1.5
+const SLIDE_HOLD = 1; // [s]
+
+// DRIFT stays out of a slide the driver is holding. What the driven wheels may spin grows in continuous steps:
+//   ease  the rear is stepping out: the body turned 2-8 deg (tilt), or the rear tyres near their peak slip angle
+//   free  the car is drifting, and not turning into a spin
+const drift = { tilt: 0, ease: 0, free: 0 };
+
+function updateDrift(car, dt) {
+  const { x, z } = car.vLocal, speed = sqrt(x * x + z * z), angle = atan2(abs(x), abs(z)), moving = smoothstep(1, 4, speed);
+  // lets go slowly: a change of direction and a corner exit pass through zero angle with the tyres still spinning
+  const slide = car._tcSlide = max(smoothstep(8 * DEG, 15 * DEG, angle) * moving, (car._tcSlide || 0) - dt / SLIDE_HOLD);
+  // how fast the angle grows (betaRate in drift-steering.js): a deep but steady drift has a high yaw rate as well, so
+  // that alone would take it for a spin. acc is proper acceleration, gravity included
+  const { acc, left, fwd } = car;
+  const ax = acc.x * left.x + (acc.y - G) * left.y + acc.z * left.z, az = acc.x * fwd.x + (acc.y - G) * fwd.y + acc.z * fwd.z;
+  const growth = sign(x) * ((z * ax - x * az) / max(1, speed * speed) - car._angVelLocalY());
+  // a spin: in a quarter of a second the angle is far beyond the steering lock. Not at the speed of a donut
+  const beyond = abs(atan2(x, z)) + growth * 0.25 - car.spec.maxSteer;
+  const spin = smoothstep(12 * DEG, 34 * DEG, beyond) * smoothstep(5, 10, speed);
+  let aR = 0;
+  for (const w of car.wheels) if (!w.front) aR += abs(w.v / car.spec.relaxLat) * 0.5;
+  drift.tilt = smoothstep(2 * DEG, 8 * DEG, angle) * moving;
+  drift.ease = max(drift.tilt, slide, smoothstep(0.4, 1.1, aR / car.tireR.aPeak) * moving);
+  drift.free = slide * (1 - spin);
+}
+
+function driftTarget(w, tm, gripTarget) {
+  // grass, gravel: full power there ends in a spin that no countersteer catches
+  const loose = w.surf === 2 || w.surf === 3, free = loose ? 0 : drift.free;
+  // spinning front wheels only push a drifting 4WD wide, so those stop at their peak slip
+  if (w.front) return lerp(gripTarget, tm.kPeak, free);
+  const stepOut = tm.kPeak * 5;
+  return lerp(gripTarget, stepOut, loose ? drift.tilt : drift.ease) + (FREE_SLIP - stepOut) * free;
+}
 
 export function tractionControl(dt, throttle) {
     const sp = this.spec, W = this.wheels;
+    if (this.tcDrift) updateDrift(this, dt); // with the throttle closed as well
     // traction control: holds driven-wheel slip at a target instead of slamming the throttle shut.
     //  - target slip = combined-slip budget: whatever the tyre isn't using sideways is available for drive
     //  - torque reduction from a fast PI on the slip excess (smooth, no on/off hunting, no mid-corner lift)
@@ -25,13 +64,8 @@ export function tractionControl(dt, throttle) {
       // A moderate slide is allowed; only one heading for a
       // spin (deep angle, or the angle still growing fast) is trimmed
       const sport = this.tcSport;
-      // DRIFT: continuous rear slip allowance, including near-sideways motion.
-      // Keep the old high-angle target and normal/SPORT algorithms unchanged.
-      const vx = this.vLocal.x;
-      const driftBlend = this.tcDrift ? smoothstep(2*PI/180, 8*PI/180, atan2(abs(vx), abs(vz)))
-        * smoothstep(1, 4, sqrt(vx*vx + vz*vz)) : 0;
       const bRate = abs(beta) - (this._bPrevTC ?? abs(beta)); this._bPrevTC = abs(beta);
-      // DRIFT retains SPORT slip targets but never shrinks them for a growing or deep slide.
+      // DRIFT never shrinks its slip targets for a growing or deep slide.
       const over = this.tcDrift || beta * yr >= 0 ? 0 : sport ? clamp(max((abs(beta) - 0.44) / 0.12, (bRate / dt - 1.6) / 1.5 * (abs(beta) > 0.25 ? 1 : 0)), 0, 1)
         : clamp(max(((aR - aF) / this.tireR.aPeak - 0.25) / 0.45, (abs(beta) - 0.06) / 0.08), 0, 1);
       // per driven axle: a lone unloaded inside wheel spinning is handled by the brake-TC below (the open side of
@@ -45,7 +79,7 @@ export function tractionControl(dt, throttle) {
           // combined-slip budget: drive slip allowed shrinks with lateral use but never to zero, so the car
           // can still hold speed through a corner (only an actual slide pulls it further down)
           const gripTarget = tm.kPeak * (0.45 + 0.45 * sqrt(max(0, 1 - latUse * latUse)));
-          let kT = !w.front && this.tcDrift ? gripTarget + (tm.kPeak * 5 - gripTarget) * driftBlend
+          let kT = this.tcDrift ? driftTarget(w, tm, gripTarget)
             : (sport && abs(beta) > 0.1) && !w.front ? tm.kPeak * 5 : gripTarget;
           if (!w.front) kT *= max(0.15, 1 - 0.85 * min(1, over));
           w._kT = kT; kTs += kT; n++;
